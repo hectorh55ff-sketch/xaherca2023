@@ -13,6 +13,7 @@ let _cacheCasilleros = [];
 let _cacheProductos = [];
 let _cacheCompras = [];
 let _itemsCompraBorrador = [];
+let _tablaBorradorSqlDisponible = true;
 let _canalRealtimeProductos = null;
 
 function _formatoUSD(valor) {
@@ -221,6 +222,64 @@ async function _existeDocumentoCompraActivo(numeroDocumento) {
   return coincidenciaActiva || null;
 }
 
+async function _cargarBorradorCompraSql() {
+  if (!_tablaBorradorSqlDisponible) {
+    return _itemsCompraBorrador;
+  }
+  const { data, error } = await db
+    .from('compra_items_borrador')
+    .select('*')
+    .order('id', { ascending: true });
+
+  if (error) {
+    _tablaBorradorSqlDisponible = false;
+    return _itemsCompraBorrador;
+  }
+
+  _itemsCompraBorrador = Array.isArray(data) ? data : [];
+  return _itemsCompraBorrador;
+}
+
+async function _guardarItemBorradorSql(item) {
+  if (!_tablaBorradorSqlDisponible) {
+    _itemsCompraBorrador.push(item);
+    return;
+  }
+  const userId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
+  const { error } = await db
+    .from('compra_items_borrador')
+    .insert({ ...item, creado_por: userId });
+
+  if (error) {
+    _tablaBorradorSqlDisponible = false;
+    _itemsCompraBorrador.push(item);
+    return;
+  }
+  await _cargarBorradorCompraSql();
+}
+
+async function _quitarItemBorradorSql(uid) {
+  if (_tablaBorradorSqlDisponible) {
+    const { error } = await db
+      .from('compra_items_borrador')
+      .delete()
+      .eq('uid', uid);
+
+    if (!error) {
+      await _cargarBorradorCompraSql();
+      return;
+    }
+  }
+  _itemsCompraBorrador = _itemsCompraBorrador.filter(item => String(item.uid) !== String(uid));
+}
+
+async function _limpiarBorradorCompraSql() {
+  if (_tablaBorradorSqlDisponible) {
+    await db.from('compra_items_borrador').delete().not('id', 'is', null);
+  }
+  _itemsCompraBorrador = [];
+}
+
 function iniciarRealtimeProductos() {
   if (_canalRealtimeProductos || typeof db === 'undefined' || typeof db.channel !== 'function') {
     return;
@@ -243,6 +302,17 @@ function iniciarRealtimeProductos() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'compras' }, async () => {
       if (document.getElementById('tabla-compras')) {
         await cargarCompras();
+      }
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'compra_items' }, async () => {
+      if (document.getElementById('tabla-compras')) {
+        await cargarCompras();
+      }
+    })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'compra_items_borrador' }, async () => {
+      if (document.getElementById('tabla-items-compra-borrador')) {
+        await _cargarBorradorCompraSql();
+        _renderizarItemsCompraBorrador();
       }
     })
     .subscribe();
@@ -704,6 +774,7 @@ async function cargarModuloProductos() {
   _poblarOpcionesEnvaseRetornable();
   await cargarProductos();
   _poblarSelectProductosCompra();
+  await _cargarBorradorCompraSql();
   await cargarCompras();
 }
 
@@ -1247,7 +1318,7 @@ function autocompletarCostoCompra() {
 
 async function abrirModalCompra() {
   const overlay = document.getElementById('modal-compra-overlay');
-  _itemsCompraBorrador = [];
+  await _cargarBorradorCompraSql();
   _poblarSelectProductosCompra();
 
   const tasaHoy = typeof obtenerTasaActiva === 'function' ? await obtenerTasaActiva(true) : null;
@@ -1275,7 +1346,6 @@ async function abrirModalCompra() {
 function cerrarModalCompra() {
   const overlay = document.getElementById('modal-compra-overlay');
   if (overlay) overlay.style.display = 'none';
-  _itemsCompraBorrador = [];
 }
 
 function _limpiarCamposItemCompra() {
@@ -1294,7 +1364,7 @@ function _limpiarCamposItemCompra() {
   actualizarAyudaCantidadCompra();
 }
 
-function agregarItemCompraBorrador() {
+async function agregarItemCompraBorrador() {
   const prodId = document.getElementById('compra-producto')?.value;
   const prod = _cacheProductos.find(p => String(p.id) === String(prodId));
   if (!prod) {
@@ -1329,7 +1399,7 @@ function agregarItemCompraBorrador() {
   const precioMayorEditado = precioMayorVal !== '' ? parseFloat(precioMayorVal) : null;
   const precioDistEditado = precioDistVal !== '' ? parseFloat(precioDistVal) : null;
 
-  _itemsCompraBorrador.push({
+  const nuevoItem = {
     uid: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     producto_id: prod.id,
     sku: _obtenerSkuProducto(prod),
@@ -1347,14 +1417,15 @@ function agregarItemCompraBorrador() {
     precio_distribuidor_usd: precioDistEditado != null ? Number(precioDistEditado.toFixed(4)) : null,
     envase_retornable: Boolean(prod.envase_retornable),
     tipo_envase_retornable: prod.tipo_envase_retornable || null
-  });
+  };
 
+  await _guardarItemBorradorSql(nuevoItem);
   _limpiarCamposItemCompra();
   _renderizarItemsCompraBorrador();
 }
 
-function quitarItemCompraBorrador(uid) {
-  _itemsCompraBorrador = _itemsCompraBorrador.filter(item => String(item.uid) !== String(uid));
+async function quitarItemCompraBorrador(uid) {
+  await _quitarItemBorradorSql(uid);
   _renderizarItemsCompraBorrador();
 }
 
@@ -1415,6 +1486,8 @@ async function registrarCompraProducto(event) {
   const msg = document.getElementById('msg-compra');
   if (msg) msg.textContent = '';
 
+  await _cargarBorradorCompraSql();
+
   const tasa = parseFloat(document.getElementById('compra-tasa')?.value) || 0;
   const fecha = document.getElementById('compra-fecha')?.value || obtenerFechaHoyLocal();
   const proveedor = document.getElementById('compra-proveedor')?.value.trim();
@@ -1449,21 +1522,45 @@ async function registrarCompraProducto(event) {
 
   const totalUsd = _itemsCompraBorrador.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
   const totalBs = totalUsd * tasa;
+  const creadoPorId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
 
-  const { data: compraCreada, error: errCompra } = await db
+  const payloadCompra = {
+    numero_documento: docNum,
+    proveedor,
+    fecha_compra: fecha,
+    hora_compra: horaRegistro,
+    creada_por_nombre: usuarioCreador,
+    tasa_cambio: tasa,
+    total_usd: Number(totalUsd.toFixed(4)),
+    total_ves: Number(totalBs.toFixed(4)),
+    notas: notasFinales,
+    creado_por: creadoPorId
+  };
+
+  let { data: compraCreada, error: errCompra } = await db
     .from('compras')
-    .insert({
-      numero_documento: docNum,
-      proveedor,
-      fecha_compra: fecha,
-      tasa_cambio: tasa,
-      total_usd: Number(totalUsd.toFixed(4)),
-      total_ves: Number(totalBs.toFixed(4)),
-      notas: notasFinales,
-      creado_por: typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null
-    })
+    .insert(payloadCompra)
     .select('id')
     .single();
+
+  if (errCompra) {
+    const resFallback = await db
+      .from('compras')
+      .insert({
+        numero_documento: docNum,
+        proveedor,
+        fecha_compra: fecha,
+        tasa_cambio: tasa,
+        total_usd: Number(totalUsd.toFixed(4)),
+        total_ves: Number(totalBs.toFixed(4)),
+        notas: notasFinales,
+        creado_por: creadoPorId
+      })
+      .select('id')
+      .single();
+    compraCreada = resFallback.data;
+    errCompra = resFallback.error;
+  }
 
   if (errCompra) {
     alert('Error al registrar compra: ' + errCompra.message);
@@ -1540,6 +1637,7 @@ async function registrarCompraProducto(event) {
     msg.textContent = `Compra registrada (${_itemsCompraBorrador.length} SKU · ${_formatoUSD(totalUsd)}). Inventario, almacén y casilleros por pagar actualizados.`;
   }
 
+  await _limpiarBorradorCompraSql();
   cerrarModalCompra();
   await cargarCasilleros();
   _poblarOpcionesEnvaseRetornable();
@@ -1853,6 +1951,8 @@ async function eliminarCompra(id) {
     .update({
       anulada: true,
       estado: 'eliminada',
+      eliminada_por: usuarioElimino,
+      eliminada_en: fechaHoraElimino,
       notas: notaActualizada
     })
     .eq('id', c.id);
@@ -1860,9 +1960,21 @@ async function eliminarCompra(id) {
   if (errMarcar) {
     const resFallback = await db
       .from('compras')
-      .update({ notas: notaActualizada })
+      .update({
+        anulada: true,
+        estado: 'eliminada',
+        notas: notaActualizada
+      })
       .eq('id', c.id);
     errMarcar = resFallback.error;
+  }
+
+  if (errMarcar) {
+    const resFallbackNotas = await db
+      .from('compras')
+      .update({ notas: notaActualizada })
+      .eq('id', c.id);
+    errMarcar = resFallbackNotas.error;
   }
 
   if (errMarcar) {
