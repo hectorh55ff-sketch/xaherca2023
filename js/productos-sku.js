@@ -154,13 +154,52 @@ function obtenerPlantillaSubpestanaSku() {
         min-width:unset !important;
         height:24px !important;
       }
+      .sku-btn-hist {
+        background:#e0f2fe !important;
+        color:#0369a1 !important;
+        border:1px solid #7dd3fc !important;
+      }
+      .sku-hist-cargo {
+        display:inline-block;
+        padding:2px 6px;
+        border-radius:999px;
+        font-size:10px;
+        font-weight:700;
+        background:#dcfce7;
+        color:#166534;
+        border:1px solid #86efac;
+      }
+      .sku-hist-descargo {
+        display:inline-block;
+        padding:2px 6px;
+        border-radius:999px;
+        font-size:10px;
+        font-weight:700;
+        background:#fee2e2;
+        color:#991b1b;
+        border:1px solid #fca5a5;
+      }
+      .sku-hist-resumen {
+        display:grid;
+        grid-template-columns:repeat(auto-fit, minmax(145px, 1fr));
+        gap:8px;
+        margin:10px 0 12px;
+      }
+      .sku-hist-kpi {
+        background:#f8fafc;
+        border:1px solid #e2e8f0;
+        border-radius:8px;
+        padding:8px 10px;
+      }
+      .sku-hist-kpi-lbl { font-size:10.5px; color:#64748b; display:block; }
+      .sku-hist-kpi-val { font-size:14px; font-weight:700; color:#0f172a; margin-top:2px; display:block; }
     </style>
 
     <div class="card sku-compact-card">
       <div class="sku-header-bar">
         <div>
           <h4 style="margin:0; font-size:16px;">Catálogo de Productos y Precios (SKU)</h4>
-          <small style="color:#64748b; font-size:11.5px;">Consulta directa a SQL · Categorías, imagen de referencia, tops, valoración y listas PDF</small>
+          <small style="color:#64748b; font-size:11.5px;">Consulta directa a SQL · Categorías, imagen de referencia, tops, valoración, historial y listas PDF</small>
         </div>
         <div class="sku-actions-row">
           <button type="button" class="btn-accion-admin btn-secundario-admin sku-btn-sm" onclick="abrirModalGestionCategoriasSku()">
@@ -272,6 +311,67 @@ function obtenerPlantillaSubpestanaSku() {
             <tr><td colspan="9">Cargando productos desde SQL...</td></tr>
           </tbody>
         </table>
+      </div>
+    </div>
+
+    <!-- MODAL HISTORIAL DE CARGOS Y DESCARGOS POR SKU (100% SQL) -->
+    <div id="modal-historial-sku-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
+      <div class="card" style="width:100%; max-width:920px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:10px;">
+          <div>
+            <h4 id="titulo-modal-historial-sku" style="margin:0; font-size:17px;">Historial de Movimientos del SKU</h4>
+            <p id="subtitulo-modal-historial-sku" style="margin:3px 0 0; font-size:12px; color:#64748b;">Cargos (compras/entradas) y descargos (ventas/salidas) desde SQL.</p>
+          </div>
+          <button type="button" class="btn-accion-admin btn-secundario-admin sku-btn-sm" onclick="cerrarModalHistorialSku()">Cerrar</button>
+        </div>
+
+        <div class="sku-hist-resumen">
+          <div class="sku-hist-kpi">
+            <span class="sku-hist-kpi-lbl">Total Cargos (Entradas)</span>
+            <span id="hist-total-cargos" class="sku-hist-kpi-val" style="color:#15803d;">0 und.</span>
+          </div>
+          <div class="sku-hist-kpi">
+            <span class="sku-hist-kpi-lbl">Total Descargos (Salidas)</span>
+            <span id="hist-total-descargos" class="sku-hist-kpi-val" style="color:#b91c1c;">0 und.</span>
+          </div>
+          <div class="sku-hist-kpi">
+            <span class="sku-hist-kpi-lbl">Stock Actual en SKU</span>
+            <span id="hist-stock-actual" class="sku-hist-kpi-val">0 und.</span>
+          </div>
+          <div class="sku-hist-kpi">
+            <span class="sku-hist-kpi-lbl">Movimientos Registrados</span>
+            <span id="hist-cant-movs" class="sku-hist-kpi-val">0</span>
+          </div>
+        </div>
+
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+          <label for="filtro-hist-tipo" style="font-size:11.5px; color:#475569; margin:0;">Filtrar:</label>
+          <select id="filtro-hist-tipo" onchange="renderizarHistorialSkuFiltrado()" style="padding:4px 8px; font-size:12px; height:30px; width:auto;">
+            <option value="todos">Todos (Cargos y Descargos)</option>
+            <option value="cargo">Solo Cargos (Compras / Entradas)</option>
+            <option value="descargo">Solo Descargos (Ventas / Salidas)</option>
+          </select>
+        </div>
+
+        <div style="overflow-x:auto;">
+          <table class="sku-table">
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Tipo</th>
+                <th>Operación</th>
+                <th>Proveedor / Cliente</th>
+                <th>N° Factura / Doc.</th>
+                <th style="text-align:right;">Cantidad</th>
+                <th style="text-align:right;">Unit. USD</th>
+                <th style="text-align:right;">Total USD</th>
+              </tr>
+            </thead>
+            <tbody id="tabla-historial-sku-body">
+              <tr><td colspan="8">Cargando historial desde SQL...</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
 
@@ -475,6 +575,270 @@ function obtenerPlantillaSubpestanaSku() {
       </div>
     </div>
   `;
+}
+
+let _historialSkuActual = [];
+
+async function _leerTablaSeguraSku(nombreTabla) {
+  try {
+    const { data, error } = await db.from(nombreTabla).select('*');
+    if (error) return null;
+    return Array.isArray(data) ? data : [];
+  } catch (_) {
+    return null;
+  }
+}
+
+async function _cargarMovimientosSqlPorProducto(producto) {
+  const pidStr = String(producto.id);
+  const skuStr = _obtenerSkuTextoLocal(producto).trim().toLowerCase();
+  const movimientos = [];
+
+  const coincideProducto = (item) => {
+    if (!item) return false;
+    if (item.producto_id != null && String(item.producto_id) === pidStr) return true;
+    const itemSku = String(item.sku || item.codigo_sku || '').trim().toLowerCase();
+    return Boolean(skuStr && itemSku && itemSku === skuStr);
+  };
+
+  // 1. COMPRAS (CARGOS)
+  const tablasComprasCab = ['compras', 'facturas_compra', 'ordenes_compra'];
+  const tablasComprasDet = ['compra_items', 'compras_items', 'detalle_compras', 'detalle_compra', 'items_compra'];
+
+  let comprasCab = [];
+  for (const t of tablasComprasCab) {
+    const rows = await _leerTablaSeguraSku(t);
+    if (rows && rows.length > 0) {
+      comprasCab = rows;
+      break;
+    }
+  }
+  const mapaCompras = new Map(comprasCab.map(c => [String(c.id), c]));
+
+  let comprasDet = [];
+  for (const t of tablasComprasDet) {
+    const rows = await _leerTablaSeguraSku(t);
+    if (rows && rows.length > 0) {
+      comprasDet = rows.filter(coincideProducto);
+      break;
+    }
+  }
+
+  for (const det of comprasDet) {
+    const cabId = String(det.compra_id || det.factura_id || det.orden_id || '');
+    const cab = mapaCompras.get(cabId) || {};
+    const anulada = cab.anulada === true || cab.eliminada === true ||
+      ['anulada', 'anulado', 'eliminada', 'eliminado', 'cancelada', 'cancelado'].includes(
+        String(cab.estado || cab.estatus || '').trim().toLowerCase()
+      );
+    if (anulada) continue;
+
+    const cant = Number(det.cantidad || det.unidades || det.cantidad_unidades || 0);
+    const unitUsd = Number(det.costo_unitario_usd ?? det.precio_unitario_usd ?? det.costo_usd ?? det.precio_usd ?? producto.costo_usd ?? 0);
+    const totalUsd = det.total_usd != null ? Number(det.total_usd) : (cant * unitUsd);
+    const factura = cab.numero_factura || cab.nro_factura || cab.factura || cab.documento || det.numero_factura || (cabId ? `CMP-${cabId}` : '—');
+    const proveedor = cab.proveedor_nombre || cab.proveedor || cab.razon_social || cab.nombre_proveedor || det.proveedor_nombre || producto.proveedor_marca || '—';
+    const fechaRaw = cab.fecha_compra || cab.fecha || cab.created_at || det.created_at || '';
+
+    movimientos.push({
+      fechaRaw,
+      tipo: 'cargo',
+      operacion: 'Compra',
+      contraparte: proveedor,
+      factura,
+      cantidad: cant,
+      unitUsd,
+      totalUsd
+    });
+  }
+
+  // 2. VENTAS (DESCARGOS)
+  const tablasVentasCab = ['ventas', 'facturas_venta', 'pedidos_venta'];
+  const tablasVentasDet = ['venta_items', 'ventas_items', 'detalle_ventas', 'detalle_venta', 'items_venta'];
+
+  let ventasCab = [];
+  for (const t of tablasVentasCab) {
+    const rows = await _leerTablaSeguraSku(t);
+    if (rows && rows.length > 0) {
+      ventasCab = rows;
+      break;
+    }
+  }
+  const mapaVentas = new Map(ventasCab.map(v => [String(v.id), v]));
+
+  let ventasDet = [];
+  for (const t of tablasVentasDet) {
+    const rows = await _leerTablaSeguraSku(t);
+    if (rows && rows.length > 0) {
+      ventasDet = rows.filter(coincideProducto);
+      break;
+    }
+  }
+
+  for (const det of ventasDet) {
+    const cabId = String(det.venta_id || det.factura_id || det.pedido_id || '');
+    const cab = mapaVentas.get(cabId) || {};
+    const anulada = cab.anulada === true || cab.eliminada === true ||
+      ['anulada', 'anulado', 'eliminada', 'eliminado', 'cancelada', 'cancelado'].includes(
+        String(cab.estado || cab.estatus || '').trim().toLowerCase()
+      );
+    if (anulada) continue;
+
+    const cant = Number(det.cantidad || det.unidades || det.cantidad_unidades || 0);
+    const unitUsd = Number(det.precio_unitario_usd ?? det.precio_usd ?? det.costo_unitario_usd ?? producto.precio_usd ?? 0);
+    const totalUsd = det.total_usd != null ? Number(det.total_usd) : (cant * unitUsd);
+    const factura = cab.numero_factura || cab.nro_factura || cab.factura || cab.documento || det.numero_factura || (cabId ? `VTA-${cabId}` : '—');
+    const cliente = cab.cliente_nombre || cab.cliente || cab.razon_social || cab.nombre_cliente || det.cliente_nombre || '—';
+    const fechaRaw = cab.fecha_venta || cab.fecha || cab.created_at || det.created_at || '';
+
+    movimientos.push({
+      fechaRaw,
+      tipo: 'descargo',
+      operacion: 'Venta',
+      contraparte: cliente,
+      factura,
+      cantidad: cant,
+      unitUsd,
+      totalUsd
+    });
+  }
+
+  // 3. MOVIMIENTOS DE INVENTARIO ADICIONALES SI EXISTEN (CARGOS / DESCARGOS MANUALES O DEVOLUCIONES)
+  const tablasMovs = ['movimientos_inventario', 'kardex_inventario', 'movimientos_sku'];
+  for (const t of tablasMovs) {
+    const rows = await _leerTablaSeguraSku(t);
+    if (rows && rows.length > 0) {
+      const filtrados = rows.filter(coincideProducto);
+      for (const m of filtrados) {
+        const tipoTxt = String(m.tipo || m.movimiento || m.tipo_movimiento || '').trim().toLowerCase();
+        const esCargo = ['cargo', 'entrada', 'compra', 'devolucion', 'devolución', 'ingreso', '+'].some(k => tipoTxt.includes(k));
+        const cant = Number(m.cantidad || m.unidades || 0);
+        const unitUsd = Number(m.costo_unitario_usd ?? m.precio_unitario_usd ?? m.costo_usd ?? m.precio_usd ?? producto.costo_usd ?? 0);
+        const totalUsd = m.total_usd != null ? Number(m.total_usd) : (cant * unitUsd);
+
+        movimientos.push({
+          fechaRaw: m.fecha || m.created_at || '',
+          tipo: esCargo ? 'cargo' : 'descargo',
+          operacion: m.operacion || m.motivo || (esCargo ? 'Cargo / Entrada' : 'Descargo / Salida'),
+          contraparte: m.proveedor_nombre || m.cliente_nombre || m.tercero || m.referencia_tercero || '—',
+          factura: m.numero_factura || m.nro_factura || m.factura || m.documento || m.referencia || '—',
+          cantidad: cant,
+          unitUsd,
+          totalUsd
+        });
+      }
+      break;
+    }
+  }
+
+  movimientos.sort((a, b) => {
+    const ta = a.fechaRaw ? new Date(a.fechaRaw).getTime() : 0;
+    const tb = b.fechaRaw ? new Date(b.fechaRaw).getTime() : 0;
+    return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
+  });
+
+  return movimientos;
+}
+
+function _formatearFechaMovSku(fechaRaw) {
+  if (!fechaRaw) return '—';
+  const str = String(fechaRaw);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const d = new Date(str);
+  if (Number.isNaN(d.getTime())) return str.slice(0, 16);
+  return d.toLocaleString('es-VE', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function renderizarHistorialSkuFiltrado() {
+  const tbody = document.getElementById('tabla-historial-sku-body');
+  if (!tbody) return;
+
+  const filtro = document.getElementById('filtro-hist-tipo')?.value || 'todos';
+  const lista = (_historialSkuActual || []).filter(m => {
+    if (filtro === 'cargo') return m.tipo === 'cargo';
+    if (filtro === 'descargo') return m.tipo === 'descargo';
+    return true;
+  });
+
+  if (lista.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8">No hay movimientos registrados para este SKU en SQL.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = lista.map(m => {
+    const esCargo = m.tipo === 'cargo';
+    const badgeHtml = esCargo
+      ? '<span class="sku-hist-cargo">Cargo (+)</span>'
+      : '<span class="sku-hist-descargo">Descargo (-)</span>';
+    const cantTxt = `${esCargo ? '+' : '-'}${Number(m.cantidad || 0).toLocaleString('es-VE')} und.`;
+
+    return `
+      <tr>
+        <td style="white-space:nowrap;">${_escaparHtmlSku(_formatearFechaMovSku(m.fechaRaw))}</td>
+        <td>${badgeHtml}</td>
+        <td><strong>${_escaparHtmlSku(m.operacion || '—')}</strong></td>
+        <td>${_escaparHtmlSku(m.contraparte || '—')}</td>
+        <td style="white-space:nowrap;"><strong>${_escaparHtmlSku(m.factura || '—')}</strong></td>
+        <td style="text-align:right; font-weight:700; color:${esCargo ? '#15803d' : '#b91c1c'}; white-space:nowrap;">${_escaparHtmlSku(cantTxt)}</td>
+        <td style="text-align:right; white-space:nowrap;">${_formatearUsdSku(m.unitUsd)}</td>
+        <td style="text-align:right; font-weight:700; white-space:nowrap;">${_formatearUsdSku(m.totalUsd)}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function abrirHistorialSku(productoId) {
+  const overlay = document.getElementById('modal-historial-sku-overlay');
+  const tbody = document.getElementById('tabla-historial-sku-body');
+  if (!overlay || !tbody) return;
+
+  const { data: prod, error } = await db
+    .from('productos')
+    .select('*')
+    .eq('id', productoId)
+    .maybeSingle();
+
+  if (error || !prod) {
+    alert('No se pudo cargar el SKU desde SQL.');
+    return;
+  }
+
+  const skuTxt = _obtenerSkuTextoLocal(prod);
+  document.getElementById('titulo-modal-historial-sku').textContent = `Historial del SKU: ${skuTxt} · ${prod.nombre || ''}`;
+  document.getElementById('subtitulo-modal-historial-sku').textContent = `Categoría: ${prod.categoria_nombre || 'General'} · Marca/Prov: ${prod.proveedor_marca || '—'}`;
+  document.getElementById('filtro-hist-tipo').value = 'todos';
+  document.getElementById('hist-stock-actual').textContent = `${Number(prod.stock || 0).toLocaleString('es-VE')} und.`;
+
+  tbody.innerHTML = '<tr><td colspan="8">Consultando compras y ventas en SQL...</td></tr>';
+  overlay.style.display = 'flex';
+
+  const movs = await _cargarMovimientosSqlPorProducto(prod);
+  _historialSkuActual = movs;
+
+  let totalCargos = 0;
+  let totalDescargos = 0;
+  for (const m of movs) {
+    if (m.tipo === 'cargo') totalCargos += Number(m.cantidad || 0);
+    else totalDescargos += Number(m.cantidad || 0);
+  }
+
+  document.getElementById('hist-total-cargos').textContent = `+${totalCargos.toLocaleString('es-VE')} und.`;
+  document.getElementById('hist-total-descargos').textContent = `-${totalDescargos.toLocaleString('es-VE')} und.`;
+  document.getElementById('hist-cant-movs').textContent = String(movs.length);
+
+  renderizarHistorialSkuFiltrado();
+}
+
+function cerrarModalHistorialSku() {
+  const overlay = document.getElementById('modal-historial-sku-overlay');
+  if (overlay) overlay.style.display = 'none';
+  _historialSkuActual = [];
 }
 
 function toggleUnidadesCaja() {
@@ -1213,6 +1577,7 @@ async function aplicarFiltrosSkuLocal() {
         </td>
         <td style="white-space:nowrap;">
           <div class="sku-row-actions">
+            <button type="button" class="btn-accion-admin sku-btn-hist" onclick="abrirHistorialSku('${idEsc}')">Historial</button>
             <button type="button" class="btn-accion-admin btn-editar-usr" onclick="editarProducto('${idEsc}')">Editar</button>
             <button type="button" class="btn-accion-admin ${activo ? 'btn-desactivar-usr' : 'btn-activar-usr'}" onclick="alternarEstadoProducto('${idEsc}')">${activo ? 'Off' : 'On'}</button>
             <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarProducto('${idEsc}')">Borrar</button>
