@@ -107,16 +107,18 @@ async function cargarModuloProductos() {
       <table>
         <thead>
           <tr>
-            <th>Identificador / Código</th>
-            <th>Nombre del Tipo de Casillero</th>
-            <th>Existencia en Almacén</th>
-            <th>Descripción</th>
+            <th>Tipo de Casillero</th>
+            <th>Código</th>
+            <th>En Almacén</th>
+            <th>En Clientes (Préstamos)</th>
+            <th>Por Pagar Proveedor</th>
+            <th>Total Neto</th>
             <th>Estado</th>
             <th>Acciones</th>
           </tr>
         </thead>
         <tbody id="tabla-casilleros">
-          <tr><td colspan="6">Cargando casilleros...</td></tr>
+          <tr><td colspan="8">Cargando casilleros...</td></tr>
         </tbody>
       </table>
     </div>
@@ -149,13 +151,22 @@ async function cargarModuloProductos() {
 
           <div class="grid">
             <div>
-              <label for="cas-stock">Existencia en Almacén (Casilleros)</label>
+              <label for="cas-stock">En Almacén (und.)</label>
               <input id="cas-stock" type="number" step="1" min="0" value="0" required />
             </div>
             <div>
-              <label for="cas-descripcion">Descripción / Observación</label>
-              <input id="cas-descripcion" type="text" placeholder="Opcional" />
+              <label for="cas-clientes">En Clientes / Préstamos (und.)</label>
+              <input id="cas-clientes" type="number" step="1" min="0" value="0" required />
             </div>
+            <div>
+              <label for="cas-proveedor">Por Pagar Proveedor (und.)</label>
+              <input id="cas-proveedor" type="number" step="1" value="0" required />
+            </div>
+          </div>
+
+          <div>
+            <label for="cas-descripcion">Descripción / Observación</label>
+            <input id="cas-descripcion" type="text" placeholder="Opcional" />
           </div>
 
           <div style="margin-top:18px; display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap;">
@@ -389,6 +400,8 @@ function abrirModalCasillero(casilleroId = null) {
     document.getElementById('cas-codigo').value = c.codigo || '';
     document.getElementById('cas-nombre').value = c.nombre || '';
     document.getElementById('cas-stock').value = Number(c.stock_almacen || 0);
+    document.getElementById('cas-clientes').value = Number(c.en_clientes || 0);
+    document.getElementById('cas-proveedor').value = Number(c.por_pagar_proveedor || 0);
     document.getElementById('cas-descripcion').value = c.descripcion || '';
   } else {
     if (titulo) titulo.textContent = 'Crear Nuevo Tipo de Casillero';
@@ -398,6 +411,8 @@ function abrirModalCasillero(casilleroId = null) {
     document.getElementById('cas-codigo').value = '';
     document.getElementById('cas-nombre').value = '';
     document.getElementById('cas-stock').value = '0';
+    document.getElementById('cas-clientes').value = '0';
+    document.getElementById('cas-proveedor').value = '0';
     document.getElementById('cas-descripcion').value = '';
   }
 
@@ -426,6 +441,8 @@ async function guardarCasillero(event) {
     codigo: document.getElementById('cas-codigo').value.trim(),
     nombre: document.getElementById('cas-nombre').value.trim(),
     stock_almacen: parseInt(document.getElementById('cas-stock').value, 10) || 0,
+    en_clientes: parseInt(document.getElementById('cas-clientes').value, 10) || 0,
+    por_pagar_proveedor: parseInt(document.getElementById('cas-proveedor').value, 10) || 0,
     descripcion: document.getElementById('cas-descripcion').value.trim() || null
   };
 
@@ -482,25 +499,35 @@ async function cargarCasilleros() {
 
   const { data, error } = await db.from('casilleros').select('*').order('codigo', { ascending: true });
   if (error) {
-    tbody.innerHTML = `<tr><td colspan="6">Error: ${_escapar(error.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8">Error: ${_escapar(error.message)}</td></tr>`;
     return;
   }
 
   _cacheCasilleros = data || [];
   if (_cacheCasilleros.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6">No hay casilleros registrados.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8">No hay casilleros registrados.</td></tr>';
     return;
   }
 
   tbody.innerHTML = _cacheCasilleros.map(c => {
     const idEsc = String(c.id).replace(/'/g, "\\'");
     const activo = Boolean(c.activo);
+    const enAlmacen = Number(c.stock_almacen || 0);
+    const enClientes = Number(c.en_clientes || 0);
+    const porPagar = Number(c.por_pagar_proveedor || 0);
+    const totalNeto = enAlmacen + enClientes - porPagar;
+
     return `
       <tr>
-        <td>${_escapar(c.codigo)}</td>
-        <td>${_escapar(c.nombre)}</td>
-        <td><strong>${Number(c.stock_almacen || 0)}</strong> casilleros</td>
-        <td>${_escapar(c.descripcion || '—')}</td>
+        <td>
+          <strong>${_escapar(c.nombre)}</strong>
+          ${c.descripcion ? `<br /><small style="color:#6b7280;">${_escapar(c.descripcion)}</small>` : ''}
+        </td>
+        <td style="color:#6b7280;">${_escapar(c.codigo)}</td>
+        <td><strong>${enAlmacen} und.</strong></td>
+        <td><strong>${enClientes} und.</strong></td>
+        <td><strong>${porPagar} und.</strong></td>
+        <td><strong>${totalNeto} und.</strong></td>
         <td><span class="${activo ? 'badge-estado-activo' : 'badge-estado-inactivo'}">${activo ? 'Activo' : 'Inactivo'}</span></td>
         <td>
           <div class="acciones-usuario-grupo">
