@@ -251,10 +251,14 @@ async function cargarModuloAdmin() {
             <div>
               <label for="emp-logo-header">URL Logo Encabezado</label>
               <input id="emp-logo-header" type="url" placeholder="https://..." />
+              <label for="file-logo-header" style="font-weight:normal; font-size:12px;">O subir imagen desde tu PC</label>
+              <input id="file-logo-header" type="file" accept="image/*" onchange="subirLogoEmpresaArchivo(event, 'header')" />
             </div>
             <div>
               <label for="emp-logo-docs">URL Logo Facturas / Listas de Precios</label>
               <input id="emp-logo-docs" type="url" placeholder="https://..." />
+              <label for="file-logo-docs" style="font-weight:normal; font-size:12px;">O subir imagen desde tu PC</label>
+              <input id="file-logo-docs" type="file" accept="image/*" onchange="subirLogoEmpresaArchivo(event, 'docs')" />
             </div>
           </div>
 
@@ -461,6 +465,59 @@ async function cargarModuloAdmin() {
   if (tienePermiso('admin_usuarios')) {
     await cargarListaUsuarios();
   }
+}
+
+async function subirLogoEmpresaArchivo(event, destino) {
+  const archivo = event.target && event.target.files ? event.target.files[0] : null;
+  const msg = document.getElementById('msg-empresa');
+  if (!archivo) return;
+
+  if (!archivo.type.startsWith('image/')) {
+    alert('Selecciona un archivo de imagen válido (PNG, JPG, WEBP).');
+    event.target.value = '';
+    return;
+  }
+
+  if (archivo.size > 2 * 1024 * 1024) {
+    alert('La imagen supera los 2 MB. Elige una imagen más ligera.');
+    event.target.value = '';
+    return;
+  }
+
+  const extension = (archivo.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const nombreArchivo = `logo-${destino}-${Date.now()}.${extension}`;
+
+  if (msg) msg.textContent = 'Subiendo logo...';
+
+  const { error: uploadError } = await db.storage
+    .from('logos-empresa')
+    .upload(nombreArchivo, archivo, {
+      cacheControl: '3600',
+      upsert: true,
+      contentType: archivo.type
+    });
+
+  if (uploadError) {
+    if (msg) msg.textContent = '';
+    alert('Error al subir logo: ' + uploadError.message);
+    event.target.value = '';
+    return;
+  }
+
+  const { data: urlData } = db.storage
+    .from('logos-empresa')
+    .getPublicUrl(nombreArchivo);
+
+  const urlPublica = urlData && urlData.publicUrl ? urlData.publicUrl : '';
+  const inputUrl = document.getElementById(destino === 'header' ? 'emp-logo-header' : 'emp-logo-docs');
+  if (inputUrl && urlPublica) {
+    inputUrl.value = urlPublica;
+  }
+
+  if (msg) {
+    msg.textContent = 'Logo subido. Haz clic en "Guardar Empresa" para aplicarlo a todos.';
+  }
+  event.target.value = '';
 }
 
 async function refrescarHeaderEmpresaYTasa(forzarConsulta = false) {
