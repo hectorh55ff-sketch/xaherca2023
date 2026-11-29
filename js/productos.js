@@ -39,6 +39,17 @@ function _obtenerSkuProducto(p) {
   return p.codigo_sku || p.sku || '';
 }
 
+function _obtenerDatosEmpaqueProducto(p) {
+  const unidadesPorCaja = Math.max(1, parseInt(p?.unidades_por_caja, 10) || 1);
+  const tipoEmpaque = (p?.tipo_empaque || (p?.es_caja === false ? 'Unidad' : 'Caja')).trim();
+  const esCaja = (tipoEmpaque.toLowerCase() !== 'unidad') && unidadesPorCaja > 1;
+  return {
+    esCaja,
+    tipoEmpaque,
+    unidadesPorCaja
+  };
+}
+
 function iniciarRealtimeProductos() {
   if (_canalRealtimeProductos || typeof db === 'undefined' || typeof db.channel !== 'function') {
     return;
@@ -422,7 +433,7 @@ async function cargarModuloProductos() {
             <div class="grid">
               <div>
                 <label for="compra-producto">Producto / SKU *</label>
-                <select id="compra-producto" onchange="autocompletarCostoCompra()">
+                <select id="compra-producto" onchange="alSeleccionarProductoCompra()">
                   <option value="">Selecciona un producto...</option>
                 </select>
               </div>
@@ -435,7 +446,7 @@ async function cargarModuloProductos() {
               </div>
               <div>
                 <label id="lbl-compra-cantidad" for="compra-cantidad">Cantidad</label>
-                <input id="compra-cantidad" type="number" step="1" min="1" placeholder="Ej: 10" />
+                <input id="compra-cantidad" type="number" step="1" min="1" placeholder="Ej: 10" oninput="actualizarAyudaCantidadCompra()" />
               </div>
               <div>
                 <label id="lbl-compra-costo" for="compra-costo">Costo Unitario (USD)</label>
@@ -448,7 +459,7 @@ async function cargarModuloProductos() {
             </div>
 
             <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-top:12px;">
-              <small id="ayuda-unidades-compra" style="color:#475569;">Selecciona un producto para ver su presentación y unidades por caja.</small>
+              <small id="ayuda-unidades-compra" style="color:#475569;">Selecciona un producto para tomar su presentación y unidades por caja desde la base de datos.</small>
               <button type="button" class="btn-accion-admin btn-primary-admin" onclick="agregarItemCompraBorrador()">
                 + Agregar SKU a la Compra
               </button>
@@ -877,9 +888,8 @@ async function cargarProductos() {
       ? _formatoBsLocal(Number(p.precio_usd || 0) * Number(tasaActual))
       : 'Sin tasa hoy';
 
-    const tipoEmp = p.tipo_empaque || (p.es_caja === false ? 'Unidad' : 'Caja');
-    const undCaja = Number(p.unidades_por_caja || 1);
-    const empaqueTexto = undCaja > 1 ? `${tipoEmp} (${undCaja} und/cja)` : `${tipoEmp} (1 und)`;
+    const { tipoEmpaque, unidadesPorCaja } = _obtenerDatosEmpaqueProducto(p);
+    const empaqueTexto = unidadesPorCaja > 1 ? `${tipoEmpaque} (${unidadesPorCaja} und/cja)` : `${tipoEmpaque} (1 und)`;
 
     const detalleLote = [
       `${Number(p.stock || 0)} und.`,
@@ -920,9 +930,8 @@ function _poblarSelectProductosCompra() {
     select.innerHTML = '<option value="">Selecciona un producto...</option>' + _cacheProductos
       .filter(p => p.activo !== false)
       .map(p => {
-        const undCaja = Number(p.unidades_por_caja || 1);
-        const empaque = p.tipo_empaque || (undCaja > 1 ? 'Caja' : 'Unidad');
-        return `<option value="${p.id}">${_escapar(_obtenerSkuProducto(p))} - ${_escapar(p.nombre)} (${_escapar(empaque)} x ${undCaja} · Stock: ${Number(p.stock || 0)})</option>`;
+        const { tipoEmpaque, unidadesPorCaja } = _obtenerDatosEmpaqueProducto(p);
+        return `<option value="${p.id}">${_escapar(_obtenerSkuProducto(p))} - ${_escapar(p.nombre)} (${_escapar(tipoEmpaque)} x ${unidadesPorCaja} · Stock: ${Number(p.stock || 0)})</option>`;
       })
       .join('');
     if (actual) select.value = actual;
@@ -941,16 +950,17 @@ function _poblarSelectProductosCompra() {
 function actualizarAyudaCantidadCompra() {
   const prodId = document.getElementById('compra-producto')?.value;
   const tipoIngreso = document.getElementById('compra-tipo-ingreso')?.value || 'Unidad';
+  const cantIngresada = parseInt(document.getElementById('compra-cantidad')?.value, 10) || 0;
   const lblCant = document.getElementById('lbl-compra-cantidad');
   const lblCosto = document.getElementById('lbl-compra-costo');
   const ayuda = document.getElementById('ayuda-unidades-compra');
   const prod = _cacheProductos.find(p => String(p.id) === String(prodId));
 
-  const undCaja = prod ? Math.max(1, Number(prod.unidades_por_caja || 1)) : 1;
+  const { esCaja, tipoEmpaque, unidadesPorCaja } = _obtenerDatosEmpaqueProducto(prod);
 
   if (tipoIngreso === 'Caja') {
-    if (lblCant) lblCant.textContent = 'Cantidad de Cajas';
-    if (lblCosto) lblCosto.textContent = 'Costo por Caja (USD)';
+    if (lblCant) lblCant.textContent = `Cantidad de ${esCaja ? tipoEmpaque + 's' : 'Cajas'}`;
+    if (lblCosto) lblCosto.textContent = `Costo por ${esCaja ? tipoEmpaque : 'Caja'} (USD)`;
   } else {
     if (lblCant) lblCant.textContent = 'Cantidad de Unidades';
     if (lblCosto) lblCosto.textContent = 'Costo Unitario (USD)';
@@ -958,19 +968,37 @@ function actualizarAyudaCantidadCompra() {
 
   if (!ayuda) return;
   if (!prod) {
-    ayuda.textContent = 'Selecciona un producto para ver su presentación y unidades por caja.';
+    ayuda.textContent = 'Selecciona un producto para tomar su presentación y unidades por caja desde la base de datos.';
     return;
   }
 
   const retornoInfo = prod.envase_retornable
     ? ` · Casillero retornable: ${prod.tipo_envase_retornable || 'Sí'}`
     : '';
+  const empaqueBdTexto = esCaja
+    ? `BD: ${tipoEmpaque} de ${unidadesPorCaja} unidades`
+    : `BD: ${tipoEmpaque} (1 unidad)`;
 
-  if (tipoIngreso === 'Caja') {
-    ayuda.textContent = `1 Caja = ${undCaja} unidades (${prod.tipo_empaque || 'Caja'})${retornoInfo}.`;
-  } else {
-    ayuda.textContent = `Ingreso directo en unidades (1:${undCaja} por ${prod.tipo_empaque || 'empaque'})${retornoInfo}.`;
+  const totalUnidadesPreview = cantIngresada > 0
+    ? ` · Total a sumar: ${tipoIngreso === 'Caja' ? cantIngresada * unidadesPorCaja : cantIngresada} und.`
+    : '';
+
+  ayuda.textContent = `${empaqueBdTexto}${retornoInfo}${totalUnidadesPreview}.`;
+}
+
+function alSeleccionarProductoCompra() {
+  const prodId = document.getElementById('compra-producto')?.value;
+  const selectTipo = document.getElementById('compra-tipo-ingreso');
+  const prod = _cacheProductos.find(p => String(p.id) === String(prodId));
+
+  if (prod && selectTipo) {
+    const { esCaja } = _obtenerDatosEmpaqueProducto(prod);
+    selectTipo.value = esCaja ? 'Caja' : 'Unidad';
+  } else if (selectTipo) {
+    selectTipo.value = 'Unidad';
   }
+
+  autocompletarCostoCompra();
 }
 
 function autocompletarCostoCompra() {
@@ -984,8 +1012,8 @@ function autocompletarCostoCompra() {
 
   if (prod && inputCosto) {
     const costoBaseUnd = Number(prod.costo_usd || 0);
-    const undCaja = Math.max(1, Number(prod.unidades_por_caja || 1));
-    const sugerido = tipoIngreso === 'Caja' ? (costoBaseUnd * undCaja) : costoBaseUnd;
+    const { unidadesPorCaja } = _obtenerDatosEmpaqueProducto(prod);
+    const sugerido = tipoIngreso === 'Caja' ? (costoBaseUnd * unidadesPorCaja) : costoBaseUnd;
     if (sugerido > 0) {
       inputCosto.value = Number(sugerido.toFixed(4));
     }
@@ -1065,9 +1093,9 @@ function agregarItemCompraBorrador() {
     return;
   }
 
-  const undCaja = Math.max(1, Number(prod.unidades_por_caja || 1));
-  const unidadesReales = tipoIngreso === 'Caja' ? (cantidadIngresada * undCaja) : cantidadIngresada;
-  const costoUnitarioReal = tipoIngreso === 'Caja' ? (costoIngresado / undCaja) : costoIngresado;
+  const { tipoEmpaque, unidadesPorCaja } = _obtenerDatosEmpaqueProducto(prod);
+  const unidadesReales = tipoIngreso === 'Caja' ? (cantidadIngresada * unidadesPorCaja) : cantidadIngresada;
+  const costoUnitarioReal = tipoIngreso === 'Caja' ? (costoIngresado / unidadesPorCaja) : costoIngresado;
   const subtotalUsd = cantidadIngresada * costoIngresado;
 
   _itemsCompraBorrador.push({
@@ -1076,8 +1104,9 @@ function agregarItemCompraBorrador() {
     sku: _obtenerSkuProducto(prod),
     nombre: prod.nombre,
     tipo_ingreso: tipoIngreso,
+    tipo_empaque: tipoEmpaque,
     cantidad_ingresada: cantidadIngresada,
-    unidades_por_caja: undCaja,
+    unidades_por_caja: unidadesPorCaja,
     unidades_reales: unidadesReales,
     costo_unitario_usd: Number(costoUnitarioReal.toFixed(4)),
     subtotal_usd: Number(subtotalUsd.toFixed(4)),
@@ -1112,8 +1141,9 @@ function _renderizarItemsCompraBorrador() {
   tbody.innerHTML = _itemsCompraBorrador.map(item => {
     totalUsd += Number(item.subtotal_usd || 0);
     const uidEsc = String(item.uid).replace(/'/g, "\\'");
+    const etiquetaEmpaque = item.tipo_empaque || 'Caja';
     const ingresoDesc = item.tipo_ingreso === 'Caja'
-      ? `${item.cantidad_ingresada} caja(s) × ${item.unidades_por_caja}`
+      ? `${item.cantidad_ingresada} ${etiquetaEmpaque}(s) × ${item.unidades_por_caja} und`
       : `${item.cantidad_ingresada} und.`;
 
     return `
@@ -1207,6 +1237,7 @@ async function registrarCompraProducto(event) {
     const prod = _cacheProductos.find(p => String(p.id) === String(it.producto_id));
     if (!prod) continue;
 
+    const { unidadesPorCaja } = _obtenerDatosEmpaqueProducto(prod);
     const stockAnterior = Number(prod.stock || 0);
     const costoAnterior = Number(prod.costo_usd || 0);
     const nuevoStock = stockAnterior + Number(it.unidades_reales || 0);
@@ -1227,7 +1258,7 @@ async function registrarCompraProducto(event) {
     if (prod.envase_retornable && prod.tipo_envase_retornable) {
       const cantidadCasilleros = it.tipo_ingreso === 'Caja'
         ? Number(it.cantidad_ingresada || 0)
-        : Math.ceil(Number(it.unidades_reales || 0) / Math.max(1, Number(prod.unidades_por_caja || 1)));
+        : Math.ceil(Number(it.unidades_reales || 0) / unidadesPorCaja);
 
       const key = String(prod.tipo_envase_retornable).trim();
       acumCasilleros.set(key, (acumCasilleros.get(key) || 0) + cantidadCasilleros);
@@ -1286,11 +1317,14 @@ async function verFacturaCompra(compraId) {
       const prod = mapaProd.get(String(it.producto_id));
       const skuTexto = prod ? _obtenerSkuProducto(prod) : `ID #${it.producto_id}`;
       const nombreProd = prod ? prod.nombre : 'Producto';
-      const undCaja = Math.max(1, Number(it.unidades_por_caja || (prod && prod.unidades_por_caja) || 1));
+      const { tipoEmpaque, unidadesPorCaja } = _obtenerDatosEmpaqueProducto({
+        ...(prod || {}),
+        unidades_por_caja: it.unidades_por_caja || (prod && prod.unidades_por_caja) || 1
+      });
       const cantIngresada = Number(it.cantidad_ingresada || it.cantidad || 0);
       const tipoIngreso = it.tipo_ingreso || 'Unidad';
       const ingresoFmt = tipoIngreso === 'Caja'
-        ? `${cantIngresada} caja(s) × ${undCaja}`
+        ? `${cantIngresada} ${tipoEmpaque}(s) × ${unidadesPorCaja} und`
         : `${cantIngresada} und.`;
       const undReales = Number(it.cantidad || cantIngresada);
       const costoUnit = Number(it.costo_unitario_usd || 0);
