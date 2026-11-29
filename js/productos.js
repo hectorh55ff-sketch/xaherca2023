@@ -33,6 +33,11 @@ function _escapar(txt) {
     .replace(/'/g, '&#39;');
 }
 
+function _obtenerSkuProducto(p) {
+  if (!p) return '';
+  return p.codigo_sku || p.sku || '';
+}
+
 function iniciarRealtimeProductos() {
   if (_canalRealtimeProductos || typeof db === 'undefined' || typeof db.channel !== 'function') {
     return;
@@ -150,7 +155,7 @@ async function cargarModuloProductos() {
             <th>Precios USD (N / M / D)</th>
             <th>Costo USD</th>
             <th>Precio Bs. (Tasa Hoy)</th>
-            <th>Stock / Peso / Venc.</th>
+            <th>Stock / Empaque / Peso / Venc.</th>
             <th>Estado</th>
             <th>Acciones</th>
           </tr>
@@ -163,12 +168,12 @@ async function cargarModuloProductos() {
 
     <!-- VENTANA MODAL DEDICADA PARA CREAR / EDITAR SKU -->
     <div id="modal-sku-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
-      <div class="card" style="width:100%; max-width:820px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+      <div class="card" style="width:100%; max-width:840px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:12px;">
           <div>
             <h4 id="titulo-modal-sku" style="margin:0; font-size:18px;">Agregar Nuevo SKU al Inventario</h4>
             <p style="margin:4px 0 0; font-size:13px; color:#6b7280;">
-              Configura nombre, proveedor/marca, precios de venta (Normal, Mayorista, Distribuidor), costo, envase retornable, existencia y vencimiento.
+              Configura nombre, proveedor/marca, precios de venta (Normal, Mayorista, Distribuidor), costo, empaque/caja, envase retornable, existencia y vencimiento.
             </p>
           </div>
           <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarModalProducto()">Cerrar</button>
@@ -212,6 +217,18 @@ async function cargarModuloProductos() {
 
           <div class="grid">
             <div>
+              <label for="prod-tipo-empaque">Presentación / Empaque</label>
+              <select id="prod-tipo-empaque" onchange="toggleUnidadesCaja()">
+                <option value="Caja">Caja</option>
+                <option value="Bulto / Fardo">Bulto / Fardo</option>
+                <option value="Unidad">Unidad</option>
+              </select>
+            </div>
+            <div id="campo-unidades-caja">
+              <label for="prod-unidades-caja">Unidades por Caja / Empaque</label>
+              <input id="prod-unidades-caja" type="number" step="1" min="1" value="1" required />
+            </div>
+            <div>
               <label for="prod-peso">Peso Unitario (kg)</label>
               <input id="prod-peso" type="number" step="0.001" min="0" placeholder="Ej: 10" />
             </div>
@@ -221,6 +238,9 @@ async function cargarModuloProductos() {
                 <option value="">No retornable</option>
               </select>
             </div>
+          </div>
+
+          <div class="grid">
             <div>
               <label for="prod-stock">Existencia Lote (Nuevo Lote)</label>
               <input id="prod-stock" type="number" step="1" min="0" value="0" required />
@@ -309,6 +329,19 @@ async function cargarModuloProductos() {
   await cargarProductos();
   _poblarSelectProductosCompra();
   await cargarCompras();
+}
+
+function toggleUnidadesCaja() {
+  const tipo = document.getElementById('prod-tipo-empaque')?.value || 'Caja';
+  const inputUnd = document.getElementById('prod-unidades-caja');
+  if (!inputUnd) return;
+
+  if (tipo === 'Unidad') {
+    inputUnd.value = '1';
+    inputUnd.min = '1';
+  } else if (!inputUnd.value || Number(inputUnd.value) < 1) {
+    inputUnd.value = '12';
+  }
 }
 
 function limpiarFormCasillero() {
@@ -455,20 +488,24 @@ function abrirModalProducto(productoId = null) {
   if (productoId) {
     const p = _cacheProductos.find(x => String(x.id) === String(productoId));
     if (!p) return;
-    if (titulo) titulo.textContent = `Editar SKU: ${p.sku || ''}`;
+    const skuValor = _obtenerSkuProducto(p);
+    if (titulo) titulo.textContent = `Editar SKU: ${skuValor}`;
     if (btnGuardar) btnGuardar.textContent = 'Guardar Cambios SKU';
 
     document.getElementById('prod-id').value = p.id;
-    document.getElementById('prod-sku').value = p.sku || '';
+    document.getElementById('prod-sku').value = skuValor;
     document.getElementById('prod-nombre').value = p.nombre || '';
     document.getElementById('prod-proveedor').value = p.proveedor_marca || '';
     document.getElementById('prod-precio').value = Number(p.precio_usd || 0);
     document.getElementById('prod-precio-mayor').value = p.precio_mayorista_usd != null ? Number(p.precio_mayorista_usd) : '';
     document.getElementById('prod-precio-dist').value = p.precio_distribuidor_usd != null ? Number(p.precio_distribuidor_usd) : '';
     document.getElementById('prod-costo').value = Number(p.costo_usd || 0);
+    document.getElementById('prod-tipo-empaque').value = p.tipo_empaque || (p.es_caja === false ? 'Unidad' : 'Caja');
+    document.getElementById('prod-unidades-caja').value = Number(p.unidades_por_caja || 1);
     document.getElementById('prod-peso').value = p.peso_unitario_kg != null ? Number(p.peso_unitario_kg) : '';
     document.getElementById('prod-stock').value = Number(p.stock || 0);
     document.getElementById('prod-vencimiento').value = p.fecha_vencimiento || '';
+    toggleUnidadesCaja();
 
     const envaseSel = document.getElementById('prod-envase-retornable');
     const tipoEnvase = p.envase_retornable ? (p.tipo_envase_retornable || 'Envase Retornable') : '';
@@ -492,10 +529,13 @@ function abrirModalProducto(productoId = null) {
     document.getElementById('prod-precio-mayor').value = '';
     document.getElementById('prod-precio-dist').value = '';
     document.getElementById('prod-costo').value = '';
+    document.getElementById('prod-tipo-empaque').value = 'Caja';
+    document.getElementById('prod-unidades-caja').value = '1';
     document.getElementById('prod-peso').value = '';
     document.getElementById('prod-stock').value = '0';
     document.getElementById('prod-vencimiento').value = '';
     document.getElementById('prod-envase-retornable').value = '';
+    toggleUnidadesCaja();
   }
 
   if (overlay) {
@@ -519,21 +559,29 @@ async function guardarProducto(event) {
   const msg = document.getElementById('msg-producto');
   if (msg) msg.textContent = '';
 
+  const codigoSkuTexto = document.getElementById('prod-sku').value.trim();
   const mayorVal = document.getElementById('prod-precio-mayor').value;
   const distVal = document.getElementById('prod-precio-dist').value;
+  const tipoEmpaqueVal = document.getElementById('prod-tipo-empaque')?.value || 'Caja';
+  const unidadesCajaVal = parseInt(document.getElementById('prod-unidades-caja')?.value, 10) || 1;
+  const esCajaVal = tipoEmpaqueVal !== 'Unidad' && unidadesCajaVal > 1;
   const pesoVal = document.getElementById('prod-peso').value;
   const vencVal = document.getElementById('prod-vencimiento').value;
   const tipoEnvaseVal = document.getElementById('prod-envase-retornable').value.trim();
   const esRetornable = Boolean(tipoEnvaseVal);
 
   const payload = {
-    sku: document.getElementById('prod-sku').value.trim(),
+    sku: codigoSkuTexto,
+    codigo_sku: codigoSkuTexto,
     nombre: document.getElementById('prod-nombre').value.trim(),
     proveedor_marca: document.getElementById('prod-proveedor').value.trim() || null,
     precio_usd: parseFloat(document.getElementById('prod-precio').value) || 0,
     precio_mayorista_usd: mayorVal !== '' ? parseFloat(mayorVal) : null,
     precio_distribuidor_usd: distVal !== '' ? parseFloat(distVal) : null,
     costo_usd: parseFloat(document.getElementById('prod-costo').value) || 0,
+    es_caja: esCajaVal,
+    tipo_empaque: tipoEmpaqueVal,
+    unidades_por_caja: unidadesCajaVal > 0 ? unidadesCajaVal : 1,
     peso_unitario_kg: pesoVal !== '' ? parseFloat(pesoVal) : null,
     envase_retornable: esRetornable,
     tipo_envase_retornable: esRetornable ? tipoEnvaseVal : null,
@@ -573,7 +621,8 @@ async function alternarEstadoProducto(id) {
 async function eliminarProducto(id) {
   const p = _cacheProductos.find(x => String(x.id) === String(id));
   if (!p) return;
-  if (!confirm(`¿Eliminar el SKU "${p.sku} - ${p.nombre}"?`)) return;
+  const skuTexto = _obtenerSkuProducto(p);
+  if (!confirm(`¿Eliminar el SKU "${skuTexto} - ${p.nombre}"?`)) return;
 
   const { error } = await db.from('productos').delete().eq('id', p.id);
   if (error) {
@@ -605,6 +654,7 @@ async function cargarProductos() {
   tbody.innerHTML = _cacheProductos.map(p => {
     const idEsc = String(p.id).replace(/'/g, "\\'");
     const activo = Boolean(p.activo);
+    const skuTexto = _obtenerSkuProducto(p);
 
     const envaseTexto = p.envase_retornable
       ? `Retornable (${p.tipo_envase_retornable || 'Casillero'})`
@@ -620,15 +670,20 @@ async function cargarProductos() {
       ? _formatoBsLocal(Number(p.precio_usd || 0) * Number(tasaActual))
       : 'Sin tasa hoy';
 
+    const tipoEmp = p.tipo_empaque || (p.es_caja === false ? 'Unidad' : 'Caja');
+    const undCaja = Number(p.unidades_por_caja || 1);
+    const empaqueTexto = undCaja > 1 ? `${tipoEmp} (${undCaja} und/cja)` : `${tipoEmp} (1 und)`;
+
     const detalleLote = [
       `${Number(p.stock || 0)} und.`,
+      empaqueTexto,
       p.peso_unitario_kg != null ? `${Number(p.peso_unitario_kg)} kg` : null,
       p.fecha_vencimiento ? `Vence: ${p.fecha_vencimiento}` : null
     ].filter(Boolean).join(' · ');
 
     return `
       <tr>
-        <td>${_escapar(p.sku)}</td>
+        <td>${_escapar(skuTexto)}</td>
         <td>
           <strong>${_escapar(p.nombre)}</strong><br />
           <small style="color:#6b7280;">${_escapar(p.proveedor_marca || 'Sin proveedor')}</small>
@@ -657,7 +712,7 @@ function _poblarSelectProductosCompra() {
   const actual = select.value;
   select.innerHTML = '<option value="">Selecciona un producto...</option>' + _cacheProductos
     .filter(p => p.activo !== false)
-    .map(p => `<option value="${p.id}">${_escapar(p.sku)} - ${_escapar(p.nombre)} (Stock: ${Number(p.stock || 0)})</option>`)
+    .map(p => `<option value="${p.id}">${_escapar(_obtenerSkuProducto(p))} - ${_escapar(p.nombre)} (Stock: ${Number(p.stock || 0)})</option>`)
     .join('');
   if (actual) select.value = actual;
 }
