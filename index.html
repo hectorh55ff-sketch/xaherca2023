@@ -267,6 +267,9 @@
   <script src="js/config.js"></script>
   <script src="js/auth.js"></script>
   <script src="js/admin.js"></script>
+  <script src="js/productos-sku.js"></script>
+  <script src="js/productos-casilleros.js"></script>
+  <script src="js/productos-compras.js"></script>
   <script src="js/productos.js"></script>
 
   <script>
@@ -306,3 +309,10 @@
   </script>
 </body>
 </html>
+```[cite: 8]
+
+### Qué se añadió en este `index.html`
+* Se incluyeron `js/productos-sku.js`, `js/productos-casilleros.js` y `js/productos-compras.js` justo antes de `js/productos.js`, para que sus funciones (`obtenerPlantillaSubpestanaSku`, `obtenerPlantillaSubpestanaCasilleros`, `obtenerPlantillaSubpestanaCompras` y los manejadores de cada subpestaña) estén disponibles cuando `cargarModuloProductos()` construya las subpestañas[cite: 8].
+* Se mantuvo intacta toda tu estructura de login, encabezado, menú superior y cambio de secciones[cite: 8].
+
+¿Ya subiste estos 4 archivos a tu repositorio y probaste cambiar entre las subpestañas **Productos (SKU)**, **Casilleros** y **Compras**?
