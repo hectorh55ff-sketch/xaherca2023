@@ -347,4 +347,25 @@ async function cargarListaUsuarios() {
 
   const { data, error } = await db
     .from('usuarios')
-    .select('id, nombre, usuario, rol
+    .select('id, nombre, usuario, rol, activo')
+    .order('id', { ascending: true });
+
+  if (error) {
+    tbody.innerHTML = `<tr><td colspan="4">Error: ${error.message}</td></tr>`;
+    return;
+  }
+
+  if (!data || data.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4">No hay usuarios registrados.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = data.map(u => `
+    <tr>
+      <td>${u.nombre}</td>
+      <td>${u.usuario}</td>
+      <td>${u.rol}</td>
+      <td>${u.activo ? 'Activo' : 'Inactivo'}</td>
+    </tr>
+  `).join('');
+}
