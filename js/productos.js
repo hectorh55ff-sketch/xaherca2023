@@ -1,5 +1,14 @@
 // js/productos.js
 
+if (typeof formatoVES !== 'function') {
+  window.formatoVES = function (monto) {
+    return 'Bs. ' + Number(monto || 0).toLocaleString('es-VE', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 4
+    });
+  };
+}
+
 let _cacheCasilleros = [];
 let _cacheProductos = [];
 let _cacheCompras = [];
@@ -12,10 +21,7 @@ function _formatoUSD(valor) {
 
 function _formatoBsLocal(valor) {
   const num = Number(valor || 0);
-  if (typeof formatoVES === 'function') {
-    return formatoVES(num);
-  }
-  return `Bs. ${num.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+  return formatoVES(num);
 }
 
 function _escapar(txt) {
@@ -37,7 +43,7 @@ function iniciarRealtimeProductos() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'casilleros' }, async () => {
       if (document.getElementById('tabla-casilleros')) {
         await cargarCasilleros();
-        _poblarSelectCasilleros();
+        _poblarOpcionesEnvaseRetornable();
       }
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'productos' }, async () => {
@@ -83,19 +89,19 @@ async function cargarModuloProductos() {
   const tasaHoy = typeof obtenerTasaActiva === 'function' ? await obtenerTasaActiva(true) : null;
 
   contenedor.innerHTML = `
-    <!-- CASILLEROS -->
+    <!-- CASILLEROS / ENVASES RETORNABLES -->
     <div class="card" style="box-shadow:none; border:1px solid #e5e7eb;">
-      <h4>Casilleros / Ubicaciones de Almacén</h4>
+      <h4>Casilleros y Envases Retornables</h4>
       <form onsubmit="guardarCasillero(event)">
         <input id="cas-id" type="hidden" />
         <div class="grid">
           <div>
             <label for="cas-codigo">Código</label>
-            <input id="cas-codigo" type="text" placeholder="Ej: A-01" required />
+            <input id="cas-codigo" type="text" placeholder="Ej: CST-24" required />
           </div>
           <div>
-            <label for="cas-nombre">Nombre / Pasillo</label>
-            <input id="cas-nombre" type="text" placeholder="Ej: Pasillo 1 - Secos" required />
+            <label for="cas-nombre">Nombre / Tipo de Envase</label>
+            <input id="cas-nombre" type="text" placeholder="Ej: Cesta Refresco 24x" required />
           </div>
           <div>
             <label for="cas-descripcion">Descripción</label>
@@ -103,7 +109,7 @@ async function cargarModuloProductos() {
           </div>
         </div>
         <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap;">
-          <button type="submit" id="btn-guardar-casillero" class="btn-accion-admin btn-primary-admin">Guardar Casillero</button>
+          <button type="submit" class="btn-accion-admin btn-primary-admin">Guardar Casillero</button>
           <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="limpiarFormCasillero()">Limpiar</button>
         </div>
         <div id="msg-casillero" class="ok-msg"></div>
@@ -113,7 +119,7 @@ async function cargarModuloProductos() {
         <thead>
           <tr>
             <th>Código</th>
-            <th>Nombre</th>
+            <th>Nombre / Tipo Envase</th>
             <th>Descripción</th>
             <th>Estado</th>
             <th>Acciones</th>
@@ -125,64 +131,26 @@ async function cargarModuloProductos() {
       </table>
     </div>
 
-    <!-- PRODUCTOS -->
+    <!-- PRODUCTOS / SKU -->
     <div class="card" style="box-shadow:none; border:1px solid #e5e7eb;">
-      <h4>Catálogo de Productos y Precios</h4>
-      <form onsubmit="guardarProducto(event)">
-        <input id="prod-id" type="hidden" />
-        <div class="grid">
-          <div>
-            <label for="prod-sku">SKU / Código</label>
-            <input id="prod-sku" type="text" placeholder="Ej: PRD-001" required />
-          </div>
-          <div>
-            <label for="prod-nombre">Nombre del producto</label>
-            <input id="prod-nombre" type="text" required />
-          </div>
-          <div>
-            <label for="prod-casillero">Casillero</label>
-            <select id="prod-casillero">
-              <option value="">Sin casillero</option>
-            </select>
-          </div>
-          <div>
-            <label for="prod-costo">Costo Unitario (USD)</label>
-            <input id="prod-costo" type="number" step="0.0001" min="0" required />
-          </div>
-          <div>
-            <label for="prod-precio">Precio Base (USD)</label>
-            <input id="prod-precio" type="number" step="0.0001" min="0" required />
-          </div>
-          <div>
-            <label for="prod-precio-mayor">Precio Mayorista (USD)</label>
-            <input id="prod-precio-mayor" type="number" step="0.0001" min="0" />
-          </div>
-          <div>
-            <label for="prod-precio-dist">Precio Distribuidor (USD)</label>
-            <input id="prod-precio-dist" type="number" step="0.0001" min="0" />
-          </div>
-          <div>
-            <label for="prod-stock">Stock Inicial / Actual</label>
-            <input id="prod-stock" type="number" step="1" min="0" value="0" required />
-          </div>
-        </div>
-        <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap;">
-          <button type="submit" class="btn-accion-admin btn-primary-admin">Guardar Producto</button>
-          <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="limpiarFormProducto()">Limpiar</button>
-        </div>
-        <div id="msg-producto" class="ok-msg"></div>
-      </form>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+        <h4 style="margin:0;">Catálogo de Productos y Precios (SKU)</h4>
+        <button type="button" class="btn-accion-admin btn-primary-admin" onclick="abrirModalProducto()">
+          + Agregar Nuevo SKU
+        </button>
+      </div>
+      <div id="msg-producto" class="ok-msg"></div>
 
       <table>
         <thead>
           <tr>
             <th>SKU</th>
-            <th>Producto</th>
-            <th>Casillero</th>
+            <th>Producto / Marca</th>
+            <th>Envase Retornable</th>
+            <th>Precios USD (N / M / D)</th>
             <th>Costo USD</th>
-            <th>Precio USD</th>
             <th>Precio Bs. (Tasa Hoy)</th>
-            <th>Stock</th>
+            <th>Stock / Peso / Venc.</th>
             <th>Estado</th>
             <th>Acciones</th>
           </tr>
@@ -191,6 +159,84 @@ async function cargarModuloProductos() {
           <tr><td colspan="9">Cargando productos...</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- VENTANA MODAL DEDICADA PARA CREAR / EDITAR SKU -->
+    <div id="modal-sku-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
+      <div class="card" style="width:100%; max-width:820px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:12px;">
+          <div>
+            <h4 id="titulo-modal-sku" style="margin:0; font-size:18px;">Agregar Nuevo SKU al Inventario</h4>
+            <p style="margin:4px 0 0; font-size:13px; color:#6b7280;">
+              Configura nombre, proveedor/marca, precios de venta (Normal, Mayorista, Distribuidor), costo, envase retornable, existencia y vencimiento.
+            </p>
+          </div>
+          <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarModalProducto()">Cerrar</button>
+        </div>
+
+        <form onsubmit="guardarProducto(event)" style="margin-top:12px;">
+          <input id="prod-id" type="hidden" />
+          <div class="grid">
+            <div>
+              <label for="prod-sku">Código SKU *</label>
+              <input id="prod-sku" type="text" placeholder="Ej: MAL-2L" required />
+            </div>
+            <div>
+              <label for="prod-nombre">Nombre del Producto *</label>
+              <input id="prod-nombre" type="text" placeholder="Ej: Malta Polar 2L (6-Pack)" required />
+            </div>
+            <div>
+              <label for="prod-proveedor">Proveedor / Marca *</label>
+              <input id="prod-proveedor" type="text" placeholder="Ej: Alimentos Polar / Pepsi" required />
+            </div>
+          </div>
+
+          <div class="grid">
+            <div>
+              <label for="prod-precio">Precio Venta Normal ($)</label>
+              <input id="prod-precio" type="number" step="0.0001" min="0" required />
+            </div>
+            <div>
+              <label for="prod-precio-mayor">Precio Venta Mayorista ($)</label>
+              <input id="prod-precio-mayor" type="number" step="0.0001" min="0" />
+            </div>
+            <div>
+              <label for="prod-precio-dist">Precio Venta Distribuidor ($)</label>
+              <input id="prod-precio-dist" type="number" step="0.0001" min="0" />
+            </div>
+            <div>
+              <label for="prod-costo">Precio Compra / Costo ($)</label>
+              <input id="prod-costo" type="number" step="0.0001" min="0" required />
+            </div>
+          </div>
+
+          <div class="grid">
+            <div>
+              <label for="prod-peso">Peso Unitario (kg)</label>
+              <input id="prod-peso" type="number" step="0.001" min="0" placeholder="Ej: 10" />
+            </div>
+            <div>
+              <label for="prod-envase-retornable">Envase Retornable (Casillero)</label>
+              <select id="prod-envase-retornable">
+                <option value="">No retornable</option>
+              </select>
+            </div>
+            <div>
+              <label for="prod-stock">Existencia Lote (Nuevo Lote)</label>
+              <input id="prod-stock" type="number" step="1" min="0" value="0" required />
+            </div>
+            <div>
+              <label for="prod-vencimiento">Fecha de Vencimiento</label>
+              <input id="prod-vencimiento" type="date" />
+            </div>
+          </div>
+
+          <div style="margin-top:18px; display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarModalProducto()">Cancelar</button>
+            <button type="submit" id="btn-guardar-sku" class="btn-accion-admin btn-activar-usr">Guardar Nuevo SKU</button>
+          </div>
+        </form>
+      </div>
     </div>
 
     <!-- COMPRAS -->
@@ -259,7 +305,7 @@ async function cargarModuloProductos() {
   `;
 
   await cargarCasilleros();
-  _poblarSelectCasilleros();
+  _poblarOpcionesEnvaseRetornable();
   await cargarProductos();
   _poblarSelectProductosCompra();
   await cargarCompras();
@@ -307,7 +353,7 @@ async function guardarCasillero(event) {
   if (msg) msg.textContent = 'Casillero guardado correctamente.';
   limpiarFormCasillero();
   await cargarCasilleros();
-  _poblarSelectCasilleros();
+  _poblarOpcionesEnvaseRetornable();
 }
 
 async function alternarEstadoCasillero(id) {
@@ -324,7 +370,7 @@ async function alternarEstadoCasillero(id) {
     return;
   }
   await cargarCasilleros();
-  _poblarSelectCasilleros();
+  _poblarOpcionesEnvaseRetornable();
 }
 
 async function eliminarCasillero(id) {
@@ -338,7 +384,7 @@ async function eliminarCasillero(id) {
     return;
   }
   await cargarCasilleros();
-  _poblarSelectCasilleros();
+  _poblarOpcionesEnvaseRetornable();
 }
 
 async function cargarCasilleros() {
@@ -378,42 +424,93 @@ async function cargarCasilleros() {
   }).join('');
 }
 
-function _poblarSelectCasilleros() {
-  const select = document.getElementById('prod-casillero');
+function _poblarOpcionesEnvaseRetornable() {
+  const select = document.getElementById('prod-envase-retornable');
   if (!select) return;
-  const valorActual = select.value;
-  select.innerHTML = '<option value="">Sin casillero</option>' + _cacheCasilleros
+  const actual = select.value;
+
+  const opcionesCasilleros = _cacheCasilleros
     .filter(c => c.activo !== false)
-    .map(c => `<option value="${c.id}">${_escapar(c.codigo)} - ${_escapar(c.nombre)}</option>`)
-    .join('');
-  if (valorActual) select.value = valorActual;
+    .map(c => `<option value="${_escapar(c.nombre)}">${_escapar(c.nombre)} (${_escapar(c.codigo)})</option>`);
+
+  select.innerHTML = '<option value="">No retornable</option>' + opcionesCasilleros.join('');
+  if (actual) {
+    const existe = Array.from(select.options).some(opt => opt.value === actual);
+    if (!existe) {
+      const extra = document.createElement('option');
+      extra.value = actual;
+      extra.textContent = actual;
+      select.appendChild(extra);
+    }
+    select.value = actual;
+  }
 }
 
-function limpiarFormProducto() {
-  document.getElementById('prod-id').value = '';
-  document.getElementById('prod-sku').value = '';
-  document.getElementById('prod-nombre').value = '';
-  document.getElementById('prod-casillero').value = '';
-  document.getElementById('prod-costo').value = '';
-  document.getElementById('prod-precio').value = '';
-  document.getElementById('prod-precio-mayor').value = '';
-  document.getElementById('prod-precio-dist').value = '';
-  document.getElementById('prod-stock').value = '0';
+function abrirModalProducto(productoId = null) {
+  const overlay = document.getElementById('modal-sku-overlay');
+  const titulo = document.getElementById('titulo-modal-sku');
+  const btnGuardar = document.getElementById('btn-guardar-sku');
+  _poblarOpcionesEnvaseRetornable();
+
+  if (productoId) {
+    const p = _cacheProductos.find(x => String(x.id) === String(productoId));
+    if (!p) return;
+    if (titulo) titulo.textContent = `Editar SKU: ${p.sku || ''}`;
+    if (btnGuardar) btnGuardar.textContent = 'Guardar Cambios SKU';
+
+    document.getElementById('prod-id').value = p.id;
+    document.getElementById('prod-sku').value = p.sku || '';
+    document.getElementById('prod-nombre').value = p.nombre || '';
+    document.getElementById('prod-proveedor').value = p.proveedor_marca || '';
+    document.getElementById('prod-precio').value = Number(p.precio_usd || 0);
+    document.getElementById('prod-precio-mayor').value = p.precio_mayorista_usd != null ? Number(p.precio_mayorista_usd) : '';
+    document.getElementById('prod-precio-dist').value = p.precio_distribuidor_usd != null ? Number(p.precio_distribuidor_usd) : '';
+    document.getElementById('prod-costo').value = Number(p.costo_usd || 0);
+    document.getElementById('prod-peso').value = p.peso_unitario_kg != null ? Number(p.peso_unitario_kg) : '';
+    document.getElementById('prod-stock').value = Number(p.stock || 0);
+    document.getElementById('prod-vencimiento').value = p.fecha_vencimiento || '';
+
+    const envaseSel = document.getElementById('prod-envase-retornable');
+    const tipoEnvase = p.envase_retornable ? (p.tipo_envase_retornable || 'Envase Retornable') : '';
+    if (envaseSel) {
+      if (tipoEnvase && !Array.from(envaseSel.options).some(o => o.value === tipoEnvase)) {
+        const opt = document.createElement('option');
+        opt.value = tipoEnvase;
+        opt.textContent = tipoEnvase;
+        envaseSel.appendChild(opt);
+      }
+      envaseSel.value = tipoEnvase;
+    }
+  } else {
+    if (titulo) titulo.textContent = 'Agregar Nuevo SKU al Inventario';
+    if (btnGuardar) btnGuardar.textContent = 'Guardar Nuevo SKU';
+    document.getElementById('prod-id').value = '';
+    document.getElementById('prod-sku').value = '';
+    document.getElementById('prod-nombre').value = '';
+    document.getElementById('prod-proveedor').value = '';
+    document.getElementById('prod-precio').value = '';
+    document.getElementById('prod-precio-mayor').value = '';
+    document.getElementById('prod-precio-dist').value = '';
+    document.getElementById('prod-costo').value = '';
+    document.getElementById('prod-peso').value = '';
+    document.getElementById('prod-stock').value = '0';
+    document.getElementById('prod-vencimiento').value = '';
+    document.getElementById('prod-envase-retornable').value = '';
+  }
+
+  if (overlay) {
+    overlay.style.display = 'flex';
+    document.getElementById('prod-sku').focus();
+  }
+}
+
+function cerrarModalProducto() {
+  const overlay = document.getElementById('modal-sku-overlay');
+  if (overlay) overlay.style.display = 'none';
 }
 
 function editarProducto(id) {
-  const p = _cacheProductos.find(x => String(x.id) === String(id));
-  if (!p) return;
-  document.getElementById('prod-id').value = p.id;
-  document.getElementById('prod-sku').value = p.sku || '';
-  document.getElementById('prod-nombre').value = p.nombre || '';
-  document.getElementById('prod-casillero').value = p.casillero_id || '';
-  document.getElementById('prod-costo').value = Number(p.costo_usd || 0);
-  document.getElementById('prod-precio').value = Number(p.precio_usd || 0);
-  document.getElementById('prod-precio-mayor').value = p.precio_mayorista_usd != null ? Number(p.precio_mayorista_usd) : '';
-  document.getElementById('prod-precio-dist').value = p.precio_distribuidor_usd != null ? Number(p.precio_distribuidor_usd) : '';
-  document.getElementById('prod-stock').value = Number(p.stock || 0);
-  document.getElementById('prod-sku').focus();
+  abrirModalProducto(id);
 }
 
 async function guardarProducto(event) {
@@ -422,19 +519,26 @@ async function guardarProducto(event) {
   const msg = document.getElementById('msg-producto');
   if (msg) msg.textContent = '';
 
-  const casVal = document.getElementById('prod-casillero').value;
   const mayorVal = document.getElementById('prod-precio-mayor').value;
   const distVal = document.getElementById('prod-precio-dist').value;
+  const pesoVal = document.getElementById('prod-peso').value;
+  const vencVal = document.getElementById('prod-vencimiento').value;
+  const tipoEnvaseVal = document.getElementById('prod-envase-retornable').value.trim();
+  const esRetornable = Boolean(tipoEnvaseVal);
 
   const payload = {
     sku: document.getElementById('prod-sku').value.trim(),
     nombre: document.getElementById('prod-nombre').value.trim(),
-    casillero_id: casVal ? Number(casVal) : null,
-    costo_usd: parseFloat(document.getElementById('prod-costo').value) || 0,
+    proveedor_marca: document.getElementById('prod-proveedor').value.trim() || null,
     precio_usd: parseFloat(document.getElementById('prod-precio').value) || 0,
     precio_mayorista_usd: mayorVal !== '' ? parseFloat(mayorVal) : null,
     precio_distribuidor_usd: distVal !== '' ? parseFloat(distVal) : null,
-    stock: parseInt(document.getElementById('prod-stock').value, 10) || 0
+    costo_usd: parseFloat(document.getElementById('prod-costo').value) || 0,
+    peso_unitario_kg: pesoVal !== '' ? parseFloat(pesoVal) : null,
+    envase_retornable: esRetornable,
+    tipo_envase_retornable: esRetornable ? tipoEnvaseVal : null,
+    stock: parseInt(document.getElementById('prod-stock').value, 10) || 0,
+    fecha_vencimiento: vencVal || null
   };
 
   const query = id
@@ -443,12 +547,12 @@ async function guardarProducto(event) {
 
   const { error } = await query;
   if (error) {
-    alert('Error al guardar producto: ' + error.message);
+    alert('Error al guardar SKU: ' + error.message);
     return;
   }
 
-  if (msg) msg.textContent = 'Producto guardado correctamente.';
-  limpiarFormProducto();
+  if (msg) msg.textContent = id ? 'SKU actualizado correctamente.' : 'Nuevo SKU guardado en inventario.';
+  cerrarModalProducto();
   await cargarProductos();
   _poblarSelectProductosCompra();
 }
@@ -469,7 +573,7 @@ async function alternarEstadoProducto(id) {
 async function eliminarProducto(id) {
   const p = _cacheProductos.find(x => String(x.id) === String(id));
   if (!p) return;
-  if (!confirm(`¿Eliminar el producto "${p.sku} - ${p.nombre}"?`)) return;
+  if (!confirm(`¿Eliminar el SKU "${p.sku} - ${p.nombre}"?`)) return;
 
   const { error } = await db.from('productos').delete().eq('id', p.id);
   if (error) {
@@ -492,30 +596,48 @@ async function cargarProductos() {
 
   _cacheProductos = data || [];
   if (_cacheProductos.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9">No hay productos registrados.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9">No hay productos registrados. Haz clic en "+ Agregar Nuevo SKU".</td></tr>';
     return;
   }
 
-  const mapaCas = new Map(_cacheCasilleros.map(c => [String(c.id), `${c.codigo} - ${c.nombre}`]));
   const tasaActual = typeof obtenerTasaActiva === 'function' ? await obtenerTasaActiva(false) : null;
 
   tbody.innerHTML = _cacheProductos.map(p => {
     const idEsc = String(p.id).replace(/'/g, "\\'");
     const activo = Boolean(p.activo);
-    const casLabel = p.casillero_id ? (mapaCas.get(String(p.casillero_id)) || `#${p.casillero_id}`) : '—';
+
+    const envaseTexto = p.envase_retornable
+      ? `Retornable (${p.tipo_envase_retornable || 'Casillero'})`
+      : 'No retornable';
+
+    const preciosLineas = [
+      `N: ${_formatoUSD(p.precio_usd)}`,
+      p.precio_mayorista_usd != null ? `M: ${_formatoUSD(p.precio_mayorista_usd)}` : null,
+      p.precio_distribuidor_usd != null ? `D: ${_formatoUSD(p.precio_distribuidor_usd)}` : null
+    ].filter(Boolean).join(' · ');
+
     const precioBsTexto = tasaActual
       ? _formatoBsLocal(Number(p.precio_usd || 0) * Number(tasaActual))
       : 'Sin tasa hoy';
 
+    const detalleLote = [
+      `${Number(p.stock || 0)} und.`,
+      p.peso_unitario_kg != null ? `${Number(p.peso_unitario_kg)} kg` : null,
+      p.fecha_vencimiento ? `Vence: ${p.fecha_vencimiento}` : null
+    ].filter(Boolean).join(' · ');
+
     return `
       <tr>
         <td>${_escapar(p.sku)}</td>
-        <td>${_escapar(p.nombre)}</td>
-        <td>${_escapar(casLabel)}</td>
+        <td>
+          <strong>${_escapar(p.nombre)}</strong><br />
+          <small style="color:#6b7280;">${_escapar(p.proveedor_marca || 'Sin proveedor')}</small>
+        </td>
+        <td>${_escapar(envaseTexto)}</td>
+        <td>${_escapar(preciosLineas)}</td>
         <td>${_formatoUSD(p.costo_usd)}</td>
-        <td>${_formatoUSD(p.precio_usd)}</td>
         <td>${_escapar(precioBsTexto)}</td>
-        <td>${Number(p.stock || 0)}</td>
+        <td>${_escapar(detalleLote)}</td>
         <td><span class="${activo ? 'badge-estado-activo' : 'badge-estado-inactivo'}">${activo ? 'Activo' : 'Inactivo'}</span></td>
         <td>
           <div class="acciones-usuario-grupo">
