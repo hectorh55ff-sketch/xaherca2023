@@ -101,6 +101,76 @@ function obtenerPlantillaSubpestanaCasilleros() {
       </table>
     </div>
 
+    <!-- MÓDULO DE REPORTES DE CASILLEROS (100% SQL) -->
+    <div class="card" style="box-shadow:none; border:1px solid #e5e7eb; margin-top:16px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
+        <div>
+          <h4 style="margin:0;">Reportes de Casilleros</h4>
+          <small style="color:#64748b;">Consulta directa a SQL: casilleros en clientes, pagos de clientes y movimientos con proveedores.</small>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btn-rep-cas-clientes" class="btn-accion-admin btn-primary-admin" onclick="seleccionarReporteCasilleros('clientes')">
+            Casilleros en Clientes
+          </button>
+          <button type="button" id="btn-rep-cas-pagos" class="btn-accion-admin btn-secundario-admin" onclick="seleccionarReporteCasilleros('pagos_clientes')">
+            Pagos de Casilleros (Clientes)
+          </button>
+          <button type="button" id="btn-rep-cas-proveedores" class="btn-accion-admin btn-secundario-admin" onclick="seleccionarReporteCasilleros('proveedores')">
+            Casilleros Proveedores
+          </button>
+          <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="imprimirReporteCasillerosActual()">
+            Imprimir
+          </button>
+        </div>
+      </div>
+
+      <input id="rep-cas-tipo-activo" type="hidden" value="clientes" />
+
+      <div style="padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:12px;">
+        <div style="display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap;">
+          <div style="flex:0 0 135px; min-width:125px;">
+            <label for="rep-cas-desde" style="font-size:11.5px; margin-bottom:2px; display:block;">Fecha Desde</label>
+            <input id="rep-cas-desde" type="date" onchange="cargarReporteCasillerosSql()" style="padding:5px 7px; font-size:12px; height:31px;" />
+          </div>
+          <div style="flex:0 0 135px; min-width:125px;">
+            <label for="rep-cas-hasta" style="font-size:11.5px; margin-bottom:2px; display:block;">Fecha Hasta</label>
+            <input id="rep-cas-hasta" type="date" onchange="cargarReporteCasillerosSql()" style="padding:5px 7px; font-size:12px; height:31px;" />
+          </div>
+          <div id="wrap-filtro-rep-cliente" style="flex:1 1 165px; min-width:145px;">
+            <label for="rep-cas-cliente" style="font-size:11.5px; margin-bottom:2px; display:block;">Cliente</label>
+            <input id="rep-cas-cliente" type="text" placeholder="Buscar cliente..." oninput="cargarReporteCasillerosSql()" style="padding:5px 7px; font-size:12px; height:31px;" />
+          </div>
+          <div id="wrap-filtro-rep-proveedor" style="flex:1 1 165px; min-width:145px; display:none;">
+            <label for="rep-cas-proveedor" style="font-size:11.5px; margin-bottom:2px; display:block;">Proveedor</label>
+            <input id="rep-cas-proveedor" type="text" placeholder="Buscar proveedor..." oninput="cargarReporteCasillerosSql()" style="padding:5px 7px; font-size:12px; height:31px;" />
+          </div>
+          <div style="flex:1 1 165px; min-width:145px;">
+            <label for="rep-cas-tipo-id" style="font-size:11.5px; margin-bottom:2px; display:block;">Tipo de Casillero</label>
+            <select id="rep-cas-tipo-id" onchange="cargarReporteCasillerosSql()" style="padding:5px 7px; font-size:12px; height:31px;">
+              <option value="">Todos los casilleros</option>
+            </select>
+          </div>
+          <div style="flex:0 0 auto;">
+            <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="limpiarFiltrosReporteCasilleros()" style="padding:5px 10px; font-size:12px; height:31px; white-space:nowrap;">
+              Limpiar Filtros
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="area-impresion-reporte-casilleros">
+        <div id="resumen-reporte-casilleros" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:12px;"></div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead id="thead-reporte-casilleros"></thead>
+            <tbody id="tbody-reporte-casilleros">
+              <tr><td>Cargando reporte desde SQL...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
     <!-- VENTANA MODAL DEDICADA PARA CREAR / EDITAR TIPO DE CASILLERO -->
     <div id="modal-casillero-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
       <div class="card" style="width:100%; max-width:680px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
@@ -251,6 +321,387 @@ function obtenerPlantillaSubpestanaCasilleros() {
       </div>
     </div>
   `;
+}
+
+async function _poblarFiltroCasillerosReporte(listaCasilleros = null) {
+  const select = document.getElementById('rep-cas-tipo-id');
+  if (!select) return;
+
+  const actual = select.value;
+  let datos = listaCasilleros;
+  if (!Array.isArray(datos)) {
+    const { data } = await db.from('casilleros').select('id, codigo, nombre').order('codigo', { ascending: true });
+    datos = data || [];
+  }
+
+  select.innerHTML = '<option value="">Todos los casilleros</option>' + datos
+    .map(c => `<option value="${c.id}">${_escapar(c.codigo || '')} - ${_escapar(c.nombre || '')}</option>`)
+    .join('');
+
+  if (actual) select.value = actual;
+}
+
+async function seleccionarReporteCasilleros(tipoReporte) {
+  const inputTipo = document.getElementById('rep-cas-tipo-activo');
+  if (inputTipo) inputTipo.value = tipoReporte;
+
+  const mapaBotones = {
+    clientes: 'btn-rep-cas-clientes',
+    pagos_clientes: 'btn-rep-cas-pagos',
+    proveedores: 'btn-rep-cas-proveedores'
+  };
+
+  Object.entries(mapaBotones).forEach(([clave, idBtn]) => {
+    const btn = document.getElementById(idBtn);
+    if (!btn) return;
+    if (clave === tipoReporte) {
+      btn.classList.remove('btn-secundario-admin');
+      btn.classList.add('btn-primary-admin');
+    } else {
+      btn.classList.remove('btn-primary-admin');
+      btn.classList.add('btn-secundario-admin');
+    }
+  });
+
+  const wrapCliente = document.getElementById('wrap-filtro-rep-cliente');
+  const wrapProveedor = document.getElementById('wrap-filtro-rep-proveedor');
+  if (wrapCliente) wrapCliente.style.display = tipoReporte === 'proveedores' ? 'none' : 'block';
+  if (wrapProveedor) wrapProveedor.style.display = tipoReporte === 'proveedores' ? 'block' : 'none';
+
+  await cargarReporteCasillerosSql();
+}
+
+function limpiarFiltrosReporteCasilleros() {
+  const fDesde = document.getElementById('rep-cas-desde');
+  const fHasta = document.getElementById('rep-cas-hasta');
+  const fCliente = document.getElementById('rep-cas-cliente');
+  const fProveedor = document.getElementById('rep-cas-proveedor');
+  const fTipoCas = document.getElementById('rep-cas-tipo-id');
+
+  if (fDesde) fDesde.value = '';
+  if (fHasta) fHasta.value = '';
+  if (fCliente) fCliente.value = '';
+  if (fProveedor) fProveedor.value = '';
+  if (fTipoCas) fTipoCas.value = '';
+
+  cargarReporteCasillerosSql();
+}
+
+function _renderTarjetasResumenCasilleros(tarjetas) {
+  const contenedor = document.getElementById('resumen-reporte-casilleros');
+  if (!contenedor) return;
+
+  contenedor.innerHTML = tarjetas.map(t => `
+    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px;">
+      <div style="font-size:11.5px; color:#64748b;">${_escapar(t.titulo)}</div>
+      <div style="font-size:16px; font-weight:700; color:#0f172a; margin-top:2px;">${_escapar(t.valor)}</div>
+      ${t.sub ? `<div style="font-size:11px; color:#64748b; margin-top:2px;">${_escapar(t.sub)}</div>` : ''}
+    </div>
+  `).join('');
+}
+
+async function cargarReporteCasillerosSql() {
+  const tipoReporte = document.getElementById('rep-cas-tipo-activo')?.value || 'clientes';
+  const fechaDesde = document.getElementById('rep-cas-desde')?.value || '';
+  const fechaHasta = document.getElementById('rep-cas-hasta')?.value || '';
+  const filtroCliente = (document.getElementById('rep-cas-cliente')?.value || '').trim().toLowerCase();
+  const filtroProveedor = (document.getElementById('rep-cas-proveedor')?.value || '').trim().toLowerCase();
+  const filtroCasilleroId = document.getElementById('rep-cas-tipo-id')?.value || '';
+
+  const thead = document.getElementById('thead-reporte-casilleros');
+  const tbody = document.getElementById('tbody-reporte-casilleros');
+  if (!thead || !tbody) return;
+
+  tbody.innerHTML = '<tr><td colspan="7">Consultando reporte desde SQL...</td></tr>';
+
+  const { data: casillerosSql, error: errCas } = await db
+    .from('casilleros')
+    .select('id, codigo, nombre, monto_bs');
+
+  if (errCas) {
+    tbody.innerHTML = `<tr><td colspan="7">Error al consultar casilleros: ${_escapar(errCas.message)}</td></tr>`;
+    return;
+  }
+
+  const mapaCas = new Map((casillerosSql || []).map(c => [String(c.id), c]));
+
+  if (tipoReporte === 'clientes') {
+    thead.innerHTML = `
+      <tr>
+        <th>Cliente</th>
+        <th>Casillero</th>
+        <th>Entregados</th>
+        <th>Devueltos</th>
+        <th>Saldo en Cliente</th>
+        <th>Monto Unit. Bs.</th>
+        <th>Valor Estimado Bs.</th>
+      </tr>
+    `;
+
+    let query = db
+      .from('casilleros_movimientos_clientes')
+      .select('*')
+      .order('fecha_movimiento', { ascending: false })
+      .order('id', { ascending: false });
+
+    if (fechaDesde) query = query.gte('fecha_movimiento', fechaDesde);
+    if (fechaHasta) query = query.lte('fecha_movimiento', fechaHasta);
+    if (filtroCasilleroId) query = query.eq('casillero_id', filtroCasilleroId);
+
+    const { data, error } = await query;
+    if (error) {
+      tbody.innerHTML = `<tr><td colspan="7">Error al consultar casilleros en clientes: ${_escapar(error.message)}</td></tr>`;
+      return;
+    }
+
+    let filas = data || [];
+    if (filtroCliente) {
+      filas = filas.filter(r => String(r.cliente_nombre || '').toLowerCase().includes(filtroCliente));
+    }
+
+    const agrupado = new Map();
+    for (const r of filas) {
+      const cliente = r.cliente_nombre || 'Cliente sin nombre';
+      const casId = String(r.casillero_id);
+      const key = `${cliente.toLowerCase()}__${casId}`;
+      const cas = mapaCas.get(casId);
+      const montoUnitBs = Number(r.monto_unitario_bs || (cas && cas.monto_bs) || 0);
+      const cant = Number(r.cantidad || 0);
+      const mov = String(r.tipo_movimiento || '').toLowerCase();
+
+      const actual = agrupado.get(key) || {
+        cliente,
+        casilleroNombre: cas ? `${cas.codigo || ''} — ${cas.nombre || ''}` : `Casillero #${casId}`,
+        entregados: 0,
+        devueltos: 0,
+        saldo: 0,
+        montoUnitBs
+      };
+
+      if (mov === 'entrega') {
+        actual.entregados += cant;
+        actual.saldo += cant;
+      } else if (mov === 'devolucion') {
+        actual.devueltos += cant;
+        actual.saldo -= cant;
+      } else {
+        actual.saldo += cant;
+      }
+
+      if (montoUnitBs > 0) actual.montoUnitBs = montoUnitBs;
+      agrupado.set(key, actual);
+    }
+
+    const consolidado = Array.from(agrupado.values())
+      .filter(item => item.saldo !== 0 || item.entregados > 0 || item.devueltos > 0)
+      .sort((a, b) => b.saldo - a.saldo);
+
+    const totalSaldoUnd = consolidado.reduce((acc, x) => acc + x.saldo, 0);
+    const totalValorBs = consolidado.reduce((acc, x) => acc + (x.saldo * x.montoUnitBs), 0);
+    const clientesUnicos = new Set(consolidado.map(x => x.cliente.toLowerCase())).size;
+
+    _renderTarjetasResumenCasilleros([
+      { titulo: 'Clientes con Registro', valor: String(clientesUnicos), sub: `${consolidado.length} línea(s)` },
+      { titulo: 'Saldo Neto en Clientes', valor: `${totalSaldoUnd} und.`, sub: 'Entregas menos devoluciones' },
+      { titulo: 'Valor Estimado (Bs.)', valor: _formatearMontoBsCasillero(totalValorBs), sub: 'Según monto vigente en Bs.' }
+    ]);
+
+    if (consolidado.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7">No hay movimientos de casilleros en clientes para los filtros seleccionados.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = consolidado.map(item => `
+      <tr>
+        <td><strong>${_escapar(item.cliente)}</strong></td>
+        <td>${_escapar(item.casilleroNombre)}</td>
+        <td>${item.entregados} und.</td>
+        <td>${item.devueltos} und.</td>
+        <td><strong>${item.saldo} und.</strong></td>
+        <td>${_formatearMontoBsCasillero(item.montoUnitBs)}</td>
+        <td><strong>${_formatearMontoBsCasillero(item.saldo * item.montoUnitBs)}</strong></td>
+      </tr>
+    `).join('');
+    return;
+  }
+
+  if (tipoReporte === 'pagos_clientes') {
+    thead.innerHTML = `
+      <tr>
+        <th>Fecha Pago</th>
+        <th>Cliente</th>
+        <th>Casillero</th>
+        <th>Cantidad</th>
+        <th>Método / Referencia</th>
+        <th>Registrado por</th>
+        <th>Monto Bs.</th>
+      </tr>
+    `;
+
+    let query = db
+      .from('casilleros_pagos_clientes')
+      .select('*')
+      .order('fecha_pago', { ascending: false })
+      .order('id', { ascending: false });
+
+    if (fechaDesde) query = query.gte('fecha_pago', fechaDesde);
+    if (fechaHasta) query = query.lte('fecha_pago', fechaHasta);
+    if (filtroCasilleroId) query = query.eq('casillero_id', filtroCasilleroId);
+
+    const { data, error } = await query;
+    if (error) {
+      tbody.innerHTML = `<tr><td colspan="7">Error al consultar pagos de clientes: ${_escapar(error.message)}</td></tr>`;
+      return;
+    }
+
+    let pagos = data || [];
+    if (filtroCliente) {
+      pagos = pagos.filter(p => String(p.cliente_nombre || '').toLowerCase().includes(filtroCliente));
+    }
+
+    const totalCobradoBs = pagos.reduce((acc, p) => acc + Number(p.monto_bs || 0), 0);
+    const totalUnidadesPagadas = pagos.reduce((acc, p) => acc + Number(p.cantidad_pagada || 0), 0);
+
+    _renderTarjetasResumenCasilleros([
+      { titulo: 'Pagos Registrados', valor: String(pagos.length), sub: 'Filtrados desde SQL' },
+      { titulo: 'Unidades Cubiertas', valor: `${totalUnidadesPagadas} und.`, sub: 'En registros con cantidad' },
+      { titulo: 'Total Cobrado (Bs.)', valor: _formatearMontoBsCasillero(totalCobradoBs), sub: 'Suma en bolívares' }
+    ]);
+
+    if (pagos.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7">No hay pagos de casilleros de clientes para los filtros seleccionados.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = pagos.map(p => {
+      const cas = mapaCas.get(String(p.casillero_id));
+      const refTexto = [p.metodo_pago, p.referencia_pago].filter(Boolean).join(' · ') || '—';
+      return `
+        <tr>
+          <td>${_escapar(p.fecha_pago || '—')}</td>
+          <td><strong>${_escapar(p.cliente_nombre || '—')}</strong></td>
+          <td>${_escapar(cas ? `${cas.codigo || ''} — ${cas.nombre || ''}` : `Casillero #${p.casillero_id}`)}</td>
+          <td>${Number(p.cantidad_pagada || 0)} und.</td>
+          <td>${_escapar(refTexto)}</td>
+          <td>${_escapar(p.registrado_por || 'Usuario')}</td>
+          <td><strong>${_formatearMontoBsCasillero(p.monto_bs)}</strong></td>
+        </tr>
+      `;
+    }).join('');
+    return;
+  }
+
+  if (tipoReporte === 'proveedores') {
+    thead.innerHTML = `
+      <tr>
+        <th>Fecha</th>
+        <th>Proveedor</th>
+        <th>Casillero</th>
+        <th>Movimiento</th>
+        <th>Cantidad</th>
+        <th>Documento / Obs.</th>
+        <th>Monto Bs.</th>
+      </tr>
+    `;
+
+    let query = db
+      .from('casilleros_movimientos_proveedores')
+      .select('*')
+      .order('fecha_movimiento', { ascending: false })
+      .order('id', { ascending: false });
+
+    if (fechaDesde) query = query.gte('fecha_movimiento', fechaDesde);
+    if (fechaHasta) query = query.lte('fecha_movimiento', fechaHasta);
+    if (filtroCasilleroId) query = query.eq('casillero_id', filtroCasilleroId);
+
+    const { data, error } = await query;
+    if (error) {
+      tbody.innerHTML = `<tr><td colspan="7">Error al consultar casilleros de proveedores: ${_escapar(error.message)}</td></tr>`;
+      return;
+    }
+
+    let movs = data || [];
+    if (filtroProveedor) {
+      movs = movs.filter(m => String(m.proveedor_nombre || '').toLowerCase().includes(filtroProveedor));
+    }
+
+    const totalUnidades = movs.reduce((acc, m) => acc + Number(m.cantidad || 0), 0);
+    const totalMontoBs = movs.reduce((acc, m) => acc + Number(m.monto_bs || 0), 0);
+
+    _renderTarjetasResumenCasilleros([
+      { titulo: 'Movimientos con Proveedores', valor: String(movs.length), sub: 'Filtrados desde SQL' },
+      { titulo: 'Unidades en Movimientos', valor: `${totalUnidades} und.`, sub: 'Cargos / devoluciones / pagos' },
+      { titulo: 'Monto Total (Bs.)', valor: _formatearMontoBsCasillero(totalMontoBs), sub: 'Suma en bolívares' }
+    ]);
+
+    if (movs.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7">No hay movimientos de casilleros con proveedores para los filtros seleccionados.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = movs.map(m => {
+      const cas = mapaCas.get(String(m.casillero_id));
+      const obsTexto = [m.documento_ref, m.observacion].filter(Boolean).join(' · ') || '—';
+      return `
+        <tr>
+          <td>${_escapar(m.fecha_movimiento || '—')}</td>
+          <td><strong>${_escapar(m.proveedor_nombre || '—')}</strong></td>
+          <td>${_escapar(cas ? `${cas.codigo || ''} — ${cas.nombre || ''}` : `Casillero #${m.casillero_id}`)}</td>
+          <td>${_escapar(m.tipo_movimiento || '—')}</td>
+          <td><strong>${Number(m.cantidad || 0)} und.</strong></td>
+          <td>${_escapar(obsTexto)}</td>
+          <td><strong>${_formatearMontoBsCasillero(m.monto_bs)}</strong></td>
+        </tr>
+      `;
+    }).join('');
+  }
+}
+
+function imprimirReporteCasillerosActual() {
+  const area = document.getElementById('area-impresion-reporte-casilleros');
+  const tipo = document.getElementById('rep-cas-tipo-activo')?.value || 'clientes';
+  if (!area) return;
+
+  const titulos = {
+    clientes: 'Reporte de Casilleros en Clientes',
+    pagos_clientes: 'Reporte de Pagos de Casilleros de Clientes',
+    proveedores: 'Reporte de Casilleros Proveedores'
+  };
+
+  const ventana = window.open('', '_blank', 'width=960,height=720');
+  if (!ventana) {
+    alert('Permite las ventanas emergentes en tu navegador para imprimir el reporte.');
+    return;
+  }
+
+  ventana.document.write(`
+    <!DOCTYPE html>
+    <html lang="es">
+    <head>
+      <meta charset="UTF-8" />
+      <title>${_escapar(titulos[tipo] || 'Reporte de Casilleros')}</title>
+      <style>
+        body { font-family: Arial, sans-serif; margin: 24px; color: #0f172a; }
+        h2 { margin-top: 0; }
+        table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+        th, td { border-bottom: 1px solid #d1d5db; padding: 8px; text-align: left; font-size: 13px; }
+        th { background: #f3f4f6; }
+        @media print { body { margin: 0; } }
+      </style>
+    </head>
+    <body>
+      <h2>${_escapar(titulos[tipo] || 'Reporte de Casilleros')}</h2>
+      ${area.innerHTML}
+      <script>
+        window.onload = function () {
+          window.print();
+          window.onafterprint = function () { window.close(); };
+        };
+      <\/script>
+    </body>
+    </html>
+  `);
+  ventana.document.close();
 }
 
 async function abrirModalCasillero(casilleroId = null) {
@@ -601,8 +1052,11 @@ async function cargarCasilleros() {
   }
 
   const lista = data || [];
+  await _poblarFiltroCasillerosReporte(lista);
+
   if (lista.length === 0) {
     tbody.innerHTML = '<tr><td colspan="9">No hay casilleros registrados.</td></tr>';
+    await cargarReporteCasillerosSql();
     return;
   }
 
@@ -644,4 +1098,6 @@ async function cargarCasilleros() {
       </tr>
     `;
   }).join('');
+
+  await cargarReporteCasillerosSql();
 }
