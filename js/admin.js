@@ -8,6 +8,7 @@ window.tasaActivaHoy = window.tasaActivaHoy || {
 
 let _canalRealtimeAdmin = null;
 let _intervaloSyncAdmin = null;
+let _cacheUsuariosAdmin = [];
 
 function obtenerFechaHoyLocal() {
   const ahora = new Date();
@@ -15,6 +16,28 @@ function obtenerFechaHoyLocal() {
   const mes = String(ahora.getMonth() + 1).padStart(2, '0');
   const dia = String(ahora.getDate()).padStart(2, '0');
   return `${anio}-${mes}-${dia}`;
+}
+
+function formatearFechaHoraLocal(valorFecha) {
+  if (!valorFecha) return 'No registrada';
+  const fechaObj = new Date(valorFecha);
+  if (Number.isNaN(fechaObj.getTime())) return String(valorFecha);
+  return fechaObj.toLocaleString('es-VE', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function escaparHTML(texto) {
+  return String(texto ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 async function obtenerTasaActiva(forzarConsulta = false) {
@@ -74,6 +97,15 @@ function iniciarRealtimeAdmin() {
         await refrescarHeaderEmpresaYTasa(true);
         if (document.getElementById('emp-nombre')) {
           await cargarFormularioEmpresa();
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'usuarios' },
+      async () => {
+        if (document.getElementById('tabla-usuarios')) {
+          await cargarListaUsuarios();
         }
       }
     )
@@ -189,10 +221,19 @@ async function cargarModuloAdmin() {
   }
 
   if (tienePermiso('admin_usuarios')) {
-    const checksPermisos = PERMISOS_DISPONIBLES.map(p => `
+    const listaPermisos = typeof PERMISOS_DISPONIBLES !== 'undefined' ? PERMISOS_DISPONIBLES : [];
+
+    const checksPermisos = listaPermisos.map(p => `
       <label style="font-weight:normal; display:flex; align-items:center; gap:8px; margin-top:4px;">
-        <input type="checkbox" class="chk-permiso" value="${p.clave}" style="width:auto;" />
-        <span>${p.etiqueta}</span>
+        <input type="checkbox" class="chk-permiso" value="${escaparHTML(p.clave)}" style="width:auto;" />
+        <span>${escaparHTML(p.etiqueta)}</span>
+      </label>
+    `).join('');
+
+    const checksEditarPermisos = listaPermisos.map(p => `
+      <label style="font-weight:normal; display:flex; align-items:center; gap:8px; margin-top:4px;">
+        <input type="checkbox" class="chk-editar-permiso" value="${escaparHTML(p.clave)}" style="width:auto;" />
+        <span>${escaparHTML(p.etiqueta)}</span>
       </label>
     `).join('');
 
@@ -223,7 +264,18 @@ async function cargarModuloAdmin() {
                 <option value="admin">Administrador</option>
               </select>
             </div>
+            <div>
+              <label for="usr-telefono">Teléfono</label>
+              <input id="usr-telefono" type="text" placeholder="Ej: 0414-0000000" />
+            </div>
+            <div>
+              <label for="usr-correo">Correo electrónico</label>
+              <input id="usr-correo" type="email" placeholder="correo@ejemplo.com" />
+            </div>
           </div>
+
+          <label for="usr-direccion">Dirección</label>
+          <textarea id="usr-direccion" rows="2" placeholder="Dirección completa del usuario"></textarea>
 
           <label>Permisos habilitados</label>
           <div class="grid">${checksPermisos}</div>
@@ -232,17 +284,87 @@ async function cargarModuloAdmin() {
           <div id="msg-usuario" class="ok-msg"></div>
         </form>
 
-        <table>
+        <div id="panel-editar-usuario" class="card" style="display:none; margin-top:20px; background:#f9fafb; border:1px solid #cbd5e1; box-shadow:none;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <h4 style="margin:0;">Detalle y Edición de Usuario</h4>
+            <button type="button" onclick="cerrarPanelEditarUsuario()">Cerrar</button>
+          </div>
+
+          <div id="info-auditoria-usuario" style="padding:10px 12px; background:#ffffff; border:1px solid #e5e7eb; border-radius:6px; margin-bottom:14px; font-size:0.92em;"></div>
+
+          <form onsubmit="guardarEdicionUsuario(event)">
+            <input id="edit-usr-id" type="hidden" />
+            <div class="grid">
+              <div>
+                <label for="edit-usr-nombre">Nombre completo</label>
+                <input id="edit-usr-nombre" type="text" required />
+              </div>
+              <div>
+                <label for="edit-usr-usuario">Usuario (login)</label>
+                <input id="edit-usr-usuario" type="text" required />
+              </div>
+              <div>
+                <label for="edit-usr-clave">Nueva contraseña (opcional)</label>
+                <input id="edit-usr-clave" type="password" placeholder="Dejar vacío para mantener la actual" />
+              </div>
+              <div>
+                <label for="edit-usr-rol">Rol</label>
+                <select id="edit-usr-rol">
+                  <option value="vendedor">Vendedor</option>
+                  <option value="administracion">Administración</option>
+                  <option value="logistica">Consolidación / Carga</option>
+                  <option value="cobranzas">Cobranzas</option>
+                  <option value="admin">Administrador</option>
+                </select>
+              </div>
+              <div>
+                <label for="edit-usr-telefono">Teléfono</label>
+                <input id="edit-usr-telefono" type="text" />
+              </div>
+              <div>
+                <label for="edit-usr-correo">Correo electrónico</label>
+                <input id="edit-usr-correo" type="email" />
+              </div>
+              <div>
+                <label for="edit-usr-estado">Estado</label>
+                <select id="edit-usr-estado">
+                  <option value="true">Activo</option>
+                  <option value="false">Inactivo</option>
+                </select>
+              </div>
+            </div>
+
+            <label for="edit-usr-direccion">Dirección</label>
+            <textarea id="edit-usr-direccion" rows="2"></textarea>
+
+            <label>Permisos habilitados</label>
+            <div class="grid">${checksEditarPermisos}</div>
+
+            <div style="margin-top:12px; display:flex; gap:10px;">
+              <button type="submit" class="primary">Guardar Cambios</button>
+              <button type="button" onclick="cerrarPanelEditarUsuario()">Cancelar</button>
+            </div>
+            <div id="msg-editar-usuario" class="ok-msg"></div>
+          </form>
+        </div>
+
+        <table style="margin-top:16px;">
           <thead>
             <tr>
               <th>Nombre</th>
               <th>Usuario</th>
               <th>Rol</th>
+              <th>Teléfono</th>
+              <th>Correo</th>
+              <th>Dirección</th>
+              <th>Creado por</th>
+              <th>Fecha creación</th>
               <th>Estado</th>
+              <th>Acciones</th>
             </tr>
           </thead>
           <tbody id="tabla-usuarios">
-            <tr><td colspan="4">Cargando usuarios...</td></tr>
+            <tr><td colspan="10">Cargando usuarios...</td></tr>
           </tbody>
         </table>
       </div>
@@ -380,7 +502,7 @@ async function guardarTasaDia(event) {
       tasa,
       moneda_base: 'USD',
       moneda_destino: 'VES',
-      registrado_por: usuarioActual ? usuarioActual.id : null
+      registrado_por: typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null
     }, { onConflict: 'fecha' });
 
   if (error) {
@@ -405,7 +527,7 @@ async function cargarHistoricoTasas() {
     .limit(20);
 
   if (error) {
-    tbody.innerHTML = `<tr><td colspan="4">Error: ${error.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4">Error: ${escaparHTML(error.message)}</td></tr>`;
     return;
   }
 
@@ -419,8 +541,8 @@ async function cargarHistoricoTasas() {
     const tasaNumerica = Number(row.tasa);
     return `
       <tr>
-        <td>${row.fecha}</td>
-        <td>${row.moneda_base} / ${row.moneda_destino}</td>
+        <td>${escaparHTML(row.fecha)}</td>
+        <td>${escaparHTML(row.moneda_base)} / ${escaparHTML(row.moneda_destino)}</td>
         <td>${formatoVES(row.tasa)}</td>
         <td>
           <button type="button" onclick="editarTasaHistorico('${fechaEscapada}', ${tasaNumerica})">
@@ -437,11 +559,22 @@ async function crearUsuarioConPermisos(event) {
   const msg = document.getElementById('msg-usuario');
   msg.textContent = '';
 
+  const creadorId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
+  const creadorNombre = typeof usuarioActual !== 'undefined' && usuarioActual
+    ? (usuarioActual.nombre || usuarioActual.usuario || 'Sistema')
+    : 'Sistema';
+
   const nuevoUsuario = {
     nombre: document.getElementById('usr-nombre').value.trim(),
     usuario: document.getElementById('usr-usuario').value.trim(),
     clave_hash: document.getElementById('usr-clave').value.trim(),
     rol: document.getElementById('usr-rol').value,
+    telefono: document.getElementById('usr-telefono').value.trim() || null,
+    correo: document.getElementById('usr-correo').value.trim() || null,
+    direccion: document.getElementById('usr-direccion').value.trim() || null,
+    creado_por: creadorId,
+    creado_por_nombre: creadorNombre,
+    creado_en: new Date().toISOString(),
     activo: true
   };
 
@@ -474,33 +607,188 @@ async function crearUsuarioConPermisos(event) {
   await cargarListaUsuarios();
 }
 
+function cerrarPanelEditarUsuario() {
+  const panel = document.getElementById('panel-editar-usuario');
+  const msg = document.getElementById('msg-editar-usuario');
+  if (msg) msg.textContent = '';
+  if (panel) panel.style.display = 'none';
+}
+
+async function abrirEditarUsuario(usuarioId) {
+  const usr = _cacheUsuariosAdmin.find(u => String(u.id) === String(usuarioId));
+  if (!usr) return;
+
+  const panel = document.getElementById('panel-editar-usuario');
+  const infoAuditoria = document.getElementById('info-auditoria-usuario');
+  const msg = document.getElementById('msg-editar-usuario');
+  if (msg) msg.textContent = '';
+
+  document.getElementById('edit-usr-id').value = usr.id;
+  document.getElementById('edit-usr-nombre').value = usr.nombre || '';
+  document.getElementById('edit-usr-usuario').value = usr.usuario || '';
+  document.getElementById('edit-usr-clave').value = '';
+  document.getElementById('edit-usr-rol').value = usr.rol || 'vendedor';
+  document.getElementById('edit-usr-telefono').value = usr.telefono || '';
+  document.getElementById('edit-usr-correo').value = usr.correo || '';
+  document.getElementById('edit-usr-direccion').value = usr.direccion || '';
+  document.getElementById('edit-usr-estado').value = usr.activo ? 'true' : 'false';
+
+  const creadorTexto = usr._creadorResuelto || usr.creado_por_nombre || (usr.creado_por ? `ID #${usr.creado_por}` : 'No registrado');
+  const fechaCreacionTexto = formatearFechaHoraLocal(usr.creado_en);
+
+  if (infoAuditoria) {
+    infoAuditoria.innerHTML = `
+      <strong>Información de registro:</strong><br />
+      <span><strong>Creado por:</strong> ${escaparHTML(creadorTexto)}</span> &nbsp;|&nbsp;
+      <span><strong>Fecha de creación:</strong> ${escaparHTML(fechaCreacionTexto)}</span> &nbsp;|&nbsp;
+      <span><strong>ID:</strong> ${escaparHTML(usr.id)}</span>
+    `;
+  }
+
+  const checkboxes = Array.from(document.querySelectorAll('.chk-editar-permiso'));
+  checkboxes.forEach(chk => {
+    chk.checked = false;
+  });
+
+  const { data: permisosUsr } = await db
+    .from('permisos_usuario')
+    .select('clave_permiso, habilitado')
+    .eq('usuario_id', usr.id);
+
+  if (Array.isArray(permisosUsr)) {
+    const habilitados = new Set(
+      permisosUsr.filter(p => p.habilitado !== false).map(p => p.clave_permiso)
+    );
+    checkboxes.forEach(chk => {
+      chk.checked = habilitados.has(chk.value);
+    });
+  }
+
+  if (panel) {
+    panel.style.display = 'block';
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+async function guardarEdicionUsuario(event) {
+  event.preventDefault();
+  const msg = document.getElementById('msg-editar-usuario');
+  if (msg) msg.textContent = '';
+
+  const id = document.getElementById('edit-usr-id').value;
+  if (!id) return;
+
+  const payload = {
+    nombre: document.getElementById('edit-usr-nombre').value.trim(),
+    usuario: document.getElementById('edit-usr-usuario').value.trim(),
+    rol: document.getElementById('edit-usr-rol').value,
+    telefono: document.getElementById('edit-usr-telefono').value.trim() || null,
+    correo: document.getElementById('edit-usr-correo').value.trim() || null,
+    direccion: document.getElementById('edit-usr-direccion').value.trim() || null,
+    activo: document.getElementById('edit-usr-estado').value === 'true'
+  };
+
+  const nuevaClave = document.getElementById('edit-usr-clave').value.trim();
+  if (nuevaClave) {
+    payload.clave_hash = nuevaClave;
+  }
+
+  const { error } = await db
+    .from('usuarios')
+    .update(payload)
+    .eq('id', id);
+
+  if (error) {
+    alert('Error al actualizar usuario: ' + error.message);
+    return;
+  }
+
+  const seleccionados = Array.from(document.querySelectorAll('.chk-editar-permiso:checked')).map(chk => ({
+    usuario_id: isNaN(Number(id)) ? id : Number(id),
+    clave_permiso: chk.value,
+    habilitado: true
+  }));
+
+  const { error: delError } = await db
+    .from('permisos_usuario')
+    .delete()
+    .eq('usuario_id', id);
+
+  if (delError) {
+    alert('Usuario actualizado, pero hubo un error al limpiar permisos anteriores: ' + delError.message);
+  } else if (seleccionados.length > 0) {
+    const { error: insError } = await db
+      .from('permisos_usuario')
+      .insert(seleccionados);
+
+    if (insError) {
+      alert('Usuario actualizado, pero hubo un error al guardar los nuevos permisos: ' + insError.message);
+    }
+  }
+
+  if (msg) {
+    msg.textContent = 'Información y permisos del usuario actualizados correctamente.';
+  }
+
+  await cargarListaUsuarios();
+}
+
 async function cargarListaUsuarios() {
   const tbody = document.getElementById('tabla-usuarios');
   if (!tbody) return;
 
   const { data, error } = await db
     .from('usuarios')
-    .select('id, nombre, usuario, rol, activo')
+    .select('*')
     .order('id', { ascending: true });
 
   if (error) {
-    tbody.innerHTML = `<tr><td colspan="4">Error: ${error.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10">Error: ${escaparHTML(error.message)}</td></tr>`;
     return;
   }
 
   if (!data || data.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="4">No hay usuarios registrados.</td></tr>';
+    _cacheUsuariosAdmin = [];
+    tbody.innerHTML = '<tr><td colspan="10">No hay usuarios registrados.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = data.map(u => `
-    <tr>
-      <td>${u.nombre}</td>
-      <td>${u.usuario}</td>
-      <td>${u.rol}</td>
-      <td>${u.activo ? 'Activo' : 'Inactivo'}</td>
-    </tr>
-  `).join('');
+  const mapaUsuariosPorId = new Map(data.map(u => [String(u.id), u]));
+
+  _cacheUsuariosAdmin = data.map(u => {
+    const creadorObj = u.creado_por ? mapaUsuariosPorId.get(String(u.creado_por)) : null;
+    const creadorResuelto =
+      u.creado_por_nombre ||
+      (creadorObj ? (creadorObj.nombre || creadorObj.usuario) : null) ||
+      (u.creado_por ? `ID #${u.creado_por}` : 'No registrado');
+
+    return {
+      ...u,
+      _creadorResuelto: creadorResuelto
+    };
+  });
+
+  tbody.innerHTML = _cacheUsuariosAdmin.map(u => {
+    const idEscapado = String(u.id).replace(/'/g, "\\'");
+    return `
+      <tr>
+        <td>${escaparHTML(u.nombre || '')}</td>
+        <td>${escaparHTML(u.usuario || '')}</td>
+        <td>${escaparHTML(u.rol || '')}</td>
+        <td>${escaparHTML(u.telefono || '—')}</td>
+        <td>${escaparHTML(u.correo || '—')}</td>
+        <td>${escaparHTML(u.direccion || '—')}</td>
+        <td>${escaparHTML(u._creadorResuelto)}</td>
+        <td>${escaparHTML(formatearFechaHoraLocal(u.creado_en))}</td>
+        <td>${u.activo ? 'Activo' : 'Inactivo'}</td>
+        <td>
+          <button type="button" onclick="abrirEditarUsuario('${idEscapado}')">
+            Editar
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
 }
 
 document.addEventListener('DOMContentLoaded', () => {
