@@ -1,5 +1,16 @@
 // js/productos-sku.js
 
+const _PALETAS_CATEGORIA_PDF = [
+  { bg: '#eff6ff', border: '#2563eb', badgeBg: '#dbeafe', badgeText: '#1e40af', accent: '#1d4ed8' },
+  { bg: '#ecfdf5', border: '#059669', badgeBg: '#d1fae5', badgeText: '#065f46', accent: '#047857' },
+  { bg: '#fffbeb', border: '#d97706', badgeBg: '#fef3c7', badgeText: '#92400e', accent: '#b45309' },
+  { bg: '#fdf2f8', border: '#db2777', badgeBg: '#fce7f3', badgeText: '#9d174d', accent: '#be185d' },
+  { bg: '#f5f3ff', border: '#7c3aed', badgeBg: '#ede9fe', badgeText: '#5b21b6', accent: '#6d28d9' },
+  { bg: '#f0f9ff', border: '#0284c7', badgeBg: '#e0f2fe', badgeText: '#075985', accent: '#0369a1' },
+  { bg: '#fff7ed', border: '#ea580c', badgeBg: '#ffedd5', badgeText: '#9a3412', accent: '#c2410c' },
+  { bg: '#f0fdfa', border: '#0d9488', badgeBg: '#ccfbf1', badgeText: '#115e59', accent: '#0f766e' }
+];
+
 function _escaparHtmlSku(valor) {
   if (typeof _escapar === 'function') return _escapar(valor);
   return String(valor ?? '')
@@ -45,6 +56,63 @@ function _leerArchivoComoDataUrlSku(file) {
     reader.onerror = () => reject(new Error('No se pudo leer el archivo de imagen.'));
     reader.readAsDataURL(file);
   });
+}
+
+function _obtenerPaletaCategoria(nombreCategoria, indice = 0) {
+  const texto = String(nombreCategoria || 'General').trim().toLowerCase();
+  let hash = indice;
+  for (let i = 0; i < texto.length; i++) {
+    hash = ((hash << 5) - hash) + texto.charCodeAt(i);
+    hash |= 0;
+  }
+  const idx = Math.abs(hash) % _PALETAS_CATEGORIA_PDF.length;
+  return _PALETAS_CATEGORIA_PDF[idx];
+}
+
+async function _obtenerDatosEmpresaDesdeAdminSql() {
+  const candidatosTabla = [
+    'configuracion_empresa',
+    'empresa_config',
+    'datos_empresa',
+    'config_empresa',
+    'config_empresa_sku'
+  ];
+
+  for (const tabla of candidatosTabla) {
+    try {
+      const { data, error } = await db.from(tabla).select('*').limit(1);
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const fila = data[0];
+        const nombre = fila.nombre_empresa || fila.razon_social || fila.nombre || fila.empresa || '';
+        const rif = fila.rif_empresa || fila.rif || fila.documento || '';
+        const telefono = fila.telefono_empresa || fila.telefono || fila.contacto || '';
+        const direccion = fila.direccion_empresa || fila.direccion || '';
+        const logo = fila.logo_url || fila.logo_base64 || fila.logo || fila.imagen_logo || '';
+
+        if (nombre || rif || logo) {
+          return {
+            nombre: String(nombre || 'Empresa').trim(),
+            rif: String(rif || '').trim(),
+            telefono: String(telefono || '').trim(),
+            direccion: String(direccion || '').trim(),
+            logo: String(logo || '').trim()
+          };
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (typeof configEmpresa !== 'undefined' && configEmpresa && typeof configEmpresa === 'object') {
+    return {
+      nombre: String(configEmpresa.nombre_empresa || configEmpresa.nombre || 'Empresa').trim(),
+      rif: String(configEmpresa.rif_empresa || configEmpresa.rif || '').trim(),
+      telefono: String(configEmpresa.telefono_empresa || configEmpresa.telefono || '').trim(),
+      direccion: String(configEmpresa.direccion_empresa || configEmpresa.direccion || '').trim(),
+      logo: String(configEmpresa.logo_url || configEmpresa.logo || '').trim()
+    };
+  }
+
+  return { nombre: 'Empresa', rif: '', telefono: '', direccion: '', logo: '' };
 }
 
 function obtenerPlantillaSubpestanaSku() {
@@ -211,11 +279,11 @@ function obtenerPlantillaSubpestanaSku() {
 
     <!-- MODAL GENERAR LISTA DE PRECIOS PDF POR TIPO DE CLIENTE -->
     <div id="modal-lista-precios-pdf-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
-      <div class="card" style="width:100%; max-width:560px; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+      <div class="card" style="width:100%; max-width:500px; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:10px;">
           <div>
-            <h4 style="margin:0; font-size:16px;">Generar Lista de Precios en PDF</h4>
-            <p style="margin:3px 0 0; font-size:12px; color:#64748b;">Selecciona tipo de cliente, categoría y logo de empresa desde SQL.</p>
+            <h4 style="margin:0; font-size:16px;">Generar Lista de Precios en PDF (Vertical)</h4>
+            <p style="margin:3px 0 0; font-size:12px; color:#64748b;">Usa datos y logo de empresa desde Administración · Colores por categoría.</p>
           </div>
           <button type="button" class="btn-accion-admin btn-secundario-admin sku-btn-sm" onclick="cerrarModalListaPreciosPdf()">Cerrar</button>
         </div>
@@ -231,31 +299,10 @@ function obtenerPlantillaSubpestanaSku() {
               </select>
             </div>
             <div>
-              <label for="pdf-categoria-id">Filtrar por Categoría</label>
+              <label for="pdf-categoria-id">Categoría</label>
               <select id="pdf-categoria-id">
                 <option value="">Todas las categorías</option>
               </select>
-            </div>
-          </div>
-
-          <div class="grid">
-            <div>
-              <label for="pdf-empresa-nombre">Nombre de la Empresa</label>
-              <input id="pdf-empresa-nombre" type="text" placeholder="Ej: Distribuidora / Empresa" />
-            </div>
-            <div>
-              <label for="pdf-empresa-rif">RIF / Teléfono (Opcional)</label>
-              <input id="pdf-empresa-rif" type="text" placeholder="Ej: J-00000000-0 · 0414-0000000" />
-            </div>
-          </div>
-
-          <div style="margin-top:8px;">
-            <label for="pdf-logo-archivo">Logo de la Empresa (Imagen opcional, guardado en SQL)</label>
-            <input id="pdf-logo-archivo" type="file" accept="image/*" onchange="previsualizarLogoPdfSku(event)" style="font-size:12px;" />
-            <input id="pdf-logo-actual-sql" type="hidden" value="" />
-            <div id="pdf-logo-preview-wrap" style="margin-top:6px; display:none; align-items:center; gap:8px;">
-              <img id="pdf-logo-preview-img" src="" alt="Logo empresa" style="height:38px; max-width:120px; object-fit:contain; border:1px solid #e2e8f0; border-radius:6px; padding:2px; background:#fff;" />
-              <button type="button" class="btn-accion-admin btn-eliminar-usr sku-btn-sm" onclick="quitarLogoPdfSku()">Quitar Logo</button>
             </div>
           </div>
 
@@ -761,7 +808,6 @@ async function _cargarTopsSkuSql(productosLista) {
 
   const mapaProd = new Map((productosLista || []).map(p => [String(p.id), p]));
 
-  // Top 10 en 0 de inventario desde SQL
   const enCero = (productosLista || [])
     .filter(p => Number(p.stock || 0) <= 0 && p.activo !== false)
     .slice(0, 10);
@@ -777,7 +823,6 @@ async function _cargarTopsSkuSql(productosLista) {
     `).join('');
   }
 
-  // Top 3 más vendidos desde SQL (ventas / venta_items)
   const ventasCantPorProd = new Map();
   try {
     const [{ data: ventasSql }, { data: itemsVentaSql }] = await Promise.all([
@@ -966,61 +1011,13 @@ function limpiarFiltrosSku() {
 async function abrirModalListaPreciosPdf() {
   const overlay = document.getElementById('modal-lista-precios-pdf-overlay');
   if (!overlay) return;
-
   await _poblarSelectsCategoriasSku();
-
-  const { data: cfg } = await db
-    .from('config_empresa_sku')
-    .select('*')
-    .eq('id', 1)
-    .maybeSingle();
-
-  document.getElementById('pdf-empresa-nombre').value = cfg?.nombre_empresa || 'Empresa';
-  document.getElementById('pdf-empresa-rif').value = cfg?.rif_empresa || '';
-  const logoSql = cfg?.logo_url || '';
-  document.getElementById('pdf-logo-actual-sql').value = logoSql;
-  document.getElementById('pdf-logo-archivo').value = '';
-
-  const wrapLogo = document.getElementById('pdf-logo-preview-wrap');
-  const imgLogo = document.getElementById('pdf-logo-preview-img');
-  if (logoSql && imgLogo && wrapLogo) {
-    imgLogo.src = logoSql;
-    wrapLogo.style.display = 'inline-flex';
-  } else if (wrapLogo) {
-    wrapLogo.style.display = 'none';
-  }
-
   overlay.style.display = 'flex';
 }
 
 function cerrarModalListaPreciosPdf() {
   const overlay = document.getElementById('modal-lista-precios-pdf-overlay');
   if (overlay) overlay.style.display = 'none';
-}
-
-async function previsualizarLogoPdfSku(event) {
-  const file = event.target?.files?.[0];
-  if (!file) return;
-  try {
-    const dataUrl = await _leerArchivoComoDataUrlSku(file);
-    document.getElementById('pdf-logo-actual-sql').value = dataUrl || '';
-    const wrap = document.getElementById('pdf-logo-preview-wrap');
-    const img = document.getElementById('pdf-logo-preview-img');
-    if (img && dataUrl) img.src = dataUrl;
-    if (wrap && dataUrl) wrap.style.display = 'inline-flex';
-  } catch (err) {
-    alert(err.message);
-  }
-}
-
-function quitarLogoPdfSku() {
-  document.getElementById('pdf-logo-actual-sql').value = '';
-  const inputFile = document.getElementById('pdf-logo-archivo');
-  if (inputFile) inputFile.value = '';
-  const wrap = document.getElementById('pdf-logo-preview-wrap');
-  const img = document.getElementById('pdf-logo-preview-img');
-  if (img) img.src = '';
-  if (wrap) wrap.style.display = 'none';
 }
 
 function _obtenerPrecioSegunTipoClienteSku(prod, tipoCliente) {
@@ -1039,22 +1036,9 @@ async function generarListaPreciosPdfSql(event) {
 
   const tipoCliente = document.getElementById('pdf-tipo-cliente')?.value || 'normal';
   const categoriaIdFiltro = document.getElementById('pdf-categoria-id')?.value || '';
-  const nombreEmpresa = (document.getElementById('pdf-empresa-nombre')?.value || 'Empresa').trim() || 'Empresa';
-  const rifEmpresa = (document.getElementById('pdf-empresa-rif')?.value || '').trim();
-  const logoUrl = (document.getElementById('pdf-logo-actual-sql')?.value || '').trim();
 
-  // Guardar configuración de empresa y logo en SQL sin usar navegador
-  await db
-    .from('config_empresa_sku')
-    .upsert({
-      id: 1,
-      nombre_empresa: nombreEmpresa,
-      rif_empresa: rifEmpresa || null,
-      logo_url: logoUrl || null,
-      actualizado_en: new Date().toISOString()
-    });
-
-  const [{ data: productosSql, error }, tasaActual] = await Promise.all([
+  const [empresaInfo, { data: productosSql, error }, tasaActual] = await Promise.all([
+    _obtenerDatosEmpresaDesdeAdminSql(),
     db.from('productos').select('*').order('nombre', { ascending: true }),
     typeof obtenerTasaActiva === 'function' ? obtenerTasaActiva(false) : Promise.resolve(null)
   ]);
@@ -1075,29 +1059,73 @@ async function generarListaPreciosPdfSql(event) {
     distribuidor: 'Cliente Distribuidor'
   };
 
-  const ventana = window.open('', '_blank', 'width=900,height=720');
+  // Agrupar por categoría para dar a cada categoría su propio color
+  const gruposMap = new Map();
+  for (const p of lista) {
+    const catNombre = (p.categoria_nombre || 'General').trim() || 'General';
+    if (!gruposMap.has(catNombre)) {
+      gruposMap.set(catNombre, []);
+    }
+    gruposMap.get(catNombre).push(p);
+  }
+
+  const ventana = window.open('', '_blank', 'width=820,height=980');
   if (!ventana) {
     alert('Permite las ventanas emergentes en tu navegador para generar el PDF.');
     return;
   }
 
-  const filasHtml = lista.map(p => {
-    const precioUsd = _obtenerPrecioSegunTipoClienteSku(p, tipoCliente);
-    const precioBs = tasaActual ? _formatearBsSku(precioUsd * Number(tasaActual)) : '—';
-    const { tipoEmpaque, unidadesPorCaja } = _obtenerEmpaqueLocal(p);
-    const empaqueTxt = unidadesPorCaja > 1 ? `${tipoEmpaque} (${unidadesPorCaja} und)` : tipoEmpaque;
+  let catIndex = 0;
+  const seccionesHtml = Array.from(gruposMap.entries()).map(([catNombre, itemsCat]) => {
+    const pal = _obtenerPaletaCategoria(catNombre, catIndex++);
+
+    const filas = itemsCat.map((p, idx) => {
+      const precioUsd = _obtenerPrecioSegunTipoClienteSku(p, tipoCliente);
+      const precioBs = tasaActual ? _formatearBsSku(precioUsd * Number(tasaActual)) : '—';
+      const { tipoEmpaque, unidadesPorCaja } = _obtenerEmpaqueLocal(p);
+      const empaqueTxt = unidadesPorCaja > 1 ? `${tipoEmpaque} (${unidadesPorCaja} und)` : tipoEmpaque;
+
+      return `
+        <tr style="background:${idx % 2 === 1 ? pal.bg : '#ffffff'};">
+          <td class="col-sku"><strong>${_escaparHtmlSku(_obtenerSkuTextoLocal(p))}</strong></td>
+          <td class="col-prod">
+            <div class="prod-nom">${_escaparHtmlSku(p.nombre || '')}</div>
+            ${p.proveedor_marca ? `<div class="prod-sub">${_escaparHtmlSku(p.proveedor_marca)}</div>` : ''}
+          </td>
+          <td class="col-emp">${_escaparHtmlSku(empaqueTxt)}</td>
+          <td class="col-usd" style="color:${pal.accent};"><strong>${_formatearUsdSku(precioUsd)}</strong></td>
+          <td class="col-bs">${_escaparHtmlSku(precioBs)}</td>
+        </tr>
+      `;
+    }).join('');
 
     return `
-      <tr>
-        <td>${_escaparHtmlSku(_obtenerSkuTextoLocal(p))}</td>
-        <td><strong>${_escaparHtmlSku(p.nombre || '')}</strong></td>
-        <td>${_escaparHtmlSku(p.categoria_nombre || 'General')}</td>
-        <td>${_escaparHtmlSku(empaqueTxt)}</td>
-        <td><strong>${_formatearUsdSku(precioUsd)}</strong></td>
-        <td>${_escaparHtmlSku(precioBs)}</td>
-      </tr>
+      <div class="cat-bloque" style="border-left:4px solid ${pal.border};">
+        <div class="cat-banner" style="background:${pal.bg}; border-bottom:1.5px solid ${pal.border};">
+          <span class="cat-pill" style="background:${pal.badgeBg}; color:${pal.badgeText}; border:1px solid ${pal.border};">
+            ${_escaparHtmlSku(catNombre)}
+          </span>
+          <span class="cat-count" style="color:${pal.badgeText};">${itemsCat.length} producto(s)</span>
+        </div>
+        <table class="cat-tabla">
+          <thead>
+            <tr style="background:${pal.badgeBg}; color:${pal.badgeText};">
+              <th style="width:14%;">SKU</th>
+              <th style="width:42%;">Producto</th>
+              <th style="width:18%;">Presentación</th>
+              <th style="width:13%; text-align:right;">Precio USD</th>
+              <th style="width:13%; text-align:right;">Precio Bs.</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filas}
+          </tbody>
+        </table>
+      </div>
     `;
   }).join('');
+
+  const subEmpresa = [empresaInfo.rif, empresaInfo.telefono, empresaInfo.direccion].filter(Boolean).join(' · ');
 
   ventana.document.write(`
     <!DOCTYPE html>
@@ -1106,50 +1134,131 @@ async function generarListaPreciosPdfSql(event) {
       <meta charset="UTF-8" />
       <title>Lista de Precios - ${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</title>
       <style>
-        body { font-family: Arial, sans-serif; margin: 22px; color: #0f172a; }
-        .hdr { display:flex; justify-content:space-between; align-items:center; gap:16px; border-bottom:2px solid #0f172a; padding-bottom:12px; margin-bottom:14px; }
-        .hdr-left { display:flex; align-items:center; gap:12px; }
-        .logo-pdf { max-height:58px; max-width:150px; object-fit:contain; }
-        .empresa-nom { margin:0; font-size:18px; font-weight:700; }
-        .empresa-sub { font-size:12px; color:#475569; margin-top:2px; }
-        .hdr-right { text-align:right; font-size:12px; }
-        table { width:100%; border-collapse:collapse; margin-top:8px; }
-        th, td { border-bottom:1px solid #cbd5e1; padding:7px 8px; text-align:left; font-size:12px; }
-        th { background:#f1f5f9; font-weight:700; }
-        @media print { body { margin: 10px; } }
+        @page { size: portrait; margin: 11mm; }
+        * { box-sizing: border-box; }
+        body {
+          font-family: 'Segoe UI', Arial, sans-serif;
+          margin: 0;
+          padding: 14px;
+          color: #0f172a;
+          background: #ffffff;
+        }
+        .sheet-header {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 14px;
+          padding: 12px 14px;
+          border-radius: 10px;
+          background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+          color: #ffffff;
+          margin-bottom: 14px;
+        }
+        .brand-box { display: flex; align-items: center; gap: 12px; }
+        .brand-logo {
+          max-height: 54px;
+          max-width: 135px;
+          object-fit: contain;
+          background: #ffffff;
+          padding: 4px;
+          border-radius: 7px;
+        }
+        .brand-title { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: 0.2px; }
+        .brand-sub { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
+        .meta-box { text-align: right; font-size: 11.5px; line-height: 1.45; }
+        .meta-badge {
+          display: inline-block;
+          background: #38bdf8;
+          color: #0f172a;
+          font-weight: 700;
+          padding: 2px 9px;
+          border-radius: 999px;
+          font-size: 11px;
+          margin-bottom: 3px;
+        }
+        .cat-bloque {
+          margin-bottom: 14px;
+          border-radius: 8px;
+          overflow: hidden;
+          border: 1px solid #e2e8f0;
+          break-inside: avoid;
+        }
+        .cat-banner {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          padding: 6px 10px;
+        }
+        .cat-pill {
+          font-size: 12px;
+          font-weight: 700;
+          padding: 2px 10px;
+          border-radius: 999px;
+          text-transform: uppercase;
+          letter-spacing: 0.3px;
+        }
+        .cat-count { font-size: 11px; font-weight: 600; }
+        .cat-tabla { width: 100%; border-collapse: collapse; }
+        .cat-tabla th {
+          padding: 6px 8px;
+          font-size: 10.5px;
+          text-align: left;
+          font-weight: 700;
+          border-bottom: 1px solid #cbd5e1;
+        }
+        .cat-tabla td {
+          padding: 6px 8px;
+          font-size: 11px;
+          border-bottom: 1px solid #e2e8f0;
+          vertical-align: middle;
+        }
+        .prod-nom { font-weight: 600; color: #0f172a; }
+        .prod-sub { font-size: 10px; color: #64748b; }
+        .col-usd, .col-bs { text-align: right !important; white-space: nowrap; }
+        .col-sku, .col-emp { white-space: nowrap; }
+        .empty-box { padding: 24px; text-align: center; color: #64748b; border: 1px dashed #cbd5e1; border-radius: 8px; }
+        .sheet-footer {
+          margin-top: 10px;
+          padding-top: 8px;
+          border-top: 1px solid #e2e8f0;
+          display: flex;
+          justify-content: space-between;
+          font-size: 10.5px;
+          color: #64748b;
+        }
+        @media print {
+          body { padding: 0; }
+          .sheet-header { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          .cat-banner, .cat-pill, .cat-tabla th, .cat-tabla tr, .meta-badge {
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+          }
+        }
       </style>
     </head>
     <body>
-      <div class="hdr">
-        <div class="hdr-left">
-          ${logoUrl ? `<img src="${_escaparHtmlSku(logoUrl)}" class="logo-pdf" alt="Logo" />` : ''}
+      <div class="sheet-header">
+        <div class="brand-box">
+          ${empresaInfo.logo ? `<img src="${_escaparHtmlSku(empresaInfo.logo)}" class="brand-logo" alt="Logo Empresa" />` : ''}
           <div>
-            <h2 class="empresa-nom">${_escaparHtmlSku(nombreEmpresa)}</h2>
-            ${rifEmpresa ? `<div class="empresa-sub">${_escaparHtmlSku(rifEmpresa)}</div>` : ''}
+            <h1 class="brand-title">${_escaparHtmlSku(empresaInfo.nombre)}</h1>
+            ${subEmpresa ? `<div class="brand-sub">${_escaparHtmlSku(subEmpresa)}</div>` : ''}
           </div>
         </div>
-        <div class="hdr-right">
-          <div><strong>Lista de Precios: ${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</strong></div>
+        <div class="meta-box">
+          <div class="meta-badge">${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</div>
+          <div><strong>Lista de Precios</strong></div>
           <div>Fecha: ${_escaparHtmlSku(new Date().toISOString().slice(0, 10))}</div>
           ${tasaActual ? `<div>Tasa Ref.: ${_escaparHtmlSku(_formatearBsSku(tasaActual))}</div>` : ''}
         </div>
       </div>
 
-      <table>
-        <thead>
-          <tr>
-            <th>SKU</th>
-            <th>Producto</th>
-            <th>Categoría</th>
-            <th>Presentación</th>
-            <th>Precio USD</th>
-            <th>Precio Bs.</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${filasHtml || '<tr><td colspan="6">No hay productos activos para esta lista.</td></tr>'}
-        </tbody>
-      </table>
+      ${seccionesHtml || '<div class="empty-box">No hay productos activos para esta selección.</div>'}
+
+      <div class="sheet-footer">
+        <span>${_escaparHtmlSku(empresaInfo.nombre)} · Lista para ${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</span>
+        <span>Total SKUs: ${lista.length}</span>
+      </div>
 
       <script>
         window.onload = function () {
