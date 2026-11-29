@@ -96,44 +96,74 @@ async function cargarModuloProductos() {
   contenedor.innerHTML = `
     <!-- CASILLEROS / ENVASES RETORNABLES -->
     <div class="card" style="box-shadow:none; border:1px solid #e5e7eb;">
-      <h4>Casilleros y Envases Retornables</h4>
-      <form onsubmit="guardarCasillero(event)">
-        <input id="cas-id" type="hidden" />
-        <div class="grid">
-          <div>
-            <label for="cas-codigo">Código</label>
-            <input id="cas-codigo" type="text" placeholder="Ej: CST-24" required />
-          </div>
-          <div>
-            <label for="cas-nombre">Nombre / Tipo de Envase</label>
-            <input id="cas-nombre" type="text" placeholder="Ej: Cesta Refresco 24x" required />
-          </div>
-          <div>
-            <label for="cas-descripcion">Descripción</label>
-            <input id="cas-descripcion" type="text" placeholder="Observación opcional" />
-          </div>
-        </div>
-        <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap;">
-          <button type="submit" class="btn-accion-admin btn-primary-admin">Guardar Casillero</button>
-          <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="limpiarFormCasillero()">Limpiar</button>
-        </div>
-        <div id="msg-casillero" class="ok-msg"></div>
-      </form>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+        <h4 style="margin:0;">Casilleros y Envases Retornables</h4>
+        <button type="button" class="btn-accion-admin btn-primary-admin" onclick="abrirModalCasillero()">
+          + Nuevo Tipo de Casillero
+        </button>
+      </div>
+      <div id="msg-casillero" class="ok-msg"></div>
 
       <table>
         <thead>
           <tr>
-            <th>Código</th>
-            <th>Nombre / Tipo Envase</th>
+            <th>Identificador / Código</th>
+            <th>Nombre del Tipo de Casillero</th>
+            <th>Existencia en Almacén</th>
             <th>Descripción</th>
             <th>Estado</th>
             <th>Acciones</th>
           </tr>
         </thead>
         <tbody id="tabla-casilleros">
-          <tr><td colspan="5">Cargando casilleros...</td></tr>
+          <tr><td colspan="6">Cargando casilleros...</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- VENTANA MODAL DEDICADA PARA CREAR / EDITAR TIPO DE CASILLERO -->
+    <div id="modal-casillero-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
+      <div class="card" style="width:100%; max-width:680px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:12px;">
+          <div>
+            <h4 id="titulo-modal-casillero" style="margin:0; font-size:18px;">Crear Nuevo Tipo de Casillero</h4>
+            <p style="margin:4px 0 0; font-size:13px; color:#6b7280;">
+              Defina el nombre del envase retornable y su existencia inicial en almacén.
+            </p>
+          </div>
+          <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarModalCasillero()">Cerrar</button>
+        </div>
+
+        <form onsubmit="guardarCasillero(event)" style="margin-top:12px;">
+          <input id="cas-id" type="hidden" />
+          <div class="grid">
+            <div>
+              <label for="cas-codigo">Identificador / Código</label>
+              <input id="cas-codigo" type="text" placeholder="Ej: cesta_malta_24" required />
+            </div>
+            <div>
+              <label for="cas-nombre">Nombre del Tipo de Casillero *</label>
+              <input id="cas-nombre" type="text" placeholder="Ej: Cesta Malta 24x" required />
+            </div>
+          </div>
+
+          <div class="grid">
+            <div>
+              <label for="cas-stock">Existencia en Almacén (Casilleros)</label>
+              <input id="cas-stock" type="number" step="1" min="0" value="0" required />
+            </div>
+            <div>
+              <label for="cas-descripcion">Descripción / Observación</label>
+              <input id="cas-descripcion" type="text" placeholder="Opcional" />
+            </div>
+          </div>
+
+          <div style="margin-top:18px; display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarModalCasillero()">Cancelar</button>
+            <button type="submit" id="btn-guardar-casillero" class="btn-accion-admin btn-activar-usr">Crear Tipo de Casillero</button>
+          </div>
+        </form>
+      </div>
     </div>
 
     <!-- PRODUCTOS / SKU -->
@@ -344,21 +374,46 @@ function toggleUnidadesCaja() {
   }
 }
 
-function limpiarFormCasillero() {
-  document.getElementById('cas-id').value = '';
-  document.getElementById('cas-codigo').value = '';
-  document.getElementById('cas-nombre').value = '';
-  document.getElementById('cas-descripcion').value = '';
+function abrirModalCasillero(casilleroId = null) {
+  const overlay = document.getElementById('modal-casillero-overlay');
+  const titulo = document.getElementById('titulo-modal-casillero');
+  const btnGuardar = document.getElementById('btn-guardar-casillero');
+
+  if (casilleroId) {
+    const c = _cacheCasilleros.find(x => String(x.id) === String(casilleroId));
+    if (!c) return;
+    if (titulo) titulo.textContent = `Editar Tipo de Casillero: ${c.codigo || ''}`;
+    if (btnGuardar) btnGuardar.textContent = 'Guardar Cambios Casillero';
+
+    document.getElementById('cas-id').value = c.id;
+    document.getElementById('cas-codigo').value = c.codigo || '';
+    document.getElementById('cas-nombre').value = c.nombre || '';
+    document.getElementById('cas-stock').value = Number(c.stock_almacen || 0);
+    document.getElementById('cas-descripcion').value = c.descripcion || '';
+  } else {
+    if (titulo) titulo.textContent = 'Crear Nuevo Tipo de Casillero';
+    if (btnGuardar) btnGuardar.textContent = 'Crear Tipo de Casillero';
+
+    document.getElementById('cas-id').value = '';
+    document.getElementById('cas-codigo').value = '';
+    document.getElementById('cas-nombre').value = '';
+    document.getElementById('cas-stock').value = '0';
+    document.getElementById('cas-descripcion').value = '';
+  }
+
+  if (overlay) {
+    overlay.style.display = 'flex';
+    document.getElementById('cas-codigo').focus();
+  }
+}
+
+function cerrarModalCasillero() {
+  const overlay = document.getElementById('modal-casillero-overlay');
+  if (overlay) overlay.style.display = 'none';
 }
 
 function editarCasillero(id) {
-  const c = _cacheCasilleros.find(x => String(x.id) === String(id));
-  if (!c) return;
-  document.getElementById('cas-id').value = c.id;
-  document.getElementById('cas-codigo').value = c.codigo || '';
-  document.getElementById('cas-nombre').value = c.nombre || '';
-  document.getElementById('cas-descripcion').value = c.descripcion || '';
-  document.getElementById('cas-codigo').focus();
+  abrirModalCasillero(id);
 }
 
 async function guardarCasillero(event) {
@@ -370,6 +425,7 @@ async function guardarCasillero(event) {
   const payload = {
     codigo: document.getElementById('cas-codigo').value.trim(),
     nombre: document.getElementById('cas-nombre').value.trim(),
+    stock_almacen: parseInt(document.getElementById('cas-stock').value, 10) || 0,
     descripcion: document.getElementById('cas-descripcion').value.trim() || null
   };
 
@@ -383,8 +439,8 @@ async function guardarCasillero(event) {
     return;
   }
 
-  if (msg) msg.textContent = 'Casillero guardado correctamente.';
-  limpiarFormCasillero();
+  if (msg) msg.textContent = id ? 'Tipo de casillero actualizado correctamente.' : 'Tipo de casillero creado correctamente.';
+  cerrarModalCasillero();
   await cargarCasilleros();
   _poblarOpcionesEnvaseRetornable();
 }
@@ -426,13 +482,13 @@ async function cargarCasilleros() {
 
   const { data, error } = await db.from('casilleros').select('*').order('codigo', { ascending: true });
   if (error) {
-    tbody.innerHTML = `<tr><td colspan="5">Error: ${_escapar(error.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6">Error: ${_escapar(error.message)}</td></tr>`;
     return;
   }
 
   _cacheCasilleros = data || [];
   if (_cacheCasilleros.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5">No hay casilleros registrados.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6">No hay casilleros registrados.</td></tr>';
     return;
   }
 
@@ -443,6 +499,7 @@ async function cargarCasilleros() {
       <tr>
         <td>${_escapar(c.codigo)}</td>
         <td>${_escapar(c.nombre)}</td>
+        <td><strong>${Number(c.stock_almacen || 0)}</strong> casilleros</td>
         <td>${_escapar(c.descripcion || '—')}</td>
         <td><span class="${activo ? 'badge-estado-activo' : 'badge-estado-inactivo'}">${activo ? 'Activo' : 'Inactivo'}</span></td>
         <td>
