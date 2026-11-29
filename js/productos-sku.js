@@ -503,24 +503,33 @@ async function guardarCategoriaSkuSql(event) {
 
   if (!nombre) return;
 
-  let { data: creada, error } = await db
-    .from('categorias_producto')
-    .insert({ nombre, descripcion, activa: true })
-    .select('id, nombre')
-    .single();
+  const intentos = [
+    { nombre, descripcion, activa: true },
+    { nombre, descripcion, activo: true },
+    { nombre, descripcion },
+    { nombre }
+  ];
 
-  if (error && /column .*activa/i.test(error.message)) {
-    const resSinActiva = await db
+  let creada = null;
+  let ultimoError = null;
+
+  for (const payload of intentos) {
+    const res = await db
       .from('categorias_producto')
-      .insert({ nombre, descripcion })
+      .insert(payload)
       .select('id, nombre')
       .single();
-    creada = resSinActiva.data;
-    error = resSinActiva.error;
+
+    if (!res.error) {
+      creada = res.data;
+      ultimoError = null;
+      break;
+    }
+    ultimoError = res.error;
   }
 
-  if (error) {
-    alert('Error al crear categoría en SQL: ' + error.message);
+  if (ultimoError) {
+    alert('Error al crear categoría en SQL: ' + ultimoError.message);
     return;
   }
 
