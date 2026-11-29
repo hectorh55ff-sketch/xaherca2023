@@ -1527,13 +1527,17 @@ async function registrarCompraProducto(event) {
   for (const [nombreCasillero, sumaCant] of acumCasilleros.entries()) {
     const cas = _cacheCasilleros.find(c => String(c.nombre).trim().toLowerCase() === nombreCasillero.toLowerCase());
     if (cas) {
+      const nuevoAlmacen = Number(cas.stock_almacen || 0) + sumaCant;
       const nuevaCuentaPorPagar = Number(cas.por_pagar_proveedor || 0) + sumaCant;
-      await db.from('casilleros').update({ por_pagar_proveedor: nuevaCuentaPorPagar }).eq('id', cas.id);
+      await db.from('casilleros').update({
+        stock_almacen: nuevoAlmacen,
+        por_pagar_proveedor: nuevaCuentaPorPagar
+      }).eq('id', cas.id);
     }
   }
 
   if (msg) {
-    msg.textContent = `Compra registrada (${_itemsCompraBorrador.length} SKU · ${_formatoUSD(totalUsd)}). Inventario y casilleros por pagar actualizados.`;
+    msg.textContent = `Compra registrada (${_itemsCompraBorrador.length} SKU · ${_formatoUSD(totalUsd)}). Inventario, almacén y casilleros por pagar actualizados.`;
   }
 
   cerrarModalCompra();
@@ -1826,8 +1830,12 @@ async function eliminarCompra(id) {
   for (const [nombreCasillero, restaCant] of acumReversionCasilleros.entries()) {
     const cas = _cacheCasilleros.find(x => String(x.nombre).trim().toLowerCase() === nombreCasillero.toLowerCase());
     if (cas) {
-      const nuevaCuentaPorPagar = Number(cas.por_pagar_proveedor || 0) - restaCant;
-      await db.from('casilleros').update({ por_pagar_proveedor: nuevaCuentaPorPagar }).eq('id', cas.id);
+      const nuevoAlmacen = Math.max(0, Number(cas.stock_almacen || 0) - restaCant);
+      const nuevaCuentaPorPagar = Math.max(0, Number(cas.por_pagar_proveedor || 0) - restaCant);
+      await db.from('casilleros').update({
+        stock_almacen: nuevoAlmacen,
+        por_pagar_proveedor: nuevaCuentaPorPagar
+      }).eq('id', cas.id);
     }
   }
 
