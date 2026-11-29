@@ -1,5 +1,13 @@
 // js/admin.js
 
+function obtenerFechaHoyLocal() {
+  const ahora = new Date();
+  const anio = ahora.getFullYear();
+  const mes = String(ahora.getMonth() + 1).padStart(2, '0');
+  const dia = String(ahora.getDate()).padStart(2, '0');
+  return `${anio}-${mes}-${dia}`;
+}
+
 async function cargarModuloAdmin() {
   await refrescarHeaderEmpresaYTasa();
 
@@ -55,7 +63,7 @@ async function cargarModuloAdmin() {
         </form>
       </div>
 
-      <div class="card" style="box-shadow:none; border:1px solid #e5e7eb;">
+      <div id="card-tasa-cambio" class="card" style="box-shadow:none; border:1px solid #e5e7eb;">
         <h4>Tasa de Cambio del Día e Histórico</h4>
         <form onsubmit="guardarTasaDia(event)">
           <div class="grid">
@@ -78,10 +86,11 @@ async function cargarModuloAdmin() {
               <th>Fecha</th>
               <th>Par</th>
               <th>Tasa</th>
+              <th>Acciones</th>
             </tr>
           </thead>
           <tbody id="tabla-historico-tasas">
-            <tr><td colspan="3">Cargando histórico...</td></tr>
+            <tr><td colspan="4">Cargando histórico...</td></tr>
           </tbody>
         </table>
       </div>
@@ -152,7 +161,7 @@ async function cargarModuloAdmin() {
   contenedor.innerHTML = html;
 
   if (tienePermiso('admin_empresa')) {
-    const hoy = new Date().toISOString().split('T')[0];
+    const hoy = obtenerFechaHoyLocal();
     const inputFecha = document.getElementById('tasa-fecha');
     if (inputFecha) inputFecha.value = hoy;
     await cargarFormularioEmpresa();
@@ -182,18 +191,18 @@ async function refrescarHeaderEmpresaYTasa() {
     }
   }
 
-  const { data: ultimaTasa } = await db
+  const hoy = obtenerFechaHoyLocal();
+  const { data: tasaHoy } = await db
     .from('tasas_cambio')
     .select('fecha, tasa, moneda_base, moneda_destino')
-    .order('fecha', { ascending: false })
-    .limit(1)
+    .eq('fecha', hoy)
     .maybeSingle();
 
   const tasaSpan = document.getElementById('tasa-activa-header');
-  if (ultimaTasa) {
-    tasaSpan.textContent = `Tasa (${ultimaTasa.fecha}): ${formatoVES(ultimaTasa.tasa)}`;
+  if (tasaHoy) {
+    tasaSpan.textContent = `Tasa del día (${tasaHoy.fecha}): ${formatoVES(tasaHoy.tasa)}`;
   } else {
-    tasaSpan.textContent = 'Tasa del día: Sin registrar';
+    tasaSpan.textContent = `Tasa del día (${hoy}): Sin registrar`;
   }
 }
 
@@ -241,6 +250,25 @@ async function guardarConfigEmpresa(event) {
   await refrescarHeaderEmpresaYTasa();
 }
 
+function editarTasaHistorico(fecha, tasa) {
+  const inputFecha = document.getElementById('tasa-fecha');
+  const inputValor = document.getElementById('tasa-valor');
+  const msg = document.getElementById('msg-tasa');
+  const card = document.getElementById('card-tasa-cambio');
+
+  if (inputFecha) inputFecha.value = fecha;
+  if (inputValor) {
+    inputValor.value = Number(tasa);
+    inputValor.focus();
+  }
+  if (msg) {
+    msg.textContent = `Editando tasa del ${fecha}. Modifica el valor y haz clic en "Guardar Tasa".`;
+  }
+  if (card) {
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
 async function guardarTasaDia(event) {
   event.preventDefault();
   const msg = document.getElementById('msg-tasa');
@@ -264,7 +292,7 @@ async function guardarTasaDia(event) {
     return;
   }
 
-  msg.textContent = 'Tasa guardada en el histórico.';
+  msg.textContent = `Tasa del ${fecha} guardada correctamente.`;
   document.getElementById('tasa-valor').value = '';
   await cargarHistoricoTasas();
   await refrescarHeaderEmpresaYTasa();
@@ -281,22 +309,31 @@ async function cargarHistoricoTasas() {
     .limit(20);
 
   if (error) {
-    tbody.innerHTML = `<tr><td colspan="3">Error: ${error.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4">Error: ${error.message}</td></tr>`;
     return;
   }
 
   if (!data || data.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="3">No hay tasas registradas aún.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4">No hay tasas registradas aún.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = data.map(row => `
-    <tr>
-      <td>${row.fecha}</td>
-      <td>${row.moneda_base} / ${row.moneda_destino}</td>
-      <td>${formatoVES(row.tasa)}</td>
-    </tr>
-  `).join('');
+  tbody.innerHTML = data.map(row => {
+    const fechaEscapada = String(row.fecha).replace(/'/g, "\\'");
+    const tasaNumerica = Number(row.tasa);
+    return `
+      <tr>
+        <td>${row.fecha}</td>
+        <td>${row.moneda_base} / ${row.moneda_destino}</td>
+        <td>${formatoVES(row.tasa)}</td>
+        <td>
+          <button type="button" onclick="editarTasaHistorico('${fechaEscapada}', ${tasaNumerica})">
+            Editar
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
 }
 
 async function crearUsuarioConPermisos(event) {
