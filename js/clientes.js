@@ -33,6 +33,10 @@ function _etiquetaTipoClienteCli(tipo) {
   return 'Normal';
 }
 
+function _obtenerCorreoCliente(c) {
+  return String(c?.correo ?? c?.email ?? '').trim();
+}
+
 function _normalizarDiasVisitaCli(raw) {
   if (!raw) return [];
   let lista = [];
@@ -240,8 +244,8 @@ function obtenerPlantillaSubpestanaClientes() {
 
       <div class="cli-filtros-bar">
         <div style="flex:1 1 180px; min-width:145px;">
-          <label for="filtro-cli-texto">Buscar Nombre / RIF / Teléfono</label>
-          <input id="filtro-cli-texto" type="text" placeholder="Ej: Bodegón, J-12345678-9..." oninput="aplicarFiltrosClientesLocal()" />
+          <label for="filtro-cli-texto">Buscar Nombre / RIF / Correo / Tel.</label>
+          <input id="filtro-cli-texto" type="text" placeholder="Ej: Bodegón, J-12345678-9, correo..." oninput="aplicarFiltrosClientesLocal()" />
         </div>
         <div style="flex:0 0 140px; min-width:125px;">
           <label for="filtro-cli-tipo">Lista / Tipo Cliente</label>
@@ -287,7 +291,7 @@ function obtenerPlantillaSubpestanaClientes() {
           <thead>
             <tr>
               <th>RIF / CI</th>
-              <th>Cliente / Días Visita</th>
+              <th>Cliente / Contacto / Días Visita</th>
               <th>Tipo Precio</th>
               <th>Crédito / Plazo</th>
               <th>Saldo USD</th>
@@ -340,16 +344,11 @@ function obtenerPlantillaSubpestanaClientes() {
             </div>
           </div>
 
-          <div style="margin-bottom:12px;">
-            <label style="display:block; margin-bottom:4px;">Días de Visita (Puedes seleccionar uno o varios)</label>
-            <div class="cli-dias-selector-box">
-              <div id="cli-dias-visita-grupo" class="cli-dias-grupo">
-                ${chipsHtml}
-              </div>
-            </div>
-          </div>
-
           <div class="grid">
+            <div>
+              <label for="cli-correo">Correo</label>
+              <input id="cli-correo" type="email" placeholder="Ej: cliente@correo.com" />
+            </div>
             <div>
               <label for="cli-zona">Zona / Ruta de Despacho</label>
               <input id="cli-zona" type="text" placeholder="Ej: Zona Norte / Maracaibo" />
@@ -362,13 +361,22 @@ function obtenerPlantillaSubpestanaClientes() {
               <label for="cli-dias-credito">Días de Crédito</label>
               <input id="cli-dias-credito" type="number" step="1" min="0" value="0" />
             </div>
-            <div>
-              <label for="cli-envases-calle">Envases / Casilleros en Calle</label>
-              <input id="cli-envases-calle" type="number" step="1" min="0" value="0" />
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label style="display:block; margin-bottom:4px;">Días de Visita (Puedes seleccionar uno o varios)</label>
+            <div class="cli-dias-selector-box">
+              <div id="cli-dias-visita-grupo" class="cli-dias-grupo">
+                ${chipsHtml}
+              </div>
             </div>
           </div>
 
           <div class="grid">
+            <div>
+              <label for="cli-envases-calle">Envases / Casilleros en Calle</label>
+              <input id="cli-envases-calle" type="number" step="1" min="0" value="0" />
+            </div>
             <div style="grid-column: span 2;">
               <label for="cli-direccion">Dirección Fiscal / Entrega</label>
               <input id="cli-direccion" type="text" placeholder="Av. / Calle / Sector / Punto de referencia" />
@@ -413,6 +421,7 @@ function _filtrarListaClientesLocal(lista) {
     const rif = String(c.rif || c.cedula || '').toLowerCase();
     const nom = String(c.nombre || c.razon_social || '').toLowerCase();
     const tel = String(c.telefono || '').toLowerCase();
+    const correo = _obtenerCorreoCliente(c).toLowerCase();
     const zona = String(c.zona || '').toLowerCase();
     const tipoCli = String(c.tipo_cliente || 'normal').toLowerCase();
     const diasCli = _obtenerDiasVisitaCliente(c);
@@ -420,7 +429,14 @@ function _filtrarListaClientesLocal(lista) {
     const envases = Number(c.envases_en_calle ?? c.casilleros_en_calle ?? 0);
     const activo = c.activo !== false;
 
-    if (texto && !rif.includes(texto) && !nom.includes(texto) && !tel.includes(texto) && !zona.includes(texto)) {
+    if (
+      texto &&
+      !rif.includes(texto) &&
+      !nom.includes(texto) &&
+      !tel.includes(texto) &&
+      !correo.includes(texto) &&
+      !zona.includes(texto)
+    ) {
       return false;
     }
     if (tipo && tipoCli !== tipo) return false;
@@ -489,6 +505,7 @@ async function aplicarFiltrosClientesLocal() {
 
     const rifTxt = c.rif || c.cedula || '—';
     const nombreTxt = c.nombre || c.razon_social || 'Sin nombre';
+    const correoTxt = _obtenerCorreoCliente(c);
     const diasCli = _obtenerDiasVisitaCliente(c);
     const limiteCred = Number(c.limite_credito_usd ?? 0);
     const diasCred = Number(c.dias_credito ?? 0);
@@ -505,7 +522,7 @@ async function aplicarFiltrosClientesLocal() {
         <td>
           <strong>${_escaparHtmlCli(nombreTxt)}</strong>
           ${diasHtml}
-          <span class="cli-mini-line">${_escaparHtmlCli([c.telefono, c.zona].filter(Boolean).join(' · ') || 'Sin contacto/zona')}</span>
+          <span class="cli-mini-line">${_escaparHtmlCli([c.telefono, correoTxt, c.zona].filter(Boolean).join(' · ') || 'Sin contacto/zona')}</span>
         </td>
         <td><span class="${claseTipo}">${_escaparHtmlCli(_etiquetaTipoClienteCli(tipoRaw))}</span></td>
         <td>
@@ -578,6 +595,7 @@ async function abrirModalCliente(clienteId = null) {
     document.getElementById('cli-nombre').value = c.nombre || c.razon_social || '';
     document.getElementById('cli-tipo').value = String(c.tipo_cliente || 'normal').toLowerCase();
     document.getElementById('cli-telefono').value = c.telefono || '';
+    document.getElementById('cli-correo').value = _obtenerCorreoCliente(c);
     document.getElementById('cli-zona').value = c.zona || '';
     document.getElementById('cli-limite-credito').value = Number(c.limite_credito_usd ?? 0);
     document.getElementById('cli-dias-credito').value = Number(c.dias_credito ?? 0);
@@ -593,6 +611,7 @@ async function abrirModalCliente(clienteId = null) {
     document.getElementById('cli-nombre').value = '';
     document.getElementById('cli-tipo').value = 'normal';
     document.getElementById('cli-telefono').value = '';
+    document.getElementById('cli-correo').value = '';
     document.getElementById('cli-zona').value = '';
     document.getElementById('cli-limite-credito').value = '0';
     document.getElementById('cli-dias-credito').value = '0';
@@ -627,6 +646,7 @@ async function guardarClienteSql(event) {
   const tipoVal = document.getElementById('cli-tipo').value || 'normal';
   const diasVisitaVal = _obtenerDiasSeleccionadosModalCli();
   const telVal = document.getElementById('cli-telefono').value.trim() || null;
+  const correoVal = document.getElementById('cli-correo').value.trim() || null;
   const zonaVal = document.getElementById('cli-zona').value.trim() || null;
   const limiteCredVal = parseFloat(document.getElementById('cli-limite-credito').value) || 0;
   const diasCredVal = parseInt(document.getElementById('cli-dias-credito').value, 10) || 0;
@@ -645,12 +665,25 @@ async function guardarClienteSql(event) {
     direccion: dirVal
   };
 
-  const candidatosPayload = [
-    { ...basePayload, dias_visita: diasVisitaVal },
-    { ...basePayload, dias_de_visita: diasVisitaVal },
-    { ...basePayload, dias_visita: diasVisitaVal.join(', ') },
-    basePayload
+  const variantesCorreo = [
+    { correo: correoVal },
+    { email: correoVal },
+    {}
   ];
+
+  const variantesDias = [
+    { dias_visita: diasVisitaVal },
+    { dias_de_visita: diasVisitaVal },
+    { dias_visita: diasVisitaVal.join(', ') },
+    {}
+  ];
+
+  const candidatosPayload = [];
+  for (const vc of variantesCorreo) {
+    for (const vd of variantesDias) {
+      candidatosPayload.push({ ...basePayload, ...vc, ...vd });
+    }
+  }
 
   let errorFinal = null;
   for (const pay of candidatosPayload) {
@@ -730,9 +763,10 @@ async function verDetalleCliente(clienteId) {
   }
 
   const nombre = c.nombre || c.razon_social || 'Cliente';
+  const correoTxt = _obtenerCorreoCliente(c);
   const diasVisita = _obtenerDiasVisitaCliente(c);
   document.getElementById('titulo-detalle-cliente').textContent = `Estado de Cuenta: ${nombre}`;
-  document.getElementById('subtitulo-detalle-cliente').textContent = `RIF/CI: ${c.rif || c.cedula || '—'} · Lista: ${_etiquetaTipoClienteCli(c.tipo_cliente)} · Visitas: ${diasVisita.length ? diasVisita.join(', ') : 'No asignados'}`;
+  document.getElementById('subtitulo-detalle-cliente').textContent = `RIF/CI: ${c.rif || c.cedula || '—'} · Lista: ${_etiquetaTipoClienteCli(c.tipo_cliente)} · Correo: ${correoTxt || '—'} · Visitas: ${diasVisita.length ? diasVisita.join(', ') : 'No asignados'}`;
 
   cont.innerHTML = 'Consultando ventas y saldo en SQL...';
   overlay.style.display = 'flex';
@@ -784,8 +818,9 @@ async function verDetalleCliente(clienteId) {
         <span class="cli-kpi-val">${envases}</span>
       </div>
       <div class="cli-kpi-box">
-        <span class="cli-kpi-lbl">Días de Visita / Dirección</span>
+        <span class="cli-kpi-lbl">Correo / Visitas / Dirección</span>
         <span style="font-size:11.5px; color:#334155; display:block; margin-top:4px;">
+          ${correoTxt ? `${_escaparHtmlCli(correoTxt)}<br/>` : ''}
           <strong>${_escaparHtmlCli(diasVisita.length ? diasVisita.join(', ') : 'Sin días')}</strong><br/>
           ${_escaparHtmlCli(c.direccion || '—')}
         </span>
