@@ -89,7 +89,6 @@ async function restaurarSesionAlCargar() {
     return false;
   }
 
-  // Hidrata de inmediato desde localStorage para mantener sesión al refrescar
   usuarioActual = sesion.usuario;
   permisosUsuarioActual = Array.isArray(sesion.permisos) ? sesion.permisos : [];
   window.permisosUsuarioActual = permisosUsuarioActual;
