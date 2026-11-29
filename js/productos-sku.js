@@ -255,7 +255,7 @@ function obtenerPlantillaSubpestanaSku() {
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:10px;">
           <div>
             <h4 style="margin:0; font-size:16px;">Crear Nueva Categoría de Productos</h4>
-            <p style="margin:3px 0 0; font-size:12px; color:#64748b;">Se guarda directamente en SQL (categorias_productos).</p>
+            <p style="margin:3px 0 0; font-size:12px; color:#64748b;">Se guarda directamente en SQL (categorias_producto).</p>
           </div>
           <button type="button" class="btn-accion-admin btn-secundario-admin sku-btn-sm" onclick="cerrarModalCategoriaSku()">Cerrar</button>
         </div>
@@ -445,12 +445,12 @@ function toggleUnidadesCaja() {
 
 async function _cargarCategoriasSkuSql() {
   const { data, error } = await db
-    .from('categorias_productos')
-    .select('id, nombre, activa')
+    .from('categorias_producto')
+    .select('*')
     .order('nombre', { ascending: true });
 
   if (error) return [];
-  return (data || []).filter(c => c.activa !== false);
+  return (data || []).filter(c => c.activa !== false && c.activo !== false);
 }
 
 async function _poblarSelectsCategoriasSku(categoriasSql = null) {
@@ -503,11 +503,21 @@ async function guardarCategoriaSkuSql(event) {
 
   if (!nombre) return;
 
-  const { data: creada, error } = await db
-    .from('categorias_productos')
+  let { data: creada, error } = await db
+    .from('categorias_producto')
     .insert({ nombre, descripcion, activa: true })
     .select('id, nombre')
     .single();
+
+  if (error && /column .*activa/i.test(error.message)) {
+    const resSinActiva = await db
+      .from('categorias_producto')
+      .insert({ nombre, descripcion })
+      .select('id, nombre')
+      .single();
+    creada = resSinActiva.data;
+    error = resSinActiva.error;
+  }
 
   if (error) {
     alert('Error al crear categoría en SQL: ' + error.message);
@@ -702,7 +712,8 @@ async function guardarProducto(event) {
   const esRetornable = Boolean(tipoEnvaseVal);
 
   const selCat = document.getElementById('prod-categoria');
-  const categoriaIdVal = selCat && selCat.value ? Number(selCat.value) : null;
+  const rawCatVal = selCat && selCat.value ? String(selCat.value).trim() : '';
+  const categoriaIdVal = /^\d+$/.test(rawCatVal) ? Number(rawCatVal) : (rawCatVal || null);
   const categoriaNombreVal = selCat && selCat.value
     ? (selCat.selectedOptions[0]?.dataset?.nombre || selCat.selectedOptions[0]?.textContent || null)
     : null;
@@ -741,11 +752,21 @@ async function guardarProducto(event) {
     fecha_vencimiento: vencVal || null
   };
 
-  const query = id
+  let query = id
     ? db.from('productos').update(payload).eq('id', id)
     : db.from('productos').insert({ ...payload, activo: true });
 
-  const { error } = await query;
+  let { error } = await query;
+
+  if (error && /productos_categoria_id_fkey/i.test(error.message)) {
+    const payloadSinFk = { ...payload, categoria_id: null };
+    const retryQuery = id
+      ? db.from('productos').update(payloadSinFk).eq('id', id)
+      : db.from('productos').insert({ ...payloadSinFk, activo: true });
+    const retryRes = await retryQuery;
+    error = retryRes.error;
+  }
+
   if (error) {
     alert('Error al guardar SKU: ' + error.message);
     return;
@@ -1059,7 +1080,6 @@ async function generarListaPreciosPdfSql(event) {
     distribuidor: 'Cliente Distribuidor'
   };
 
-  // Agrupar por categoría para dar a cada categoría su propio color
   const gruposMap = new Map();
   for (const p of lista) {
     const catNombre = (p.categoria_nombre || 'General').trim() || 'General';
