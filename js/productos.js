@@ -13,7 +13,6 @@ let _cacheCasilleros = [];
 let _cacheProductos = [];
 let _cacheCompras = [];
 let _itemsCompraBorrador = [];
-let _tablaBorradorSqlDisponible = true;
 let _canalRealtimeProductos = null;
 
 function _formatoUSD(valor) {
@@ -206,15 +205,11 @@ async function _existeDocumentoCompraActivo(numeroDocumento) {
     .select('*')
     .order('id', { ascending: false });
 
-  const registros = (!error && Array.isArray(data) && data.length > 0)
-    ? data
-    : _cacheCompras;
-
-  if (!Array.isArray(registros) || registros.length === 0) {
+  if (error || !Array.isArray(data)) {
     return null;
   }
 
-  const coincidenciaActiva = registros.find(row => {
+  const coincidenciaActiva = data.find(row => {
     const docRow = String(row?.numero_documento ?? '').trim().toLowerCase();
     return docRow !== '' && docRow === docLimpio && !_esCompraAnulada(row);
   });
@@ -223,16 +218,14 @@ async function _existeDocumentoCompraActivo(numeroDocumento) {
 }
 
 async function _cargarBorradorCompraSql() {
-  if (!_tablaBorradorSqlDisponible) {
-    return _itemsCompraBorrador;
-  }
   const { data, error } = await db
     .from('compra_items_borrador')
     .select('*')
     .order('id', { ascending: true });
 
   if (error) {
-    _tablaBorradorSqlDisponible = false;
+    alert('No se pudo leer el borrador desde SQL (verifica que exista la tabla compra_items_borrador): ' + error.message);
+    _itemsCompraBorrador = [];
     return _itemsCompraBorrador;
   }
 
@@ -241,43 +234,45 @@ async function _cargarBorradorCompraSql() {
 }
 
 async function _guardarItemBorradorSql(item) {
-  if (!_tablaBorradorSqlDisponible) {
-    _itemsCompraBorrador.push(item);
-    return;
-  }
   const userId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
   const { error } = await db
     .from('compra_items_borrador')
     .insert({ ...item, creado_por: userId });
 
   if (error) {
-    _tablaBorradorSqlDisponible = false;
-    _itemsCompraBorrador.push(item);
-    return;
+    alert('Error al guardar el ítem en SQL (compra_items_borrador): ' + error.message);
+    return false;
   }
   await _cargarBorradorCompraSql();
+  return true;
 }
 
 async function _quitarItemBorradorSql(uid) {
-  if (_tablaBorradorSqlDisponible) {
-    const { error } = await db
-      .from('compra_items_borrador')
-      .delete()
-      .eq('uid', uid);
+  const { error } = await db
+    .from('compra_items_borrador')
+    .delete()
+    .eq('uid', uid);
 
-    if (!error) {
-      await _cargarBorradorCompraSql();
-      return;
-    }
+  if (error) {
+    alert('Error al quitar el ítem en SQL (compra_items_borrador): ' + error.message);
+    return false;
   }
-  _itemsCompraBorrador = _itemsCompraBorrador.filter(item => String(item.uid) !== String(uid));
+  await _cargarBorradorCompraSql();
+  return true;
 }
 
 async function _limpiarBorradorCompraSql() {
-  if (_tablaBorradorSqlDisponible) {
-    await db.from('compra_items_borrador').delete().not('id', 'is', null);
+  const { error } = await db
+    .from('compra_items_borrador')
+    .delete()
+    .not('id', 'is', null);
+
+  if (error) {
+    alert('Error al limpiar el borrador en SQL (compra_items_borrador): ' + error.message);
+    return false;
   }
   _itemsCompraBorrador = [];
+  return true;
 }
 
 function iniciarRealtimeProductos() {
@@ -1419,13 +1414,16 @@ async function agregarItemCompraBorrador() {
     tipo_envase_retornable: prod.tipo_envase_retornable || null
   };
 
-  await _guardarItemBorradorSql(nuevoItem);
+  const guardado = await _guardarItemBorradorSql(nuevoItem);
+  if (!guardado) return;
+
   _limpiarCamposItemCompra();
   _renderizarItemsCompraBorrador();
 }
 
 async function quitarItemCompraBorrador(uid) {
-  await _quitarItemBorradorSql(uid);
+  const quitado = await _quitarItemBorradorSql(uid);
+  if (!quitado) return;
   _renderizarItemsCompraBorrador();
 }
 
@@ -1587,7 +1585,11 @@ async function registrarCompraProducto(event) {
   const acumCasilleros = new Map();
 
   for (const it of _itemsCompraBorrador) {
-    const prod = _cacheProductos.find(p => String(p.id) === String(it.producto_id));
+    const { data: prod } = await db
+      .from('productos')
+      .select('*')
+      .eq('id', it.producto_id)
+      .maybeSingle();
     if (!prod) continue;
 
     const { unidadesPorCaja } = _obtenerDatosEmpaqueProducto(prod);
@@ -1622,7 +1624,12 @@ async function registrarCompraProducto(event) {
   }
 
   for (const [nombreCasillero, sumaCant] of acumCasilleros.entries()) {
-    const cas = _cacheCasilleros.find(c => String(c.nombre).trim().toLowerCase() === nombreCasillero.toLowerCase());
+    const { data: cas } = await db
+      .from('casilleros')
+      .select('*')
+      .ilike('nombre', nombreCasillero)
+      .maybeSingle();
+
     if (cas) {
       const nuevoAlmacen = Number(cas.stock_almacen || 0) + sumaCant;
       const nuevaCuentaPorPagar = Number(cas.por_pagar_proveedor || 0) + sumaCant;
@@ -1686,18 +1693,24 @@ async function verFacturaCompra(compraId) {
   contenedor.innerHTML = '<p>Cargando información de la factura...</p>';
   overlay.style.display = 'flex';
 
-  const compra = _cacheCompras.find(c => String(c.id) === String(compraId));
-  if (!compra) {
-    contenedor.innerHTML = '<p>No se encontró el registro de compra.</p>';
+  const { data: compra, error: errCompra } = await db
+    .from('compras')
+    .select('*')
+    .eq('id', compraId)
+    .maybeSingle();
+
+  if (errCompra || !compra) {
+    contenedor.innerHTML = '<p>No se encontró el registro de compra en la base de datos.</p>';
     return;
   }
 
   const anulada = _esCompraAnulada(compra);
   const metaEliminacion = anulada ? _extraerMetaEliminacion(compra) : null;
 
-  const [{ data: empresa }, { data: items, error: errItems }] = await Promise.all([
+  const [{ data: empresa }, { data: items, error: errItems }, { data: productosSql }] = await Promise.all([
     db.from('config_empresa').select('*').eq('id', 1).maybeSingle(),
-    db.from('compra_items').select('*').eq('compra_id', compra.id).order('id', { ascending: true })
+    db.from('compra_items').select('*').eq('compra_id', compra.id).order('id', { ascending: true }),
+    db.from('productos').select('*')
   ]);
 
   if (errItems) {
@@ -1705,7 +1718,7 @@ async function verFacturaCompra(compraId) {
     return;
   }
 
-  const mapaProd = new Map(_cacheProductos.map(p => [String(p.id), p]));
+  const mapaProd = new Map((productosSql || []).map(p => [String(p.id), p]));
   const listaItems = items || [];
 
   const filasItems = listaItems.length > 0
@@ -1872,8 +1885,16 @@ function imprimirFacturaCompraActual() {
 }
 
 async function eliminarCompra(id) {
-  const c = _cacheCompras.find(x => String(x.id) === String(id));
-  if (!c) return;
+  const { data: c, error: errCompra } = await db
+    .from('compras')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (errCompra || !c) {
+    alert('No se encontró la compra en la base de datos.');
+    return;
+  }
   if (_esCompraAnulada(c)) {
     alert('Esta factura ya fue eliminada anteriormente.');
     return;
@@ -1894,7 +1915,11 @@ async function eliminarCompra(id) {
   const acumReversionCasilleros = new Map();
 
   for (const it of listaItems) {
-    const prod = _cacheProductos.find(p => String(p.id) === String(it.producto_id));
+    const { data: prod } = await db
+      .from('productos')
+      .select('*')
+      .eq('id', it.producto_id)
+      .maybeSingle();
     if (!prod) continue;
 
     const unidadesARebajar = Number(it.cantidad || 0);
@@ -1926,7 +1951,12 @@ async function eliminarCompra(id) {
   }
 
   for (const [nombreCasillero, restaCant] of acumReversionCasilleros.entries()) {
-    const cas = _cacheCasilleros.find(x => String(x.nombre).trim().toLowerCase() === nombreCasillero.toLowerCase());
+    const { data: cas } = await db
+      .from('casilleros')
+      .select('*')
+      .ilike('nombre', nombreCasillero)
+      .maybeSingle();
+
     if (cas) {
       const nuevoAlmacen = Math.max(0, Number(cas.stock_almacen || 0) - restaCant);
       const nuevaCuentaPorPagar = Math.max(0, Number(cas.por_pagar_proveedor || 0) - restaCant);
@@ -1981,12 +2011,6 @@ async function eliminarCompra(id) {
     alert('Error al marcar la compra como eliminada: ' + errMarcar.message);
     return;
   }
-
-  c.anulada = true;
-  c.estado = 'eliminada';
-  c.eliminada_por = usuarioElimino;
-  c.eliminada_en = fechaHoraElimino;
-  c.notas = notaActualizada;
 
   const msg = document.getElementById('msg-compra');
   if (msg) {
