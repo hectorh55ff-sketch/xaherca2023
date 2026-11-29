@@ -1,14 +1,14 @@
 // js/productos-sku.js
 
 const _PALETAS_CATEGORIA_PDF = [
-  { bg: '#eff6ff', border: '#2563eb', badgeBg: '#dbeafe', badgeText: '#1e40af', accent: '#1d4ed8' },
-  { bg: '#ecfdf5', border: '#059669', badgeBg: '#d1fae5', badgeText: '#065f46', accent: '#047857' },
-  { bg: '#fffbeb', border: '#d97706', badgeBg: '#fef3c7', badgeText: '#92400e', accent: '#b45309' },
-  { bg: '#fdf2f8', border: '#db2777', badgeBg: '#fce7f3', badgeText: '#9d174d', accent: '#be185d' },
-  { bg: '#f5f3ff', border: '#7c3aed', badgeBg: '#ede9fe', badgeText: '#5b21b6', accent: '#6d28d9' },
-  { bg: '#f0f9ff', border: '#0284c7', badgeBg: '#e0f2fe', badgeText: '#075985', accent: '#0369a1' },
-  { bg: '#fff7ed', border: '#ea580c', badgeBg: '#ffedd5', badgeText: '#9a3412', accent: '#c2410c' },
-  { bg: '#f0fdfa', border: '#0d9488', badgeBg: '#ccfbf1', badgeText: '#115e59', accent: '#0f766e' }
+  { bg: '#f8fafc', border: '#3b82f6', badgeBg: '#dbeafe', badgeText: '#1e3a8a', accent: '#1d4ed8' },
+  { bg: '#f8fafc', border: '#10b981', badgeBg: '#d1fae5', badgeText: '#064e3b', accent: '#047857' },
+  { bg: '#f8fafc', border: '#f59e0b', badgeBg: '#fef3c7', badgeText: '#78350f', accent: '#b45309' },
+  { bg: '#f8fafc', border: '#ec4899', badgeBg: '#fce7f3', badgeText: '#831843', accent: '#be185d' },
+  { bg: '#f8fafc', border: '#8b5cf6', badgeBg: '#ede9fe', badgeText: '#4c1d95', accent: '#6d28d9' },
+  { bg: '#f8fafc', border: '#06b6d4', badgeBg: '#cffafe', badgeText: '#164e63', accent: '#0e7490' },
+  { bg: '#f8fafc', border: '#f97316', badgeBg: '#ffedd5', badgeText: '#7c2d12', accent: '#c2410c' },
+  { bg: '#f8fafc', border: '#14b8a6', badgeBg: '#ccfbf1', badgeText: '#134e4a', accent: '#0f766e' }
 ];
 
 function _escaparHtmlSku(valor) {
@@ -136,7 +136,20 @@ function obtenerPlantillaSubpestanaSku() {
       .sku-thumb-empty { width:34px; height:34px; border-radius:6px; border:1px dashed #cbd5e1; background:#f8fafc; display:inline-flex; align-items:center; justify-content:center; font-size:10px; color:#94a3b8; flex-shrink:0; }
       .sku-badge-cat { display:inline-block; font-size:10.5px; padding:1px 6px; border-radius:999px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-weight:600; }
       .sku-mini-line { font-size:11px; color:#64748b; display:block; margin-top:1px; }
-      .sku-btn-sm { padding:4px 8px !important; font-size:11px !important; }
+      .sku-btn-sm { padding:4px 8px !important; font-size:11px !important; line-height:1.2 !important; white-space:nowrap !important; }
+      .sku-row-actions { display:inline-flex; align-items:center; gap:4px; flex-wrap:nowrap; white-space:nowrap; }
+      .sku-row-actions .btn-accion-admin {
+        display:inline-flex !important;
+        align-items:center !important;
+        justify-content:center !important;
+        padding:4px 7px !important;
+        font-size:10.5px !important;
+        line-height:1.15 !important;
+        white-space:nowrap !important;
+        width:auto !important;
+        min-width:unset !important;
+        height:24px !important;
+      }
     </style>
 
     <div class="card sku-compact-card">
@@ -239,7 +252,7 @@ function obtenerPlantillaSubpestanaSku() {
               <th>Precio Bs.</th>
               <th>Stock / Empaque</th>
               <th>Estado</th>
-              <th>Acciones</th>
+              <th style="white-space:nowrap;">Acciones</th>
             </tr>
           </thead>
           <tbody id="tabla-productos">
@@ -1006,15 +1019,15 @@ async function aplicarFiltrosSkuLocal() {
           <span class="sku-mini-line">${_escaparHtmlSku(empaqueTexto)}${p.peso_unitario_kg != null ? ` · ${Number(p.peso_unitario_kg)}kg` : ''}${p.fecha_vencimiento ? ` · V:${_escaparHtmlSku(p.fecha_vencimiento)}` : ''}</span>
         </td>
         <td>
-          <span class="${activo ? 'badge-estado-activo' : 'badge-estado-inactivo'}" style="font-size:11px; padding:2px 7px;">
+          <span class="${activo ? 'badge-estado-activo' : 'badge-estado-inactivo'}" style="font-size:11px; padding:2px 7px; white-space:nowrap;">
             ${activo ? 'Activo' : 'Inactivo'}
           </span>
         </td>
-        <td>
-          <div class="acciones-usuario-grupo" style="gap:4px;">
-            <button type="button" class="btn-accion-admin btn-editar-usr sku-btn-sm" onclick="editarProducto('${idEsc}')">Editar</button>
-            <button type="button" class="btn-accion-admin ${activo ? 'btn-desactivar-usr' : 'btn-activar-usr'} sku-btn-sm" onclick="alternarEstadoProducto('${idEsc}')">${activo ? 'Off' : 'On'}</button>
-            <button type="button" class="btn-accion-admin btn-eliminar-usr sku-btn-sm" onclick="eliminarProducto('${idEsc}')">Borrar</button>
+        <td style="white-space:nowrap;">
+          <div class="sku-row-actions">
+            <button type="button" class="btn-accion-admin btn-editar-usr" onclick="editarProducto('${idEsc}')">Editar</button>
+            <button type="button" class="btn-accion-admin ${activo ? 'btn-desactivar-usr' : 'btn-activar-usr'}" onclick="alternarEstadoProducto('${idEsc}')">${activo ? 'Off' : 'On'}</button>
+            <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarProducto('${idEsc}')">Borrar</button>
           </div>
         </td>
       </tr>
@@ -1098,7 +1111,7 @@ async function generarListaPreciosPdfSql(event) {
     gruposMap.get(catNombre).push(p);
   }
 
-  const ventana = window.open('', '_blank', 'width=820,height=980');
+  const ventana = window.open('', '_blank', 'width=800,height=980');
   if (!ventana) {
     alert('Permite las ventanas emergentes en tu navegador para generar el PDF.');
     return;
@@ -1112,49 +1125,49 @@ async function generarListaPreciosPdfSql(event) {
       const precioUsd = _obtenerPrecioSegunTipoClienteSku(p, tipoCliente);
       const precioBs = tasaActual ? _formatearBsSku(precioUsd * Number(tasaActual)) : '—';
       const { tipoEmpaque, unidadesPorCaja } = _obtenerEmpaqueLocal(p);
-      const empaqueTxt = unidadesPorCaja > 1 ? `${tipoEmpaque} (${unidadesPorCaja} und)` : tipoEmpaque;
+      const empaqueTxt = unidadesPorCaja > 1 ? `${tipoEmpaque} x${unidadesPorCaja}` : tipoEmpaque;
 
       return `
         <tr style="background:${idx % 2 === 1 ? pal.bg : '#ffffff'};">
-          <td class="col-sku"><strong>${_escaparHtmlSku(_obtenerSkuTextoLocal(p))}</strong></td>
+          <td class="col-sku">${_escaparHtmlSku(_obtenerSkuTextoLocal(p))}</td>
           <td class="col-prod">
-            <div class="prod-nom">${_escaparHtmlSku(p.nombre || '')}</div>
-            ${p.proveedor_marca ? `<div class="prod-sub">${_escaparHtmlSku(p.proveedor_marca)}</div>` : ''}
+            <span class="prod-nom">${_escaparHtmlSku(p.nombre || '')}</span>
+            ${p.proveedor_marca ? `<span class="prod-marca"> · ${_escaparHtmlSku(p.proveedor_marca)}</span>` : ''}
           </td>
           <td class="col-emp">${_escaparHtmlSku(empaqueTxt)}</td>
-          <td class="col-usd" style="color:${pal.accent};"><strong>${_formatearUsdSku(precioUsd)}</strong></td>
+          <td class="col-usd" style="color:${pal.accent};">${_formatearUsdSku(precioUsd)}</td>
           <td class="col-bs">${_escaparHtmlSku(precioBs)}</td>
         </tr>
       `;
     }).join('');
 
     return `
-      <div class="cat-bloque" style="border-left:4px solid ${pal.border};">
-        <div class="cat-banner" style="background:${pal.bg}; border-bottom:1.5px solid ${pal.border};">
-          <span class="cat-pill" style="background:${pal.badgeBg}; color:${pal.badgeText}; border:1px solid ${pal.border};">
+      <section class="cat-card" style="border-left:3.5px solid ${pal.border};">
+        <div class="cat-head" style="background:${pal.bg}; border-bottom:1px solid ${pal.border};">
+          <span class="cat-tag" style="background:${pal.badgeBg}; color:${pal.badgeText};">
             ${_escaparHtmlSku(catNombre)}
           </span>
-          <span class="cat-count" style="color:${pal.badgeText};">${itemsCat.length} producto(s)</span>
+          <span class="cat-qty" style="color:${pal.badgeText};">${itemsCat.length} ítems</span>
         </div>
-        <table class="cat-tabla">
+        <table class="price-table">
           <thead>
-            <tr style="background:${pal.badgeBg}; color:${pal.badgeText};">
-              <th style="width:14%;">SKU</th>
-              <th style="width:42%;">Producto</th>
-              <th style="width:18%;">Presentación</th>
-              <th style="width:13%; text-align:right;">Precio USD</th>
-              <th style="width:13%; text-align:right;">Precio Bs.</th>
+            <tr>
+              <th style="width:13%;">SKU</th>
+              <th style="width:45%;">Producto</th>
+              <th style="width:16%;">Empaque</th>
+              <th style="width:13%; text-align:right;">USD</th>
+              <th style="width:13%; text-align:right;">Bs.</th>
             </tr>
           </thead>
           <tbody>
             ${filas}
           </tbody>
         </table>
-      </div>
+      </section>
     `;
   }).join('');
 
-  const subEmpresa = [empresaInfo.rif, empresaInfo.telefono, empresaInfo.direccion].filter(Boolean).join(' · ');
+  const subEmpresa = [empresaInfo.rif, empresaInfo.telefono].filter(Boolean).join(' · ');
 
   ventana.document.write(`
     <!DOCTYPE html>
@@ -1163,102 +1176,109 @@ async function generarListaPreciosPdfSql(event) {
       <meta charset="UTF-8" />
       <title>Lista de Precios - ${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</title>
       <style>
-        @page { size: portrait; margin: 11mm; }
+        @page { size: portrait; margin: 10mm; }
         * { box-sizing: border-box; }
         body {
           font-family: 'Segoe UI', Arial, sans-serif;
           margin: 0;
-          padding: 14px;
-          color: #0f172a;
+          padding: 10px;
+          color: #1e293b;
           background: #ffffff;
         }
-        .sheet-header {
+        .doc-banner {
           display: flex;
           justify-content: space-between;
           align-items: center;
-          gap: 14px;
-          padding: 12px 14px;
-          border-radius: 10px;
-          background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
-          color: #ffffff;
-          margin-bottom: 14px;
+          gap: 12px;
+          padding: 10px 14px;
+          border-radius: 9px;
+          background: #0f172a;
+          color: #f8fafc;
+          margin-bottom: 12px;
+          border-bottom: 3px solid #38bdf8;
         }
-        .brand-box { display: flex; align-items: center; gap: 12px; }
-        .brand-logo {
-          max-height: 54px;
-          max-width: 135px;
+        .doc-brand { display: flex; align-items: center; gap: 11px; }
+        .doc-logo {
+          max-height: 46px;
+          max-width: 115px;
           object-fit: contain;
           background: #ffffff;
-          padding: 4px;
-          border-radius: 7px;
+          padding: 3px 5px;
+          border-radius: 6px;
         }
-        .brand-title { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: 0.2px; }
-        .brand-sub { font-size: 11px; color: #cbd5e1; margin-top: 2px; }
-        .meta-box { text-align: right; font-size: 11.5px; line-height: 1.45; }
-        .meta-badge {
+        .doc-title { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: 0.2px; }
+        .doc-sub { font-size: 10.5px; color: #cbd5e1; margin-top: 2px; }
+        .doc-meta { text-align: right; font-size: 10.5px; line-height: 1.4; }
+        .doc-pill {
           display: inline-block;
-          background: #38bdf8;
-          color: #0f172a;
+          background: #e0f2fe;
+          color: #0369a1;
           font-weight: 700;
-          padding: 2px 9px;
+          padding: 1.5px 8px;
           border-radius: 999px;
-          font-size: 11px;
-          margin-bottom: 3px;
+          font-size: 10px;
+          margin-bottom: 2px;
         }
-        .cat-bloque {
-          margin-bottom: 14px;
-          border-radius: 8px;
-          overflow: hidden;
+        .cat-card {
+          margin-bottom: 10px;
           border: 1px solid #e2e8f0;
+          border-radius: 7px;
+          overflow: hidden;
           break-inside: avoid;
         }
-        .cat-banner {
+        .cat-head {
           display: flex;
           justify-content: space-between;
           align-items: center;
-          padding: 6px 10px;
+          padding: 4.5px 9px;
         }
-        .cat-pill {
-          font-size: 12px;
+        .cat-tag {
+          font-size: 10.5px;
           font-weight: 700;
-          padding: 2px 10px;
+          padding: 1.5px 8px;
           border-radius: 999px;
+          letter-spacing: 0.2px;
+        }
+        .cat-qty { font-size: 10px; font-weight: 600; }
+        .price-table { width: 100%; border-collapse: collapse; }
+        .price-table th {
+          padding: 4.5px 7px;
+          font-size: 9.5px;
           text-transform: uppercase;
           letter-spacing: 0.3px;
-        }
-        .cat-count { font-size: 11px; font-weight: 600; }
-        .cat-tabla { width: 100%; border-collapse: collapse; }
-        .cat-tabla th {
-          padding: 6px 8px;
-          font-size: 10.5px;
+          color: #64748b;
+          background: #f8fafc;
+          border-bottom: 1px solid #e2e8f0;
           text-align: left;
           font-weight: 700;
-          border-bottom: 1px solid #cbd5e1;
         }
-        .cat-tabla td {
-          padding: 6px 8px;
-          font-size: 11px;
-          border-bottom: 1px solid #e2e8f0;
+        .price-table td {
+          padding: 4.5px 7px;
+          font-size: 10px;
+          line-height: 1.25;
+          border-bottom: 1px solid #f1f5f9;
           vertical-align: middle;
         }
-        .prod-nom { font-weight: 600; color: #0f172a; }
-        .prod-sub { font-size: 10px; color: #64748b; }
-        .col-usd, .col-bs { text-align: right !important; white-space: nowrap; }
-        .col-sku, .col-emp { white-space: nowrap; }
-        .empty-box { padding: 24px; text-align: center; color: #64748b; border: 1px dashed #cbd5e1; border-radius: 8px; }
-        .sheet-footer {
-          margin-top: 10px;
-          padding-top: 8px;
+        .col-sku { font-weight: 700; color: #334155; white-space: nowrap; font-size: 9.5px !important; }
+        .col-prod { line-height: 1.25; }
+        .prod-nom { font-weight: 600; color: #0f172a; font-size: 10px; }
+        .prod-marca { font-size: 9px; color: #64748b; font-weight: 400; }
+        .col-emp { color: #475569; white-space: nowrap; font-size: 9.5px !important; }
+        .col-usd { text-align: right !important; font-weight: 700; white-space: nowrap; font-size: 10px !important; }
+        .col-bs { text-align: right !important; color: #334155; white-space: nowrap; font-size: 9.5px !important; }
+        .doc-empty { padding: 20px; text-align: center; font-size: 11px; color: #64748b; border: 1px dashed #cbd5e1; border-radius: 8px; }
+        .doc-foot {
+          margin-top: 8px;
+          padding-top: 6px;
           border-top: 1px solid #e2e8f0;
           display: flex;
           justify-content: space-between;
-          font-size: 10.5px;
+          font-size: 9.5px;
           color: #64748b;
         }
         @media print {
           body { padding: 0; }
-          .sheet-header { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-          .cat-banner, .cat-pill, .cat-tabla th, .cat-tabla tr, .meta-badge {
+          .doc-banner, .cat-head, .cat-tag, .price-table th, .price-table tr, .doc-pill {
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
           }
@@ -1266,28 +1286,27 @@ async function generarListaPreciosPdfSql(event) {
       </style>
     </head>
     <body>
-      <div class="sheet-header">
-        <div class="brand-box">
-          ${empresaInfo.logo ? `<img src="${_escaparHtmlSku(empresaInfo.logo)}" class="brand-logo" alt="Logo Empresa" />` : ''}
+      <header class="doc-banner">
+        <div class="doc-brand">
+          ${empresaInfo.logo ? `<img src="${_escaparHtmlSku(empresaInfo.logo)}" class="doc-logo" alt="Logo" />` : ''}
           <div>
-            <h1 class="brand-title">${_escaparHtmlSku(empresaInfo.nombre)}</h1>
-            ${subEmpresa ? `<div class="brand-sub">${_escaparHtmlSku(subEmpresa)}</div>` : ''}
+            <h1 class="doc-title">${_escaparHtmlSku(empresaInfo.nombre)}</h1>
+            ${subEmpresa ? `<div class="doc-sub">${_escaparHtmlSku(subEmpresa)}</div>` : ''}
           </div>
         </div>
-        <div class="meta-box">
-          <div class="meta-badge">${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</div>
-          <div><strong>Lista de Precios</strong></div>
-          <div>Fecha: ${_escaparHtmlSku(new Date().toISOString().slice(0, 10))}</div>
+        <div class="doc-meta">
+          <div class="doc-pill">${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</div>
+          <div><strong>Lista de Precios</strong> · ${_escaparHtmlSku(new Date().toISOString().slice(0, 10))}</div>
           ${tasaActual ? `<div>Tasa Ref.: ${_escaparHtmlSku(_formatearBsSku(tasaActual))}</div>` : ''}
         </div>
-      </div>
+      </header>
 
-      ${seccionesHtml || '<div class="empty-box">No hay productos activos para esta selección.</div>'}
+      ${seccionesHtml || '<div class="doc-empty">No hay productos activos para esta selección.</div>'}
 
-      <div class="sheet-footer">
-        <span>${_escaparHtmlSku(empresaInfo.nombre)} · Lista para ${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</span>
+      <footer class="doc-foot">
+        <span>${_escaparHtmlSku(empresaInfo.nombre)} · ${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</span>
         <span>Total SKUs: ${lista.length}</span>
-      </div>
+      </footer>
 
       <script>
         window.onload = function () {
