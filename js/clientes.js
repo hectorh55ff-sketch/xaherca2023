@@ -17,7 +17,6 @@ async function guardarClienteSql(event) {
   const dirVal = document.getElementById('cli-direccion').value.trim() || null;
 
   const basePayload = {
-    rif: rifVal,
     nombre: nombreVal,
     tipo_cliente: tipoVal,
     telefono: telVal,
@@ -26,6 +25,13 @@ async function guardarClienteSql(event) {
     dias_credito: diasCredVal,
     direccion: dirVal
   };
+
+  const variantesRif = [
+    { rif: rifVal },
+    { cedula: rifVal },
+    { identificacion: rifVal },
+    {}
+  ];
 
   const variantesEnvases = [
     { envases_en_calle: envasesCalleVal },
@@ -47,19 +53,22 @@ async function guardarClienteSql(event) {
   ];
 
   let errorFinal = null;
-  for (const ve of variantesEnvases) {
-    for (const vc of variantesCorreo) {
-      for (const vd of variantesDias) {
-        const pay = { ...basePayload, ...ve, ...vc, ...vd };
-        const res = id
-          ? await db.from('clientes').update(pay).eq('id', id)
-          : await db.from('clientes').insert({ ...pay, activo: true, saldo_pendiente_usd: 0 });
+  for (const vr of variantesRif) {
+    for (const ve of variantesEnvases) {
+      for (const vc of variantesCorreo) {
+        for (const vd of variantesDias) {
+          const pay = { ...basePayload, ...vr, ...ve, ...vc, ...vd };
+          const res = id
+            ? await db.from('clientes').update(pay).eq('id', id)
+            : await db.from('clientes').insert({ ...pay, activo: true, saldo_pendiente_usd: 0 });
 
-        if (!res.error) {
-          errorFinal = null;
-          break;
+          if (!res.error) {
+            errorFinal = null;
+            break;
+          }
+          errorFinal = res.error;
         }
-        errorFinal = res.error;
+        if (!errorFinal) break;
       }
       if (!errorFinal) break;
     }
