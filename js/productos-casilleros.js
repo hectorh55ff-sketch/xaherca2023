@@ -24,6 +24,42 @@ function _formatearFechaHoraSqlCasillero(isoStr) {
   return `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`;
 }
 
+function _esFacturaEliminadaCasillero(compra = null, item = null, mov = null) {
+  const estadosBaja = ['eliminada', 'eliminado', 'anulada', 'anulado', 'cancelada', 'cancelado', 'nula', 'nulo', 'borrada', 'borrado'];
+
+  if (compra) {
+    if (compra.anulada === true || compra.eliminada === true || compra.activa === false || compra.activo === false) {
+      return true;
+    }
+    const estadoCompra = String(compra.estado || compra.estatus || '').trim().toLowerCase();
+    if (estadosBaja.includes(estadoCompra)) return true;
+
+    const textoCompra = `${compra.notas || ''} ${compra.observacion || ''} ${compra.motivo || ''}`.toLowerCase();
+    if (/\[(eliminad[oa]|anulad[oa]|cancelad[oa])|factura\s+eliminada|compra\s+eliminada|anulada/i.test(textoCompra)) {
+      return true;
+    }
+  }
+
+  if (item) {
+    if (item.anulada === true || item.eliminada === true) return true;
+    const estadoItem = String(item.estado || '').trim().toLowerCase();
+    if (estadosBaja.includes(estadoItem)) return true;
+  }
+
+  if (mov) {
+    if (mov.anulada === true || mov.eliminada === true) return true;
+    const estadoMov = String(mov.estado || mov.tipo_movimiento || '').trim().toLowerCase();
+    if (estadosBaja.includes(estadoMov)) return true;
+
+    const textoMov = `${mov.documento_ref || ''} ${mov.observacion || ''} ${mov.referencia || ''}`.toLowerCase();
+    if (/\[(eliminad[oa]|anulad[oa]|cancelad[oa])|eliminad[oa]|anulad[oa]/i.test(textoMov)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 async function _obtenerDatosUsuarioSqlCasillero() {
   let nombre = 'Usuario';
   if (typeof _obtenerUsuarioActualNombre === 'function') {
@@ -106,7 +142,7 @@ function obtenerPlantillaSubpestanaCasilleros() {
       <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
         <div>
           <h4 style="margin:0;">Reportes de Casilleros</h4>
-          <small style="color:#64748b;">Consulta directa a SQL: casilleros en clientes, pagos de clientes y movimientos con proveedores.</small>
+          <small style="color:#64748b;">Consulta directa a SQL (excluye facturas eliminadas/anuladas): casilleros en clientes, pagos de clientes y movimientos con proveedores.</small>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" id="btn-rep-cas-clientes" class="btn-accion-admin btn-primary-admin" onclick="seleccionarReporteCasilleros('clientes')">
@@ -454,7 +490,7 @@ async function cargarReporteCasillerosSql() {
       return;
     }
 
-    let filas = data || [];
+    let filas = (data || []).filter(r => !_esFacturaEliminadaCasillero(null, null, r));
     if (filtroCliente) {
       filas = filas.filter(r => String(r.cliente_nombre || '').toLowerCase().includes(filtroCliente));
     }
@@ -554,7 +590,7 @@ async function cargarReporteCasillerosSql() {
       return;
     }
 
-    let pagos = data || [];
+    let pagos = (data || []).filter(p => !_esFacturaEliminadaCasillero(null, null, p));
     if (filtroCliente) {
       pagos = pagos.filter(p => String(p.cliente_nombre || '').toLowerCase().includes(filtroCliente));
     }
@@ -604,71 +640,75 @@ async function cargarReporteCasillerosSql() {
       </tr>
     `;
 
-    let query = db
-      .from('casilleros_movimientos_proveedores')
-      .select('*')
-      .order('fecha_movimiento', { ascending: false })
-      .order('id', { ascending: false });
+    const [{ data: movsSql, error: errMov }, { data: comprasSql, error: errComp }, { data: itemsSql }, { data: productosSql }] = await Promise.all([
+      db.from('casilleros_movimientos_proveedores').select('*').order('fecha_movimiento', { ascending: false }).order('id', { ascending: false }),
+      db.from('compras').select('*').order('fecha_compra', { ascending: false }).order('id', { ascending: false }),
+      db.from('compra_items').select('*'),
+      db.from('productos').select('*')
+    ]);
 
-    if (fechaDesde) query = query.gte('fecha_movimiento', fechaDesde);
-    if (fechaHasta) query = query.lte('fecha_movimiento', fechaHasta);
-    if (filtroCasilleroId) query = query.eq('casillero_id', filtroCasilleroId);
-
-    const { data, error } = await query;
-    if (error) {
-      tbody.innerHTML = `<tr><td colspan="7">Error al consultar casilleros de proveedores: ${_escapar(error.message)}</td></tr>`;
+    if (errMov) {
+      tbody.innerHTML = `<tr><td colspan="7">Error al consultar casilleros de proveedores: ${_escapar(errMov.message)}</td></tr>`;
+      return;
+    }
+    if (errComp) {
+      tbody.innerHTML = `<tr><td colspan="7">Error al consultar compras para casilleros de proveedores: ${_escapar(errComp.message)}</td></tr>`;
       return;
     }
 
-    let movs = (data || []).map(m => {
-      const cas = mapaCas.get(String(m.casillero_id));
-      const cant = Number(m.cantidad || 0);
-      const montoUnit = Number((cas && cas.monto_bs) || 0);
-      const montoBs = Number(m.monto_bs || (cant * montoUnit));
-      return {
-        fecha: m.fecha_movimiento || '—',
-        proveedor: m.proveedor_nombre || '—',
-        casilleroId: String(m.casillero_id),
-        casilleroTexto: cas ? `${cas.codigo || ''} — ${cas.nombre || ''}` : `Casillero #${m.casillero_id}`,
-        movimiento: m.tipo_movimiento || 'cargo_compra',
-        cantidad: cant,
-        detalle: [m.documento_ref, m.observacion].filter(Boolean).join(' · ') || '—',
-        montoBs
-      };
-    });
+    const mapaCompras = new Map((comprasSql || []).map(c => [String(c.id), c]));
+    const comprasEliminadasPorDoc = new Set(
+      (comprasSql || [])
+        .filter(c => _esFacturaEliminadaCasillero(c, null, null))
+        .map(c => String(c.numero_documento || '').trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    let movs = (movsSql || [])
+      .filter(m => {
+        if (_esFacturaEliminadaCasillero(null, null, m)) return false;
+        if (m.compra_id && mapaCompras.has(String(m.compra_id))) {
+          const comp = mapaCompras.get(String(m.compra_id));
+          if (_esFacturaEliminadaCasillero(comp, null, m)) return false;
+        }
+        const docKey = String(m.documento_ref || '').replace(/^doc:\s*/i, '').trim().toLowerCase();
+        if (docKey && comprasEliminadasPorDoc.has(docKey)) return false;
+        return true;
+      })
+      .map(m => {
+        const cas = mapaCas.get(String(m.casillero_id));
+        const cant = Number(m.cantidad || 0);
+        const montoUnit = Number((cas && cas.monto_bs) || 0);
+        const montoBs = Number(m.monto_bs || (cant * montoUnit));
+        return {
+          fecha: String(m.fecha_movimiento || '').slice(0, 10) || '—',
+          proveedor: m.proveedor_nombre || '—',
+          casilleroId: String(m.casillero_id),
+          casilleroTexto: cas ? `${cas.codigo || ''} — ${cas.nombre || ''}` : `Casillero #${m.casillero_id}`,
+          movimiento: m.tipo_movimiento || 'cargo_compra',
+          cantidad: cant,
+          detalle: [m.documento_ref, m.observacion].filter(Boolean).join(' · ') || '—',
+          montoBs
+        };
+      });
 
     if (movs.length === 0) {
-      const [{ data: comprasSql }, { data: itemsSql }, { data: productosSql }] = await Promise.all([
-        db.from('compras').select('*').order('fecha_compra', { ascending: false }).order('id', { ascending: false }),
-        db.from('compra_items').select('*'),
-        db.from('productos').select('*')
-      ]);
-
       const mapaProd = new Map((productosSql || []).map(p => [String(p.id), p]));
-      const mapaCompras = new Map((comprasSql || []).map(c => [String(c.id), c]));
       const casilleroPorNombre = new Map(
         (casillerosSql || []).map(c => [String(c.nombre || '').trim().toLowerCase(), c])
       );
 
       for (const it of (itemsSql || [])) {
         const compra = mapaCompras.get(String(it.compra_id));
-        if (!compra) continue;
-        const anulada = compra.anulada === true ||
-          String(compra.estado || '').toLowerCase() === 'eliminada' ||
-          /\[ELIMINADA/i.test(String(compra.notas || ''));
-        if (anulada) continue;
+        if (!compra || _esFacturaEliminadaCasillero(compra, it, null)) continue;
 
         const prod = mapaProd.get(String(it.producto_id));
         if (!prod || !prod.envase_retornable || !prod.tipo_envase_retornable) continue;
 
         const cas = casilleroPorNombre.get(String(prod.tipo_envase_retornable).trim().toLowerCase());
         if (!cas) continue;
-        if (filtroCasilleroId && String(cas.id) !== String(filtroCasilleroId)) continue;
 
         const fechaCompra = String(compra.fecha_compra || '').slice(0, 10);
-        if (fechaDesde && fechaCompra < fechaDesde) continue;
-        if (fechaHasta && fechaCompra > fechaHasta) continue;
-
         const { unidadesPorCaja } = typeof _obtenerDatosEmpaqueProducto === 'function'
           ? _obtenerDatosEmpaqueProducto(prod)
           : { unidadesPorCaja: Number(prod.unidades_por_caja || 1) || 1 };
@@ -693,6 +733,9 @@ async function cargarReporteCasillerosSql() {
       }
     }
 
+    if (fechaDesde) movs = movs.filter(m => m.fecha !== '—' && m.fecha >= fechaDesde);
+    if (fechaHasta) movs = movs.filter(m => m.fecha !== '—' && m.fecha <= fechaHasta);
+    if (filtroCasilleroId) movs = movs.filter(m => String(m.casilleroId) === String(filtroCasilleroId));
     if (filtroProveedor) {
       movs = movs.filter(m => String(m.proveedor || '').toLowerCase().includes(filtroProveedor));
     }
@@ -701,7 +744,7 @@ async function cargarReporteCasillerosSql() {
     const totalMontoBs = movs.reduce((acc, m) => acc + Number(m.montoBs || 0), 0);
 
     _renderTarjetasResumenCasilleros([
-      { titulo: 'Movimientos con Proveedores', valor: String(movs.length), sub: 'Filtrados desde SQL' },
+      { titulo: 'Movimientos con Proveedores', valor: String(movs.length), sub: 'Solo facturas vigentes en SQL' },
       { titulo: 'Unidades en Movimientos', valor: `${totalUnidades} und.`, sub: 'Cargos / devoluciones / pagos' },
       { titulo: 'Monto Total (Bs.)', valor: _formatearMontoBsCasillero(totalMontoBs), sub: 'Suma en bolívares' }
     ]);
