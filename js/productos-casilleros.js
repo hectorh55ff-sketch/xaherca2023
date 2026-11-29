@@ -51,7 +51,7 @@ function _esFacturaEliminadaCasillero(compra = null, item = null, mov = null) {
     const estadoMov = String(mov.estado || mov.tipo_movimiento || '').trim().toLowerCase();
     if (estadosBaja.includes(estadoMov)) return true;
 
-    const textoMov = `${mov.documento_ref || ''} ${mov.observacion || ''} ${mov.referencia || ''}`.toLowerCase();
+    const textoMov = `${mov.documento_ref || ''} ${mov.observacion || ''} ${mov.referencia || ''} ${mov.referencia_pago || ''}`.toLowerCase();
     if (/\[(eliminad[oa]|anulad[oa]|cancelad[oa])|eliminad[oa]|anulad[oa]/i.test(textoMov)) {
       return true;
     }
@@ -142,7 +142,7 @@ function obtenerPlantillaSubpestanaCasilleros() {
       <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
         <div>
           <h4 style="margin:0;">Reportes de Casilleros</h4>
-          <small style="color:#64748b;">Consulta directa a SQL (excluye facturas eliminadas/anuladas): casilleros en clientes, pagos de clientes y movimientos con proveedores.</small>
+          <small style="color:#64748b;">Consulta directa a SQL (excluye facturas eliminadas/anuladas): clientes, pagos de clientes, proveedores y pagos a proveedores.</small>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" id="btn-rep-cas-clientes" class="btn-accion-admin btn-primary-admin" onclick="seleccionarReporteCasilleros('clientes')">
@@ -153,6 +153,9 @@ function obtenerPlantillaSubpestanaCasilleros() {
           </button>
           <button type="button" id="btn-rep-cas-proveedores" class="btn-accion-admin btn-secundario-admin" onclick="seleccionarReporteCasilleros('proveedores')">
             Casilleros Proveedores
+          </button>
+          <button type="button" id="btn-rep-cas-pagos-prov" class="btn-accion-admin btn-secundario-admin" onclick="seleccionarReporteCasilleros('pagos_proveedores')">
+            Pagos de Casilleros (Proveedores)
           </button>
           <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="imprimirReporteCasillerosActual()">
             Imprimir
@@ -384,7 +387,8 @@ async function seleccionarReporteCasilleros(tipoReporte) {
   const mapaBotones = {
     clientes: 'btn-rep-cas-clientes',
     pagos_clientes: 'btn-rep-cas-pagos',
-    proveedores: 'btn-rep-cas-proveedores'
+    proveedores: 'btn-rep-cas-proveedores',
+    pagos_proveedores: 'btn-rep-cas-pagos-prov'
   };
 
   Object.entries(mapaBotones).forEach(([clave, idBtn]) => {
@@ -399,10 +403,11 @@ async function seleccionarReporteCasilleros(tipoReporte) {
     }
   });
 
+  const esProveedor = tipoReporte === 'proveedores' || tipoReporte === 'pagos_proveedores';
   const wrapCliente = document.getElementById('wrap-filtro-rep-cliente');
   const wrapProveedor = document.getElementById('wrap-filtro-rep-proveedor');
-  if (wrapCliente) wrapCliente.style.display = tipoReporte === 'proveedores' ? 'none' : 'block';
-  if (wrapProveedor) wrapProveedor.style.display = tipoReporte === 'proveedores' ? 'block' : 'none';
+  if (wrapCliente) wrapCliente.style.display = esProveedor ? 'none' : 'block';
+  if (wrapProveedor) wrapProveedor.style.display = esProveedor ? 'block' : 'none';
 
   await cargarReporteCasillerosSql();
 }
@@ -627,6 +632,72 @@ async function cargarReporteCasillerosSql() {
     return;
   }
 
+  if (tipoReporte === 'pagos_proveedores') {
+    thead.innerHTML = `
+      <tr>
+        <th>Fecha Pago</th>
+        <th>Proveedor</th>
+        <th>Casillero</th>
+        <th>Cantidad</th>
+        <th>Método / Referencia</th>
+        <th>Registrado por</th>
+        <th>Monto Bs.</th>
+      </tr>
+    `;
+
+    let query = db
+      .from('casilleros_pagos_proveedores')
+      .select('*')
+      .order('fecha_pago', { ascending: false })
+      .order('id', { ascending: false });
+
+    if (fechaDesde) query = query.gte('fecha_pago', fechaDesde);
+    if (fechaHasta) query = query.lte('fecha_pago', fechaHasta);
+    if (filtroCasilleroId) query = query.eq('casillero_id', filtroCasilleroId);
+
+    const { data, error } = await query;
+    if (error) {
+      tbody.innerHTML = `<tr><td colspan="7">Error al consultar pagos de proveedores: ${_escapar(error.message)}</td></tr>`;
+      return;
+    }
+
+    let pagosProv = (data || []).filter(p => !_esFacturaEliminadaCasillero(null, null, p));
+    if (filtroProveedor) {
+      pagosProv = pagosProv.filter(p => String(p.proveedor_nombre || '').toLowerCase().includes(filtroProveedor));
+    }
+
+    const totalPagadoBs = pagosProv.reduce((acc, p) => acc + Number(p.monto_bs || 0), 0);
+    const totalUnidadesPagadas = pagosProv.reduce((acc, p) => acc + Number(p.cantidad_pagada || 0), 0);
+
+    _renderTarjetasResumenCasilleros([
+      { titulo: 'Pagos a Proveedores', valor: String(pagosProv.length), sub: 'Filtrados desde SQL' },
+      { titulo: 'Unidades Cubiertas', valor: `${totalUnidadesPagadas} und.`, sub: 'En registros con cantidad' },
+      { titulo: 'Total Pagado (Bs.)', valor: _formatearMontoBsCasillero(totalPagadoBs), sub: 'Suma en bolívares' }
+    ]);
+
+    if (pagosProv.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7">No hay pagos de casilleros a proveedores para los filtros seleccionados.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = pagosProv.map(p => {
+      const cas = mapaCas.get(String(p.casillero_id));
+      const refTexto = [p.metodo_pago, p.referencia_pago].filter(Boolean).join(' · ') || '—';
+      return `
+        <tr>
+          <td>${_escapar(p.fecha_pago || '—')}</td>
+          <td><strong>${_escapar(p.proveedor_nombre || '—')}</strong></td>
+          <td>${_escapar(cas ? `${cas.codigo || ''} — ${cas.nombre || ''}` : `Casillero #${p.casillero_id}`)}</td>
+          <td>${Number(p.cantidad_pagada || 0)} und.</td>
+          <td>${_escapar(refTexto)}</td>
+          <td>${_escapar(p.registrado_por || 'Usuario')}</td>
+          <td><strong>${_formatearMontoBsCasillero(p.monto_bs)}</strong></td>
+        </tr>
+      `;
+    }).join('');
+    return;
+  }
+
   if (tipoReporte === 'proveedores') {
     thead.innerHTML = `
       <tr>
@@ -776,7 +847,8 @@ function imprimirReporteCasillerosActual() {
   const titulos = {
     clientes: 'Reporte de Casilleros en Clientes',
     pagos_clientes: 'Reporte de Pagos de Casilleros de Clientes',
-    proveedores: 'Reporte de Casilleros Proveedores'
+    proveedores: 'Reporte de Casilleros Proveedores',
+    pagos_proveedores: 'Reporte de Pagos de Casilleros de Proveedores'
   };
 
   const ventana = window.open('', '_blank', 'width=960,height=720');
