@@ -35,7 +35,6 @@
 
     #app-principal {
       display: none;
-      min-height: 100vh;
     }
 
     header {
@@ -374,11 +373,6 @@
 
   <script>
     function mostrarSeccion(idSeccion) {
-      const appPrincipal = document.getElementById('app-principal');
-      const pantallaLogin = document.getElementById('pantalla-login');
-      if (appPrincipal) appPrincipal.style.display = 'block';
-      if (pantallaLogin) pantallaLogin.style.display = 'none';
-
       document.querySelectorAll('.seccion').forEach(sec => sec.classList.remove('activa'));
       const objetivo = document.getElementById(idSeccion);
       if (objetivo) objetivo.classList.add('activa');
