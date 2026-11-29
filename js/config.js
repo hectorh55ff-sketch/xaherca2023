@@ -1,15 +1,13 @@
 // js/config.js
 const SUPABASE_URL = 'https://hanamjgoztionetdttsi.supabase.co';
-const SUPABASE_ANON_KEY = 'sb_publishable_1MVs4iqFLbztVBARt1waag_Sxj3ooJJ';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhhbmFtamdvenRpb25ldGR0dHNpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2NDg3NjksImV4cCI6MjExMTIyNDc2OX0.KmVGJzrN5YvQ24FhtmMIDcFIt30segIKVHRKbWnzL9w';
 
 const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-function formatoUSD(valor) {
-  const num = Number(valor || 0);
-  return `$${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-function formatoVES(valor) {
-  const num = Number(valor || 0);
-  return `Bs. ${num.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+function formatoVES(monto) {
+  const num = Number(monto || 0);
+  return `Bs. ${num.toLocaleString('es-VE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4
+  })}`;
 }
