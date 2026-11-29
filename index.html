@@ -4,38 +4,182 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sistema de Distribuidora</title>
+  <link rel="stylesheet" href="css/styles.css" />
   <style>
-    body { font-family: Arial, sans-serif; margin: 0; background: #f4f6f9; color: #1f2937; }
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      background: #f4f6f9;
+      color: #1f2937;
+    }
+
     #pantalla-login {
-      min-height: 100vh; display: flex; justify-content: center; align-items: center; padding: 16px;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 16px;
     }
+
     .login-box {
-      background: #fff; padding: 28px; border-radius: 10px; width: 100%; max-width: 380px;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+      background: #fff;
+      padding: 28px;
+      border-radius: 10px;
+      width: 100%;
+      max-width: 380px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
     }
-    #app-principal { display: none; }
+
+    #app-principal {
+      display: none;
+    }
+
     header {
-      background: #111827; color: #fff; padding: 14px 24px;
-      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+      background: #111827;
+      color: #fff;
+      padding: 14px 24px;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 12px;
     }
-    nav { background: #1f2937; padding: 8px 24px; display: flex; gap: 10px; flex-wrap: wrap; }
-    nav button { background: #374151; color: #fff; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
-    nav button:hover { background: #4b5563; }
-    main { padding: 24px; max-width: 1200px; margin: auto; }
-    .card { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 20px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-    label { display: block; font-size: 13px; font-weight: bold; margin-bottom: 4px; margin-top: 8px; }
-    input, select, textarea { width: 100%; padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; box-sizing: border-box; }
-    button.primary { background: #2563eb; color: #fff; border: none; padding: 10px 16px; border-radius: 6px; cursor: pointer; margin-top: 12px; }
-    button.primary:hover { background: #1d4ed8; }
-    button.secondary { background: #6b7280; color: #fff; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; }
-    table { width: 100%; border-collapse: collapse; margin-top: 14px; }
-    th, td { border-bottom: 1px solid #e5e7eb; padding: 8px; text-align: left; font-size: 14px; }
-    th { background: #f9fafb; }
-    .seccion { display: none; }
-    .seccion.activa { display: block; }
-    .error-msg { color: #dc2626; font-size: 13px; margin-top: 8px; }
-    .ok-msg { color: #16a34a; font-size: 13px; margin-top: 8px; }
+
+    .header-empresa-centro {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      text-align: center;
+    }
+
+    .header-estado-derecha {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 14px;
+      font-size: 14px;
+      flex-wrap: wrap;
+    }
+
+    nav {
+      background: #1f2937;
+      padding: 10px 24px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    main {
+      padding: 24px;
+      max-width: 1200px;
+      margin: auto;
+    }
+
+    .card {
+      background: #fff;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+      margin-bottom: 20px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: bold;
+      margin-bottom: 4px;
+      margin-top: 8px;
+    }
+
+    input,
+    select,
+    textarea {
+      width: 100%;
+      padding: 8px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      box-sizing: border-box;
+    }
+
+    button.primary {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+      margin-top: 12px;
+    }
+
+    button.primary:hover {
+      background: #1d4ed8;
+    }
+
+    button.secondary {
+      background: #6b7280;
+      color: #fff;
+      border: none;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 14px;
+    }
+
+    th,
+    td {
+      border-bottom: 1px solid #e5e7eb;
+      padding: 8px;
+      text-align: left;
+      font-size: 14px;
+    }
+
+    th {
+      background: #f9fafb;
+    }
+
+    .seccion {
+      display: none;
+    }
+
+    .seccion.activa {
+      display: block;
+    }
+
+    .error-msg {
+      color: #dc2626;
+      font-size: 13px;
+      margin-top: 8px;
+    }
+
+    .ok-msg {
+      color: #16a34a;
+      font-size: 13px;
+      margin-top: 8px;
+    }
+
+    @media (max-width: 900px) {
+      header {
+        grid-template-columns: 1fr;
+        text-align: center;
+      }
+
+      .header-estado-derecha {
+        justify-content: center;
+      }
+    }
   </style>
 </head>
 <body>
@@ -52,7 +196,9 @@
         <label for="login-clave">Contraseña</label>
         <input id="login-clave" type="password" required autocomplete="current-password" />
 
-        <button type="submit" class="primary" style="width:100%;">Entrar</button>
+        <button type="submit" class="btn-accion-admin btn-primary-admin" style="width:100%; margin-top:14px; padding:10px 16px;">
+          Entrar
+        </button>
         <div id="login-error" class="error-msg"></div>
       </form>
     </div>
@@ -61,24 +207,39 @@
   <!-- SISTEMA PRINCIPAL -->
   <div id="app-principal">
     <header>
-      <div style="display:flex; align-items:center; gap:12px;">
+      <div></div>
+
+      <div class="header-empresa-centro">
         <img id="logo-encabezado-img" src="" alt="Logo" style="height:38px; display:none; border-radius:4px;" />
-        <h2 id="titulo-empresa" style="margin:0; font-size:18px;">Distribuidora</h2>
+        <h2 id="titulo-empresa" style="margin:0; font-size:20px; font-weight:700;">Distribuidora</h2>
       </div>
-      <div style="display:flex; align-items:center; gap:14px; font-size:14px;">
+
+      <div class="header-estado-derecha">
         <span id="tasa-activa-header">Tasa del día: --</span>
         <span id="usuario-logueado-info"></span>
-        <button class="secondary" onclick="cerrarSesion()">Salir</button>
+        <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarSesion()">Salir</button>
       </div>
     </header>
 
     <nav>
-      <button id="btn-nav-admin" onclick="mostrarSeccion('sec-admin')">Administración</button>
-      <button id="btn-nav-productos" onclick="mostrarSeccion('sec-productos')">Productos y Casilleros</button>
-      <button id="btn-nav-clientes" onclick="mostrarSeccion('sec-clientes')">Clientes</button>
-      <button id="btn-nav-pedidos" onclick="mostrarSeccion('sec-pedidos')">Pedidos y Facturación</button>
-      <button id="btn-nav-consolidacion" onclick="mostrarSeccion('sec-consolidacion')">Consolidación de Carga</button>
-      <button id="btn-nav-cobranzas" onclick="mostrarSeccion('sec-cobranzas')">Cobranzas</button>
+      <button type="button" id="btn-nav-admin" class="btn-accion-admin btn-primary-admin" onclick="mostrarSeccion('sec-admin')">
+        Administración
+      </button>
+      <button type="button" id="btn-nav-productos" class="btn-accion-admin btn-secundario-admin" onclick="mostrarSeccion('sec-productos')">
+        Productos y Casilleros
+      </button>
+      <button type="button" id="btn-nav-clientes" class="btn-accion-admin btn-secundario-admin" onclick="mostrarSeccion('sec-clientes')">
+        Clientes
+      </button>
+      <button type="button" id="btn-nav-pedidos" class="btn-accion-admin btn-secundario-admin" onclick="mostrarSeccion('sec-pedidos')">
+        Pedidos y Facturación
+      </button>
+      <button type="button" id="btn-nav-consolidacion" class="btn-accion-admin btn-secundario-admin" onclick="mostrarSeccion('sec-consolidacion')">
+        Consolidación de Carga
+      </button>
+      <button type="button" id="btn-nav-cobranzas" class="btn-accion-admin btn-secundario-admin" onclick="mostrarSeccion('sec-cobranzas')">
+        Cobranzas
+      </button>
     </nav>
 
     <main>
@@ -136,6 +297,28 @@
       document.querySelectorAll('.seccion').forEach(sec => sec.classList.remove('activa'));
       const objetivo = document.getElementById(idSeccion);
       if (objetivo) objetivo.classList.add('activa');
+
+      const mapaBotones = {
+        'sec-admin': 'btn-nav-admin',
+        'sec-productos': 'btn-nav-productos',
+        'sec-clientes': 'btn-nav-clientes',
+        'sec-pedidos': 'btn-nav-pedidos',
+        'sec-consolidacion': 'btn-nav-consolidacion',
+        'sec-cobranzas': 'btn-nav-cobranzas'
+      };
+
+      Object.values(mapaBotones).forEach(btnId => {
+        const btn = document.getElementById(btnId);
+        if (!btn) return;
+        btn.classList.remove('btn-primary-admin');
+        btn.classList.add('btn-secundario-admin');
+      });
+
+      const btnActivo = document.getElementById(mapaBotones[idSeccion]);
+      if (btnActivo) {
+        btnActivo.classList.remove('btn-secundario-admin');
+        btnActivo.classList.add('btn-primary-admin');
+      }
     }
   </script>
 </body>
