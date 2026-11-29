@@ -109,6 +109,32 @@ function _sincronizarEstiloChipsDiasCli() {
   });
 }
 
+function _buscarContenedorClientesEnDom() {
+  const selectores = [
+    '#subpestana-clientes',
+    '#subpestana-cliente',
+    '#tab-clientes',
+    '#contenido-clientes',
+    '#clientes-container',
+    '[data-subpestana="clientes"]',
+    '[data-tab="clientes"]'
+  ];
+
+  for (const sel of selectores) {
+    const el = document.querySelector(sel);
+    if (el) return el;
+  }
+  return null;
+}
+
+function _asegurarMontajeClientesEnDom() {
+  if (document.getElementById('tabla-clientes')) return true;
+  const host = _buscarContenedorClientesEnDom();
+  if (!host) return false;
+  host.innerHTML = obtenerPlantillaSubpestanaClientes();
+  return true;
+}
+
 function obtenerPlantillaSubpestanaClientes() {
   const chipsHtml = _DIAS_SEMANA_CLI.map(d => `
     <label class="cli-dia-chip" title="${_escaparHtmlCli(d.key)}">
@@ -448,6 +474,7 @@ function _actualizarKpisClientesSql(lista) {
 }
 
 async function aplicarFiltrosClientesLocal() {
+  _asegurarMontajeClientesEnDom();
   const tbody = document.getElementById('tabla-clientes');
   if (!tbody) return;
 
@@ -541,6 +568,7 @@ function limpiarFiltrosClientes() {
 }
 
 async function abrirModalCliente(clienteId = null) {
+  _asegurarMontajeClientesEnDom();
   const overlay = document.getElementById('modal-cliente-overlay');
   const titulo = document.getElementById('titulo-modal-cliente');
   const btnGuardar = document.getElementById('btn-guardar-cliente');
@@ -700,6 +728,7 @@ async function eliminarCliente(id) {
 }
 
 async function verDetalleCliente(clienteId) {
+  _asegurarMontajeClientesEnDom();
   const overlay = document.getElementById('modal-detalle-cliente-overlay');
   const cont = document.getElementById('contenido-detalle-cliente');
   if (!overlay || !cont) return;
@@ -801,6 +830,7 @@ function cerrarModalDetalleCliente() {
 }
 
 async function cargarClientes() {
+  _asegurarMontajeClientesEnDom();
   const tbody = document.getElementById('tabla-clientes');
   if (!tbody) return;
 
@@ -824,3 +854,9 @@ async function cargarClientes() {
 
   await aplicarFiltrosClientesLocal();
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+  if (_buscarContenedorClientesEnDom() && typeof db !== 'undefined') {
+    cargarClientes();
+  }
+});
