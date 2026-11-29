@@ -50,6 +50,13 @@ function _obtenerDatosEmpaqueProducto(p) {
   };
 }
 
+function _esCompraAnulada(c) {
+  if (!c) return false;
+  if (c.anulada === true || c.eliminada === true) return true;
+  const estado = String(c.estado || '').trim().toLowerCase();
+  return estado === 'anulada' || estado === 'eliminada' || estado === 'cancelada';
+}
+
 function iniciarRealtimeProductos() {
   if (_canalRealtimeProductos || typeof db === 'undefined' || typeof db.channel !== 'function') {
     return;
@@ -1368,6 +1375,8 @@ async function verFacturaCompra(compraId) {
     return;
   }
 
+  const anulada = _esCompraAnulada(compra);
+
   const [{ data: empresa }, { data: items, error: errItems }] = await Promise.all([
     db.from('config_empresa').select('*').eq('id', 1).maybeSingle(),
     db.from('compra_items').select('*').eq('compra_id', compra.id).order('id', { ascending: true })
@@ -1416,6 +1425,11 @@ async function verFacturaCompra(compraId) {
 
   contenedor.innerHTML = `
     <div id="area-impresion-factura" style="background:#ffffff; color:#111827; padding:12px; border:1px solid #e5e7eb; border-radius:8px;">
+      ${anulada ? `
+        <div style="margin-bottom:12px; padding:8px 12px; background:#f3f4f6; color:#6b7280; border:1px solid #d1d5db; border-radius:6px; font-weight:600; text-align:center;">
+          REGISTRO ANULADO / ELIMINADO — CANTIDADES REVERTIDAS DEL INVENTARIO
+        </div>
+      ` : ''}
       <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; border-bottom:2px solid #111827; padding-bottom:12px;">
         <div>
           <h3 style="margin:0; font-size:20px;">${_escapar((empresa && empresa.nombre_empresa) || 'Distribuidora')}</h3>
@@ -1533,7 +1547,11 @@ function imprimirFacturaCompraActual() {
 async function eliminarCompra(id) {
   const c = _cacheCompras.find(x => String(x.id) === String(id));
   if (!c) return;
-  if (!confirm(`¿Eliminar el registro de compra #${c.id} (${c.proveedor}) y rebajar las cantidades del inventario?`)) return;
+  if (_esCompraAnulada(c)) {
+    alert('Esta compra ya fue anulada/eliminada anteriormente.');
+    return;
+  }
+  if (!confirm(`¿Anular/eliminar la compra #${c.id} (${c.proveedor}) y rebajar las cantidades del inventario? El registro quedará visible en color claro.`)) return;
 
   const { data: itemsCompra, error: errLeerItems } = await db
     .from('compra_items')
@@ -1588,21 +1606,31 @@ async function eliminarCompra(id) {
     }
   }
 
-  const { error: errBorrarItems } = await db.from('compra_items').delete().eq('compra_id', c.id);
-  if (errBorrarItems) {
-    alert('Error al eliminar ítems de la compra: ' + errBorrarItems.message);
+  const notaAnulada = c.notas ? `${c.notas} [ANULADA]` : '[ANULADA]';
+  let { error: errMarcar } = await db
+    .from('compras')
+    .update({ anulada: true, notas: notaAnulada })
+    .eq('id', c.id);
+
+  if (errMarcar) {
+    const resFallback = await db
+      .from('compras')
+      .update({ notas: notaAnulada })
+      .eq('id', c.id);
+    errMarcar = resFallback.error;
+  }
+
+  if (errMarcar) {
+    alert('Error al marcar la compra como anulada: ' + errMarcar.message);
     return;
   }
 
-  const { error: errBorrarCompra } = await db.from('compras').delete().eq('id', c.id);
-  if (errBorrarCompra) {
-    alert('Error al eliminar compra: ' + errBorrarCompra.message);
-    return;
-  }
+  c.anulada = true;
+  c.notas = notaAnulada;
 
   const msg = document.getElementById('msg-compra');
   if (msg) {
-    msg.textContent = `Compra #${c.id} eliminada y stock de productos revertido.`;
+    msg.textContent = `Compra #${c.id} marcada como anulada, stock revertido y registro conservado en color claro.`;
   }
 
   await cargarCasilleros();
@@ -1695,18 +1723,30 @@ async function cargarCompras() {
 
   tbody.innerHTML = lista.map(c => {
     const idEsc = String(c.id).replace(/'/g, "\\'");
+    const anulada = _esCompraAnulada(c);
+    const estiloFila = anulada
+      ? 'style="background:#f8fafc; color:#9ca3af; opacity:0.75;"'
+      : '';
+    const estiloTextoTachado = anulada ? 'text-decoration:line-through;' : '';
+
     return `
-      <tr>
-        <td>${_escapar(c.fecha_compra)}</td>
-        <td>${_escapar(c.numero_documento || '—')}</td>
-        <td>${_escapar(c.proveedor)}</td>
-        <td>${_formatoBsLocal(c.tasa_cambio)}</td>
-        <td>${_formatoUSD(c.total_usd)}</td>
-        <td>${_formatoBsLocal(c.total_ves)}</td>
+      <tr ${estiloFila}>
+        <td style="${estiloTextoTachado}">${_escapar(c.fecha_compra)}</td>
+        <td style="${estiloTextoTachado}">${_escapar(c.numero_documento || '—')}</td>
+        <td>
+          <span style="${estiloTextoTachado}">${_escapar(c.proveedor)}</span>
+          ${anulada ? '<br /><small style="color:#9ca3af; font-weight:600;">Anulada / Eliminada</small>' : ''}
+        </td>
+        <td style="${estiloTextoTachado}">${_formatoBsLocal(c.tasa_cambio)}</td>
+        <td style="${estiloTextoTachado}">${_formatoUSD(c.total_usd)}</td>
+        <td style="${estiloTextoTachado}">${_formatoBsLocal(c.total_ves)}</td>
         <td>
           <div class="acciones-usuario-grupo">
             <button type="button" class="btn-accion-admin btn-primary-admin" onclick="verFacturaCompra('${idEsc}')">Ver Factura</button>
-            <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarCompra('${idEsc}')">Eliminar</button>
+            ${!anulada
+              ? `<button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarCompra('${idEsc}')">Eliminar</button>`
+              : `<span style="font-size:12px; color:#9ca3af; padding:4px 8px;">Anulada</span>`
+            }
           </div>
         </td>
       </tr>
