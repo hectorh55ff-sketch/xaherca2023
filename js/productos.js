@@ -50,11 +50,56 @@ function _obtenerDatosEmpaqueProducto(p) {
   };
 }
 
+function _obtenerUsuarioActualNombre() {
+  if (typeof usuarioActual !== 'undefined' && usuarioActual) {
+    return (
+      usuarioActual.nombre ||
+      usuarioActual.full_name ||
+      usuarioActual.user_metadata?.nombre ||
+      usuarioActual.user_metadata?.full_name ||
+      usuarioActual.email ||
+      'Usuario'
+    );
+  }
+  return 'Usuario';
+}
+
+function _obtenerFechaHoraActualTexto() {
+  const ahora = new Date();
+  const fecha = typeof obtenerFechaHoyLocal === 'function'
+    ? obtenerFechaHoyLocal()
+    : ahora.toISOString().slice(0, 10);
+  const hora = ahora.toLocaleTimeString('es-VE', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+  return `${fecha} ${hora}`;
+}
+
+function _extraerMetaEliminacion(c) {
+  let usuario = c?.eliminada_por || c?.anulada_por || '';
+  let fechaHora = c?.eliminada_en || c?.anulada_en || '';
+
+  const notas = String(c?.notas || '');
+  const match = notas.match(/\[ELIMINADA(?:\s+por\s+([^\]|]+))?(?:\s*\|\s*([^\]]+))?\]/i);
+  if (match) {
+    if (!usuario && match[1]) usuario = match[1].trim();
+    if (!fechaHora && match[2]) fechaHora = match[2].trim();
+  }
+
+  return {
+    usuario: usuario || 'Usuario no registrado',
+    fechaHora: fechaHora || 'Fecha/hora no registrada'
+  };
+}
+
 function _esCompraAnulada(c) {
   if (!c) return false;
   if (c.anulada === true || c.eliminada === true) return true;
   const estado = String(c.estado || '').trim().toLowerCase();
-  return estado === 'anulada' || estado === 'eliminada' || estado === 'cancelada';
+  if (estado === 'anulada' || estado === 'eliminada' || estado === 'cancelada') return true;
+  return /\[ELIMINADA/i.test(String(c.notas || '')) || /\[ANULADA/i.test(String(c.notas || ''));
 }
 
 function iniciarRealtimeProductos() {
@@ -1361,6 +1406,38 @@ async function registrarCompraProducto(event) {
   await cargarCompras();
 }
 
+function _construirMarcaAguaHtml(meta) {
+  return `
+    <div class="marca-agua-eliminada" style="
+      position:absolute;
+      inset:0;
+      display:flex;
+      flex-direction:column;
+      justify-content:center;
+      align-items:center;
+      pointer-events:none;
+      z-index:20;
+      overflow:hidden;
+    ">
+      <div style="
+        transform:rotate(-26deg);
+        border:4px solid rgba(220, 38, 38, 0.26);
+        color:rgba(220, 38, 38, 0.28);
+        padding:16px 32px;
+        border-radius:12px;
+        text-align:center;
+        font-weight:800;
+        user-select:none;
+        background:rgba(255, 255, 255, 0.22);
+      ">
+        <div style="font-size:32px; letter-spacing:2px;">FACTURA ELIMINADA</div>
+        <div style="font-size:14px; margin-top:6px;">Por: ${_escapar(meta.usuario)}</div>
+        <div style="font-size:13px; margin-top:2px;">Fecha y Hora: ${_escapar(meta.fechaHora)}</div>
+      </div>
+    </div>
+  `;
+}
+
 async function verFacturaCompra(compraId) {
   const overlay = document.getElementById('modal-ver-compra-overlay');
   const contenedor = document.getElementById('contenido-factura-compra');
@@ -1376,6 +1453,7 @@ async function verFacturaCompra(compraId) {
   }
 
   const anulada = _esCompraAnulada(compra);
+  const metaEliminacion = anulada ? _extraerMetaEliminacion(compra) : null;
 
   const [{ data: empresa }, { data: items, error: errItems }] = await Promise.all([
     db.from('config_empresa').select('*').eq('id', 1).maybeSingle(),
@@ -1424,13 +1502,14 @@ async function verFacturaCompra(compraId) {
     : '<tr><td colspan="7">No hay ítems detallados registrados para esta compra.</td></tr>';
 
   contenedor.innerHTML = `
-    <div id="area-impresion-factura" style="background:#ffffff; color:#111827; padding:12px; border:1px solid #e5e7eb; border-radius:8px;">
+    <div id="area-impresion-factura" style="position:relative; background:#ffffff; color:#111827; padding:14px; border:1px solid #e5e7eb; border-radius:8px; overflow:hidden;">
+      ${anulada ? _construirMarcaAguaHtml(metaEliminacion) : ''}
       ${anulada ? `
-        <div style="margin-bottom:12px; padding:8px 12px; background:#f3f4f6; color:#6b7280; border:1px solid #d1d5db; border-radius:6px; font-weight:600; text-align:center;">
-          REGISTRO ANULADO / ELIMINADO — CANTIDADES REVERTIDAS DEL INVENTARIO
+        <div style="position:relative; z-index:25; margin-bottom:12px; padding:8px 12px; background:#fef2f2; color:#991b1b; border:1px solid #fecaca; border-radius:6px; font-size:13px; font-weight:600;">
+          FACTURA ELIMINADA — Por: ${_escapar(metaEliminacion.usuario)} · Fecha y hora: ${_escapar(metaEliminacion.fechaHora)}
         </div>
       ` : ''}
-      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; border-bottom:2px solid #111827; padding-bottom:12px;">
+      <div style="position:relative; z-index:10; display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; border-bottom:2px solid #111827; padding-bottom:12px;">
         <div>
           <h3 style="margin:0; font-size:20px;">${_escapar((empresa && empresa.nombre_empresa) || 'Distribuidora')}</h3>
           ${empresa && empresa.rif ? `<div style="font-size:13px; color:#374151;">RIF: ${_escapar(empresa.rif)}</div>` : ''}
@@ -1445,13 +1524,13 @@ async function verFacturaCompra(compraId) {
         </div>
       </div>
 
-      <div style="margin-top:12px; display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; background:#f9fafb; padding:10px 12px; border-radius:6px; border:1px solid #e5e7eb;">
+      <div style="position:relative; z-index:10; margin-top:12px; display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; background:#f9fafb; padding:10px 12px; border-radius:6px; border:1px solid #e5e7eb;">
         <div><strong>Proveedor:</strong> ${_escapar(compra.proveedor || '—')}</div>
         <div><strong>Total SKU:</strong> ${listaItems.length}</div>
         <div><strong>Notas:</strong> ${_escapar(compra.notas || 'Sin observaciones')}</div>
       </div>
 
-      <table style="margin-top:14px;">
+      <table style="position:relative; z-index:10; margin-top:14px;">
         <thead>
           <tr>
             <th>SKU / Producto</th>
@@ -1468,7 +1547,7 @@ async function verFacturaCompra(compraId) {
         </tbody>
       </table>
 
-      <div style="margin-top:16px; display:flex; justify-content:flex-end;">
+      <div style="position:relative; z-index:10; margin-top:16px; display:flex; justify-content:flex-end;">
         <div style="min-width:260px; background:#f9fafb; border:1px solid #d1d5db; border-radius:8px; padding:12px;">
           <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
             <span>Total USD:</span>
@@ -1510,6 +1589,8 @@ function imprimirFacturaCompraActual() {
           font-family: Arial, sans-serif;
           margin: 24px;
           color: #111827;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
         }
         table {
           width: 100%;
@@ -1548,10 +1629,10 @@ async function eliminarCompra(id) {
   const c = _cacheCompras.find(x => String(x.id) === String(id));
   if (!c) return;
   if (_esCompraAnulada(c)) {
-    alert('Esta compra ya fue anulada/eliminada anteriormente.');
+    alert('Esta factura ya fue eliminada anteriormente.');
     return;
   }
-  if (!confirm(`¿Anular/eliminar la compra #${c.id} (${c.proveedor}) y rebajar las cantidades del inventario? El registro quedará visible en color claro.`)) return;
+  if (!confirm(`¿Eliminar la compra #${c.id} (${c.proveedor}) y rebajar las cantidades del inventario? El registro quedará desactivado en gris claro.`)) return;
 
   const { data: itemsCompra, error: errLeerItems } = await db
     .from('compra_items')
@@ -1606,31 +1687,42 @@ async function eliminarCompra(id) {
     }
   }
 
-  const notaAnulada = c.notas ? `${c.notas} [ANULADA]` : '[ANULADA]';
+  const usuarioElimino = _obtenerUsuarioActualNombre();
+  const fechaHoraElimino = _obtenerFechaHoraActualTexto();
+  const marcaNota = `[ELIMINADA por ${usuarioElimino} | ${fechaHoraElimino}]`;
+  const notaActualizada = c.notas ? `${c.notas} ${marcaNota}` : marcaNota;
+
   let { error: errMarcar } = await db
     .from('compras')
-    .update({ anulada: true, notas: notaAnulada })
+    .update({
+      anulada: true,
+      estado: 'eliminada',
+      notas: notaActualizada
+    })
     .eq('id', c.id);
 
   if (errMarcar) {
     const resFallback = await db
       .from('compras')
-      .update({ notas: notaAnulada })
+      .update({ notas: notaActualizada })
       .eq('id', c.id);
     errMarcar = resFallback.error;
   }
 
   if (errMarcar) {
-    alert('Error al marcar la compra como anulada: ' + errMarcar.message);
+    alert('Error al marcar la compra como eliminada: ' + errMarcar.message);
     return;
   }
 
   c.anulada = true;
-  c.notas = notaAnulada;
+  c.estado = 'eliminada';
+  c.eliminada_por = usuarioElimino;
+  c.eliminada_en = fechaHoraElimino;
+  c.notas = notaActualizada;
 
   const msg = document.getElementById('msg-compra');
   if (msg) {
-    msg.textContent = `Compra #${c.id} marcada como anulada, stock revertido y registro conservado en color claro.`;
+    msg.textContent = `Compra #${c.id} eliminada por ${usuarioElimino} (${fechaHoraElimino}) y stock revertido.`;
   }
 
   await cargarCasilleros();
@@ -1724,29 +1816,37 @@ async function cargarCompras() {
   tbody.innerHTML = lista.map(c => {
     const idEsc = String(c.id).replace(/'/g, "\\'");
     const anulada = _esCompraAnulada(c);
+    const metaElim = anulada ? _extraerMetaEliminacion(c) : null;
+
     const estiloFila = anulada
-      ? 'style="background:#f8fafc; color:#9ca3af; opacity:0.75;"'
+      ? 'style="background:#f1f5f9; color:#94a3b8; opacity:0.82;"'
       : '';
-    const estiloTextoTachado = anulada ? 'text-decoration:line-through;' : '';
+    const estiloTexto = anulada ? 'text-decoration:line-through; color:#94a3b8;' : '';
 
     return `
-      <tr ${estiloFila}>
-        <td style="${estiloTextoTachado}">${_escapar(c.fecha_compra)}</td>
-        <td style="${estiloTextoTachado}">${_escapar(c.numero_documento || '—')}</td>
+      <tr ${estiloFila} aria-disabled="${anulada ? 'true' : 'false'}">
+        <td style="${estiloTexto}">${_escapar(c.fecha_compra)}</td>
+        <td style="${estiloTexto}">${_escapar(c.numero_documento || '—')}</td>
         <td>
-          <span style="${estiloTextoTachado}">${_escapar(c.proveedor)}</span>
-          ${anulada ? '<br /><small style="color:#9ca3af; font-weight:600;">Anulada / Eliminada</small>' : ''}
+          <span style="${estiloTexto}">${_escapar(c.proveedor)}</span>
+          ${anulada
+            ? `<br /><small style="color:#94a3b8; font-weight:600;">Eliminada por ${_escapar(metaElim.usuario)} (${_escapar(metaElim.fechaHora)})</small>`
+            : ''
+          }
         </td>
-        <td style="${estiloTextoTachado}">${_formatoBsLocal(c.tasa_cambio)}</td>
-        <td style="${estiloTextoTachado}">${_formatoUSD(c.total_usd)}</td>
-        <td style="${estiloTextoTachado}">${_formatoBsLocal(c.total_ves)}</td>
+        <td style="${estiloTexto}">${_formatoBsLocal(c.tasa_cambio)}</td>
+        <td style="${estiloTexto}">${_formatoUSD(c.total_usd)}</td>
+        <td style="${estiloTexto}">${_formatoBsLocal(c.total_ves)}</td>
         <td>
           <div class="acciones-usuario-grupo">
             <button type="button" class="btn-accion-admin btn-primary-admin" onclick="verFacturaCompra('${idEsc}')">Ver Factura</button>
-            ${!anulada
-              ? `<button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarCompra('${idEsc}')">Eliminar</button>`
-              : `<span style="font-size:12px; color:#9ca3af; padding:4px 8px;">Anulada</span>`
-            }
+            <button
+              type="button"
+              class="btn-accion-admin btn-eliminar-usr"
+              ${anulada ? 'disabled style="opacity:0.45; cursor:not-allowed; pointer-events:none;"' : `onclick="eliminarCompra('${idEsc}')"`}
+            >
+              Eliminar
+            </button>
           </div>
         </td>
       </tr>
