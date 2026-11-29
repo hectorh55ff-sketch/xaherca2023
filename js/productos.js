@@ -127,6 +127,67 @@ function _obtenerFechaHoraActualTexto() {
   return `${yyyy}-${mm}-${dd} ${_obtenerHoraActualTexto()}`;
 }
 
+function _obtenerFechaHoyLocalFallback() {
+  const ahora = new Date();
+  const yyyy = ahora.getFullYear();
+  const mm = String(ahora.getMonth() + 1).padStart(2, '0');
+  const dd = String(ahora.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function _sumarDiasAFecha(fechaStr, dias) {
+  const d = parseInt(dias, 10) || 0;
+  if (!fechaStr) return '';
+  const partes = String(fechaStr).slice(0, 10).split('-').map(Number);
+  if (partes.length !== 3 || partes.some(Number.isNaN)) return '';
+  const dt = new Date(partes[0], partes[1] - 1, partes[2]);
+  dt.setDate(dt.getDate() + d);
+  const yyyy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function _diasEntreFechas(fechaBaseStr, fechaObjetivoStr) {
+  const p1 = String(fechaBaseStr || '').slice(0, 10).split('-').map(Number);
+  const p2 = String(fechaObjetivoStr || '').slice(0, 10).split('-').map(Number);
+  if (p1.length !== 3 || p2.length !== 3 || [...p1, ...p2].some(Number.isNaN)) return 0;
+  const utc1 = Date.UTC(p1[0], p1[1] - 1, p1[2]);
+  const utc2 = Date.UTC(p2[0], p2[1] - 1, p2[2]);
+  return Math.round((utc2 - utc1) / 86400000);
+}
+
+function _extraerDiasCreditoCompra(c) {
+  if (c?.dias_credito != null && c.dias_credito !== '') {
+    return Math.max(0, parseInt(c.dias_credito, 10) || 0);
+  }
+  const match = String(c?.notas || '').match(/\[CREDITO:\s*(\d+)\s*d[ií]as?(?:\s*\|\s*Vence:\s*([^\]]+))?\]/i);
+  if (match && match[1]) {
+    return Math.max(0, parseInt(match[1], 10) || 0);
+  }
+  return 0;
+}
+
+function _obtenerVencimientoPagoCompra(c) {
+  if (c?.fecha_vencimiento_pago) {
+    return String(c.fecha_vencimiento_pago).slice(0, 10);
+  }
+  const match = String(c?.notas || '').match(/\[CREDITO:\s*\d+\s*d[ií]as?\s*\|\s*Vence:\s*(\d{4}-\d{2}-\d{2})\]/i);
+  if (match && match[1]) {
+    return match[1];
+  }
+  const dias = _extraerDiasCreditoCompra(c);
+  const base = c?.fecha_compra || _obtenerFechaHoyLocalFallback();
+  return _sumarDiasAFecha(base, dias);
+}
+
+function _estaPagadaCompra(c) {
+  if (!c) return false;
+  if (c.pagada === true || c.cancelada_pago === true) return true;
+  const estadoPago = String(c.estado_pago || c.estado || '').trim().toLowerCase();
+  return ['pagada', 'pagado', 'saldada', 'saldado', 'liquidada'].includes(estadoPago);
+}
+
 function _extraerMetaCreacion(c) {
   let usuario = c?.creada_por_nombre || c?.usuario_nombre || '';
   let hora = c?.hora_compra || '';
@@ -315,6 +376,191 @@ window.onTasaActualizadaRealtime = async function () {
     }
   }
 };
+
+function actualizarVistaVencimientoCreditoCompra() {
+  const fechaCompra = document.getElementById('compra-fecha')?.value || _obtenerFechaHoyLocalFallback();
+  const dias = Math.max(0, parseInt(document.getElementById('compra-dias-credito')?.value, 10) || 0);
+  const elInfo = document.getElementById('info-vencimiento-credito-compra');
+  if (!elInfo) return;
+
+  if (dias <= 0) {
+    elInfo.textContent = 'Condición: Contado (0 días de crédito) — Vence el mismo día de compra.';
+    return;
+  }
+  const fechaVence = _sumarDiasAFecha(fechaCompra, dias);
+  elInfo.textContent = `Condición: Crédito a ${dias} día(s) — Vence el ${fechaVence}.`;
+}
+
+async function _actualizarPanelResumenCompras(comprasActivas) {
+  const cuerpoTop3 = document.getElementById('tbody-top3-compras-mes');
+  const etiquetaMes = document.getElementById('label-mes-top3-compras');
+  const panelCxp = document.getElementById('panel-cuentas-por-pagar-compras');
+  if (!cuerpoTop3 && !panelCxp) return;
+
+  const hoyStr = typeof obtenerFechaHoyLocal === 'function'
+    ? obtenerFechaHoyLocal()
+    : _obtenerFechaHoyLocalFallback();
+  const prefijoMes = hoyStr.slice(0, 7); // YYYY-MM
+
+  if (etiquetaMes) {
+    etiquetaMes.textContent = `Mes: ${prefijoMes}`;
+  }
+
+  // 1) Cuentas por pagar y facturas vencidas (compras activas no pagadas)
+  const pendientes = (comprasActivas || []).filter(c => !_estaPagadaCompra(c));
+  let totalPendienteUsd = 0;
+  let totalPendienteBs = 0;
+  const vencidas = [];
+  const porVencer = [];
+
+  for (const c of pendientes) {
+    const montoUsd = Number(c.total_usd || 0);
+    const tasa = Number(c.tasa_cambio || 0);
+    const montoBs = Number(c.total_ves || (montoUsd * tasa));
+    totalPendienteUsd += montoUsd;
+    totalPendienteBs += montoBs;
+
+    const diasCredito = _extraerDiasCreditoCompra(c);
+    const fechaVence = _obtenerVencimientoPagoCompra(c);
+    const diasRestantes = _diasEntreFechas(hoyStr, fechaVence);
+
+    const detalle = {
+      id: c.id,
+      doc: c.numero_documento || `Compra #${c.id}`,
+      proveedor: c.proveedor || 'Sin proveedor',
+      fechaCompra: String(c.fecha_compra || '').slice(0, 10),
+      diasCredito,
+      fechaVence,
+      diasRestantes,
+      montoUsd,
+      montoBs
+    };
+
+    if (fechaVence && fechaVence < hoyStr) {
+      vencidas.push(detalle);
+    } else {
+      porVencer.push(detalle);
+    }
+  }
+
+  vencidas.sort((a, b) => a.fechaVence.localeCompare(b.fechaVence));
+  porVencer.sort((a, b) => a.fechaVence.localeCompare(b.fechaVence));
+
+  if (panelCxp) {
+    let totalVencidoUsd = 0;
+    let totalVencidoBs = 0;
+    for (const v of vencidas) {
+      totalVencidoUsd += v.montoUsd;
+      totalVencidoBs += v.montoBs;
+    }
+
+    const filasVencidasHtml = vencidas.length > 0
+      ? `
+        <div style="margin-top:8px; padding-top:8px; border-top:1px dashed #fca5a5;">
+          <div style="font-size:11.5px; font-weight:700; color:#991b1b; margin-bottom:4px;">
+            Facturas vencidas (${vencidas.length}) — Total vencido: ${_formatoUSD(totalVencidoUsd)} (${_formatoBsLocal(totalVencidoBs)})
+          </div>
+          <div style="max-height:110px; overflow-y:auto; display:flex; flex-direction:column; gap:4px;">
+            ${vencidas.map(v => `
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11.5px; background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:4px 8px;">
+                <div>
+                  <strong>${_escapar(v.doc)}</strong> · ${_escapar(v.proveedor)}
+                  <span style="color:#b91c1c;">(Venció ${v.fechaVence} · ${Math.abs(v.diasRestantes)}d atraso)</span>
+                </div>
+                <div style="white-space:nowrap; font-weight:700; color:#991b1b;">
+                  ${_formatoUSD(v.montoUsd)}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `
+      : `
+        <div style="margin-top:8px; font-size:11.5px; color:#15803d;">
+          Sin facturas vencidas por pagar a la fecha (${hoyStr}).
+        </div>
+      `;
+
+    panelCxp.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+        <span style="font-weight:700; font-size:13px; color:#0f172a;">Cuentas por Pagar (Proveedores)</span>
+        <span style="font-size:11px; padding:2px 7px; border-radius:999px; font-weight:700; background:${vencidas.length > 0 ? '#fee2e2' : '#dcfce7'}; color:${vencidas.length > 0 ? '#991b1b' : '#166534'};">
+          ${vencidas.length > 0 ? `${vencidas.length} Vencida(s)` : 'Al día'}
+        </span>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; font-size:12px;">
+        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; padding:6px 8px;">
+          <div style="color:#64748b; font-size:11px;">Saldo Pendiente</div>
+          <div style="font-weight:700; color:#0f172a;">${_formatoUSD(totalPendienteUsd)}</div>
+          <div style="color:#64748b; font-size:11px;">${_formatoBsLocal(totalPendienteBs)}</div>
+        </div>
+        <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; padding:6px 8px;">
+          <div style="color:#64748b; font-size:11px;">Facturas Abiertas</div>
+          <div style="font-weight:700; color:#0f172a;">${pendientes.length}</div>
+          <div style="color:#64748b; font-size:11px;">${porVencer.length} por vencer</div>
+        </div>
+        <div style="background:${vencidas.length > 0 ? '#fef2f2' : '#ffffff'}; border:1px solid ${vencidas.length > 0 ? '#fecaca' : '#e2e8f0'}; border-radius:6px; padding:6px 8px;">
+          <div style="color:${vencidas.length > 0 ? '#b91c1c' : '#64748b'}; font-size:11px;">Vencidas</div>
+          <div style="font-weight:700; color:${vencidas.length > 0 ? '#991b1b' : '#0f172a'};">${vencidas.length}</div>
+          <div style="color:${vencidas.length > 0 ? '#b91c1c' : '#64748b'}; font-size:11px;">${_formatoUSD(totalVencidoUsd)}</div>
+        </div>
+      </div>
+      ${filasVencidasHtml}
+    `;
+  }
+
+  // 2) Top 3 productos más comprados en el mes actual
+  if (!cuerpoTop3) return;
+
+  const comprasMes = (comprasActivas || []).filter(c => String(c.fecha_compra || '').startsWith(prefijoMes));
+  if (comprasMes.length === 0) {
+    cuerpoTop3.innerHTML = '<tr><td colspan="4" style="font-size:12px; color:#64748b;">Sin compras registradas en el mes actual.</td></tr>';
+    return;
+  }
+
+  const idsComprasMes = comprasMes.map(c => c.id);
+  const [{ data: itemsMes }, { data: productosSql }] = await Promise.all([
+    db.from('compra_items').select('*').in('compra_id', idsComprasMes),
+    db.from('productos').select('*')
+  ]);
+
+  const mapaProd = new Map((productosSql || []).map(p => [String(p.id), p]));
+  const acumulado = new Map();
+
+  for (const it of (itemsMes || [])) {
+    const key = String(it.producto_id);
+    const prod = mapaProd.get(key);
+    const sku = prod ? _obtenerSkuProducto(prod) : `ID #${it.producto_id}`;
+    const nombre = prod ? prod.nombre : 'Producto';
+    const cant = Number(it.cantidad || it.cantidad_ingresada || 0);
+    const subUsd = Number(it.subtotal_usd || (cant * Number(it.costo_unitario_usd || 0)));
+
+    const prev = acumulado.get(key) || { sku, nombre, cantidad: 0, subtotalUsd: 0 };
+    prev.cantidad += cant;
+    prev.subtotalUsd += subUsd;
+    acumulado.set(key, prev);
+  }
+
+  const top3 = Array.from(acumulado.values())
+    .sort((a, b) => b.cantidad - a.cantidad)
+    .slice(0, 3);
+
+  if (top3.length === 0) {
+    cuerpoTop3.innerHTML = '<tr><td colspan="4" style="font-size:12px; color:#64748b;">Sin ítems de compra en el mes actual.</td></tr>';
+    return;
+  }
+
+  cuerpoTop3.innerHTML = top3.map((row, idx) => `
+    <tr>
+      <td style="font-size:12px;"><strong>#${idx + 1}</strong></td>
+      <td style="font-size:12px;">
+        <strong>${_escapar(row.sku)}</strong> — ${_escapar(row.nombre)}
+      </td>
+      <td style="font-size:12px;"><strong>${row.cantidad.toLocaleString('es-VE')} und.</strong></td>
+      <td style="font-size:12px;">${_formatoUSD(row.subtotalUsd)}</td>
+    </tr>
+  `).join('');
+}
 
 async function cargarModuloProductos() {
   if (typeof inyectarEstilosBotonesAdmin === 'function') {
@@ -537,7 +783,7 @@ async function cargarModuloProductos() {
       </div>
     </div>
 
-    <!-- COMPRAS (HISTÓRICO, FILTROS COMPACTOS EN UNA LÍNEA Y BOTÓN PARA ABRIR MODAL MULTI-SKU) -->
+    <!-- COMPRAS (TOP 3 MES, CUENTAS POR PAGAR / VENCIDAS, FILTROS E HISTÓRICO) -->
     <div class="card" style="box-shadow:none; border:1px solid #e5e7eb;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
         <h4 style="margin:0;">Registro de Compras (Entrada de Inventario)</h4>
@@ -546,6 +792,34 @@ async function cargarModuloProductos() {
         </button>
       </div>
       <div id="msg-compra" class="ok-msg"></div>
+
+      <!-- CUADROS RESUMEN: TOP 3 PRODUCTOS MES ACTUAL + CUENTAS POR PAGAR / FACTURAS VENCIDAS -->
+      <div style="margin-top:12px; display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:12px;">
+        <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+            <span style="font-weight:700; font-size:13px; color:#0f172a;">Top 3 Productos Más Comprados</span>
+            <small id="label-mes-top3-compras" style="color:#64748b; font-size:11px;">Mes actual</small>
+          </div>
+          <table style="margin-top:4px;">
+            <thead>
+              <tr>
+                <th style="font-size:11.5px; padding:5px 6px;">#</th>
+                <th style="font-size:11.5px; padding:5px 6px;">Producto / SKU</th>
+                <th style="font-size:11.5px; padding:5px 6px;">Cantidad</th>
+                <th style="font-size:11.5px; padding:5px 6px;">Monto USD</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-top3-compras-mes">
+              <tr><td colspan="4" style="font-size:12px; color:#64748b;">Calculando Top 3 del mes...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="panel-cuentas-por-pagar-compras" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px;">
+          <span style="font-weight:700; font-size:13px; color:#0f172a;">Cuentas por Pagar (Proveedores)</span>
+          <p style="margin:6px 0 0; font-size:12px; color:#64748b;">Cargando cuentas por pagar y vencimientos...</p>
+        </div>
+      </div>
 
       <!-- FILTROS DE COMPRAS EN UNA SOLA LÍNEA -->
       <div style="margin-top:10px; padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
@@ -652,12 +926,21 @@ async function cargarModuloProductos() {
             </div>
             <div>
               <label for="compra-fecha">Fecha de Compra *</label>
-              <input id="compra-fecha" type="date" required />
+              <input id="compra-fecha" type="date" required onchange="actualizarVistaVencimientoCreditoCompra()" />
+            </div>
+            <div>
+              <label for="compra-dias-credito">Días de Crédito</label>
+              <input id="compra-dias-credito" type="number" step="1" min="0" value="0" oninput="actualizarVistaVencimientoCreditoCompra()" />
             </div>
             <div>
               <label for="compra-tasa">Tasa de Cambio (Bs./USD) *</label>
               <input id="compra-tasa" type="number" step="0.0001" min="0.0001" required oninput="_renderizarItemsCompraBorrador()" />
             </div>
+          </div>
+          <div style="margin-top:4px;">
+            <small id="info-vencimiento-credito-compra" style="color:#475569; font-size:12px;">
+              Condición: Contado (0 días de crédito) — Vence el mismo día de compra.
+            </small>
           </div>
 
           <div class="card" style="background:#f8fafc; border:1px solid #cbd5e1; box-shadow:none; margin-top:14px; padding:14px;">
@@ -1366,17 +1649,21 @@ async function abrirModalCompra() {
   await _poblarSelectProductosCompra();
 
   const tasaHoy = typeof obtenerTasaActiva === 'function' ? await obtenerTasaActiva(true) : null;
+  const fechaHoy = typeof obtenerFechaHoyLocal === 'function' ? obtenerFechaHoyLocal() : _obtenerFechaHoyLocalFallback();
   const inputFecha = document.getElementById('compra-fecha');
+  const inputDiasCredito = document.getElementById('compra-dias-credito');
   const inputTasa = document.getElementById('compra-tasa');
   const inputDoc = document.getElementById('compra-doc');
   const inputProv = document.getElementById('compra-proveedor');
   const inputNotas = document.getElementById('compra-notas');
 
-  if (inputFecha) inputFecha.value = obtenerFechaHoyLocal();
+  if (inputFecha) inputFecha.value = fechaHoy;
+  if (inputDiasCredito) inputDiasCredito.value = '0';
   if (inputTasa) inputTasa.value = tasaHoy ? Number(tasaHoy) : '';
   if (inputDoc) inputDoc.value = '';
   if (inputProv) inputProv.value = '';
   if (inputNotas) inputNotas.value = '';
+  actualizarVistaVencimientoCreditoCompra();
 
   await _limpiarCamposItemCompra();
   await _renderizarItemsCompraBorrador();
@@ -1547,7 +1834,10 @@ async function registrarCompraProducto(event) {
   const itemsBorradorSql = await _cargarBorradorCompraSql();
 
   const tasa = parseFloat(document.getElementById('compra-tasa')?.value) || 0;
-  const fecha = document.getElementById('compra-fecha')?.value || obtenerFechaHoyLocal();
+  const fechaHoy = typeof obtenerFechaHoyLocal === 'function' ? obtenerFechaHoyLocal() : _obtenerFechaHoyLocalFallback();
+  const fecha = document.getElementById('compra-fecha')?.value || fechaHoy;
+  const diasCredito = Math.max(0, parseInt(document.getElementById('compra-dias-credito')?.value, 10) || 0);
+  const fechaVencimientoPago = _sumarDiasAFecha(fecha, diasCredito);
   const proveedor = document.getElementById('compra-proveedor')?.value.trim();
   const docNum = document.getElementById('compra-doc')?.value.trim() || null;
   const notasBase = document.getElementById('compra-notas')?.value.trim() || '';
@@ -1576,7 +1866,8 @@ async function registrarCompraProducto(event) {
   const usuarioCreador = await _obtenerUsuarioActualNombre();
   const horaRegistro = _obtenerHoraActualTexto();
   const marcaCreacion = `[CREADA por ${usuarioCreador} | ${horaRegistro}]`;
-  const notasFinales = notasBase ? `${notasBase} ${marcaCreacion}` : marcaCreacion;
+  const marcaCredito = `[CREDITO: ${diasCredito} dias | Vence: ${fechaVencimientoPago}]`;
+  const notasFinales = [notasBase, marcaCreacion, marcaCredito].filter(Boolean).join(' ');
 
   const totalUsd = itemsBorradorSql.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
   const totalBs = totalUsd * tasa;
@@ -1588,6 +1879,9 @@ async function registrarCompraProducto(event) {
     fecha_compra: fecha,
     hora_compra: horaRegistro,
     creada_por_nombre: usuarioCreador,
+    dias_credito: diasCredito,
+    fecha_vencimiento_pago: fechaVencimientoPago,
+    estado_pago: 'pendiente',
     tasa_cambio: tasa,
     total_usd: Number(totalUsd.toFixed(4)),
     total_ves: Number(totalBs.toFixed(4)),
@@ -1701,7 +1995,7 @@ async function registrarCompraProducto(event) {
   }
 
   if (msg) {
-    msg.textContent = `Compra registrada (${itemsBorradorSql.length} SKU · ${_formatoUSD(totalUsd)}). Inventario, almacén y casilleros por pagar actualizados.`;
+    msg.textContent = `Compra registrada (${itemsBorradorSql.length} SKU · ${_formatoUSD(totalUsd)} · Crédito ${diasCredito}d). Inventario, almacén y casilleros por pagar actualizados.`;
   }
 
   await _limpiarBorradorCompraSql();
@@ -1766,6 +2060,8 @@ async function verFacturaCompra(compraId) {
 
   const anulada = _esCompraAnulada(compra);
   const metaEliminacion = anulada ? _extraerMetaEliminacion(compra) : null;
+  const diasCredito = _extraerDiasCreditoCompra(compra);
+  const fechaVencePago = _obtenerVencimientoPagoCompra(compra);
 
   const [{ data: empresa }, { data: items, error: errItems }, { data: productosSql }] = await Promise.all([
     db.from('config_empresa').select('*').eq('id', 1).maybeSingle(),
@@ -1818,6 +2114,7 @@ async function verFacturaCompra(compraId) {
     .replace(/\s*\[CREADA[^\]]*\]/gi, '')
     .replace(/(?:\s*\[ANULADA\])+/gi, '')
     .replace(/\s*\[ELIMINADA[^\]]*\]/gi, '')
+    .replace(/\s*\[CREDITO[^\]]*\]/gi, '')
     .trim();
 
   contenedor.innerHTML = `
@@ -1839,6 +2136,7 @@ async function verFacturaCompra(compraId) {
           <div style="font-size:16px; font-weight:700;">SOPORTE DE COMPRA #${_escapar(compra.id)}</div>
           <div style="font-size:13px;"><strong>Documento:</strong> ${_escapar(compra.numero_documento || '—')}</div>
           <div style="font-size:13px;"><strong>Fecha:</strong> ${_escapar(compra.fecha_compra)}</div>
+          <div style="font-size:13px;"><strong>Crédito:</strong> ${diasCredito > 0 ? `${diasCredito} días (Vence ${fechaVencePago})` : 'Contado'}</div>
           <div style="font-size:13px;"><strong>Tasa:</strong> ${_formatoBsLocal(compra.tasa_cambio)}</div>
         </div>
       </div>
@@ -2105,6 +2403,16 @@ async function cargarCompras() {
   const resumenEl = document.getElementById('info-resumen-compras');
   if (!tbody) return;
 
+  // Actualiza Top 3 del mes y Cuentas por Pagar / Facturas Vencidas desde SQL
+  const { data: todasActivas } = await db
+    .from('compras')
+    .select('*')
+    .order('fecha_compra', { ascending: false })
+    .order('id', { ascending: false });
+
+  const comprasNoAnuladas = (todasActivas || []).filter(c => !_esCompraAnulada(c));
+  await _actualizarPanelResumenCompras(comprasNoAnuladas);
+
   const fechaDesde = document.getElementById('filtro-compra-desde')?.value || '';
   const fechaHasta = document.getElementById('filtro-compra-hasta')?.value || '';
   const docFiltro = (document.getElementById('filtro-compra-doc')?.value || '').trim().toLowerCase();
@@ -2175,6 +2483,8 @@ async function cargarCompras() {
     const anulada = _esCompraAnulada(c);
     const metaElim = anulada ? _extraerMetaEliminacion(c) : null;
     const metaCreacion = _extraerMetaCreacion(c);
+    const diasCredito = _extraerDiasCreditoCompra(c);
+    const fechaVence = _obtenerVencimientoPagoCompra(c);
 
     const estiloFila = anulada
       ? 'style="background:#f1f5f9; color:#94a3b8; opacity:0.82;"'
@@ -2182,7 +2492,11 @@ async function cargarCompras() {
     const estiloTexto = anulada ? 'text-decoration:line-through; color:#94a3b8;' : '';
     const colorSubMeta = anulada ? '#cbd5e1' : '#94a3b8';
 
-    const partesSubMeta = [metaCreacion.hora, metaCreacion.usuario].filter(Boolean).join(' · ');
+    const partesSubMeta = [
+      metaCreacion.hora,
+      metaCreacion.usuario,
+      !anulada && diasCredito > 0 ? `Créd. ${diasCredito}d (Vence ${fechaVence})` : null
+    ].filter(Boolean).join(' · ');
 
     return `
       <tr ${estiloFila} aria-disabled="${anulada ? 'true' : 'false'}">
