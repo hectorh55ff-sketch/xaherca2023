@@ -1,5 +1,11 @@
 // js/productos-compras.js
 
+const _cacheCuentasPorPagarCompras = {
+  hoyStr: '',
+  porVencer: [],
+  vencidas: []
+};
+
 function obtenerPlantillaSubpestanaCompras() {
   return `
     <div class="card" style="box-shadow:none; border:1px solid #e5e7eb;">
@@ -257,6 +263,148 @@ function obtenerPlantillaSubpestanaCompras() {
   `;
 }
 
+function abrirPestanaFacturasCxp(tipo) {
+  const esVencidas = tipo === 'vencidas';
+  const lista = esVencidas
+    ? _cacheCuentasPorPagarCompras.vencidas
+    : _cacheCuentasPorPagarCompras.porVencer;
+  const hoyStr = _cacheCuentasPorPagarCompras.hoyStr || _obtenerFechaHoyLocalFallback();
+
+  const titulo = esVencidas
+    ? 'Facturas Vencidas por Pagar (Proveedores)'
+    : 'Facturas por Vencer (Proveedores)';
+
+  const totalUsd = lista.reduce((acc, item) => acc + Number(item.montoUsd || 0), 0);
+  const totalBs = lista.reduce((acc, item) => acc + Number(item.montoBs || 0), 0);
+
+  const filasHtml = lista.length > 0
+    ? lista.map(item => {
+      const estadoDias = esVencidas
+        ? `${Math.abs(item.diasRestantes)} día(s) vencida`
+        : (item.diasRestantes === 0 ? 'Vence hoy' : `Vence en ${item.diasRestantes} día(s)`);
+
+      return `
+        <tr>
+          <td>${_escapar(item.fechaCompra || '—')}</td>
+          <td><strong>${_escapar(item.doc)}</strong></td>
+          <td>${_escapar(item.proveedor)}</td>
+          <td>${item.diasCredito > 0 ? `${item.diasCredito} días` : 'Contado'}</td>
+          <td><strong>${_escapar(item.fechaVence || '—')}</strong></td>
+          <td>${_escapar(estadoDias)}</td>
+          <td>${_formatoUSD(item.montoUsd)}</td>
+          <td>${_formatoBsLocal(item.montoBs)}</td>
+        </tr>
+      `;
+    }).join('')
+    : `<tr><td colspan="8">No hay ${esVencidas ? 'facturas vencidas' : 'facturas por vencer'} a la fecha (${_escapar(hoyStr)}).</td></tr>`;
+
+  const pestana = window.open('', '_blank');
+  if (!pestana) {
+    alert('Permite las ventanas emergentes en tu navegador para abrir el listado en una nueva pestaña.');
+    return;
+  }
+
+  pestana.document.write(`
+    <!DOCTYPE html>
+    <html lang="es">
+    <head>
+      <meta charset="UTF-8" />
+      <title>${_escapar(titulo)}</title>
+      <style>
+        body {
+          font-family: Arial, sans-serif;
+          margin: 24px;
+          color: #0f172a;
+          background: #f8fafc;
+        }
+        .cabecera {
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
+          border-radius: 10px;
+          padding: 16px 20px;
+          margin-bottom: 16px;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 12px;
+          flex-wrap: wrap;
+        }
+        .resumen {
+          display: flex;
+          gap: 16px;
+          flex-wrap: wrap;
+          font-size: 14px;
+        }
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          background: #ffffff;
+          border-radius: 10px;
+          overflow: hidden;
+          box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+        }
+        th, td {
+          padding: 10px 12px;
+          border-bottom: 1px solid #e5e7eb;
+          text-align: left;
+          font-size: 13px;
+        }
+        th {
+          background: #f1f5f9;
+          color: #334155;
+        }
+        .btn-print {
+          padding: 8px 14px;
+          border: none;
+          border-radius: 6px;
+          background: #2563eb;
+          color: #ffffff;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        @media print {
+          .btn-print { display: none; }
+          body { background: #ffffff; margin: 0; }
+        }
+      </style>
+    </head>
+    <body>
+      <div class="cabecera">
+        <div>
+          <h2 style="margin:0 0 4px;">${_escapar(titulo)}</h2>
+          <div style="font-size:13px; color:#64748b;">Corte a la fecha: ${_escapar(hoyStr)}</div>
+        </div>
+        <div class="resumen">
+          <div><strong>Cantidad:</strong> ${lista.length}</div>
+          <div><strong>Total USD:</strong> ${_formatoUSD(totalUsd)}</div>
+          <div><strong>Total Bs.:</strong> ${_formatoBsLocal(totalBs)}</div>
+          <button type="button" class="btn-print" onclick="window.print()">Imprimir</button>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Fecha Compra</th>
+            <th>Documento</th>
+            <th>Proveedor</th>
+            <th>Crédito</th>
+            <th>Vencimiento</th>
+            <th>Estado</th>
+            <th>Monto USD</th>
+            <th>Monto Bs.</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${filasHtml}
+        </tbody>
+      </table>
+    </body>
+    </html>
+  `);
+  pestana.document.close();
+}
+
 function _extraerDiasCreditoCompra(c) {
   if (c?.dias_credito != null && c.dias_credito !== '') {
     return Math.max(0, parseInt(c.dias_credito, 10) || 0);
@@ -497,6 +645,10 @@ async function _actualizarPanelResumenCompras(comprasActivas) {
   vencidas.sort((a, b) => a.fechaVence.localeCompare(b.fechaVence));
   porVencer.sort((a, b) => a.fechaVence.localeCompare(b.fechaVence));
 
+  _cacheCuentasPorPagarCompras.hoyStr = hoyStr;
+  _cacheCuentasPorPagarCompras.porVencer = porVencer;
+  _cacheCuentasPorPagarCompras.vencidas = vencidas;
+
   if (panelCxp) {
     let totalVencidoUsd = 0;
     let totalVencidoBs = 0;
@@ -548,12 +700,20 @@ async function _actualizarPanelResumenCompras(comprasActivas) {
         <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:6px; padding:6px 8px;">
           <div style="color:#64748b; font-size:11px;">Facturas Abiertas</div>
           <div style="font-weight:700; color:#0f172a;">${pendientes.length}</div>
-          <div style="color:#64748b; font-size:11px;">${porVencer.length} por vencer</div>
+          <div style="font-size:11px;">
+            <a href="#" onclick="event.preventDefault(); abrirPestanaFacturasCxp('por_vencer');" style="color:#2563eb; text-decoration:underline; font-weight:600;">
+              ${porVencer.length} por vencer
+            </a>
+          </div>
         </div>
         <div style="background:${vencidas.length > 0 ? '#fef2f2' : '#ffffff'}; border:1px solid ${vencidas.length > 0 ? '#fecaca' : '#e2e8f0'}; border-radius:6px; padding:6px 8px;">
           <div style="color:${vencidas.length > 0 ? '#b91c1c' : '#64748b'}; font-size:11px;">Vencidas</div>
           <div style="font-weight:700; color:${vencidas.length > 0 ? '#991b1b' : '#0f172a'};">${vencidas.length}</div>
-          <div style="color:${vencidas.length > 0 ? '#b91c1c' : '#64748b'}; font-size:11px;">${_formatoUSD(totalVencidoUsd)}</div>
+          <div style="font-size:11px;">
+            <a href="#" onclick="event.preventDefault(); abrirPestanaFacturasCxp('vencidas');" style="color:${vencidas.length > 0 ? '#b91c1c' : '#2563eb'}; text-decoration:underline; font-weight:600;">
+              ${_formatoUSD(totalVencidoUsd)}
+            </a>
+          </div>
         </div>
       </div>
       ${filasVencidasHtml}
