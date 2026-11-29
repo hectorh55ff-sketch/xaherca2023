@@ -109,45 +109,12 @@ function _sincronizarEstiloChipsDiasCli() {
   });
 }
 
-function _buscarContenedorClientesEnDom() {
-  const selectores = [
-    '#subpestana-clientes',
-    '#subpestana-cliente',
-    '#tab-clientes',
-    '#contenido-clientes',
-    '#clientes-container',
-    '[data-subpestana="clientes"]',
-    '[data-tab="clientes"]'
-  ];
-
-  for (const sel of selectores) {
-    const el = document.querySelector(sel);
-    if (el) return el;
-  }
-
-  // Buscar cualquier card o contenedor visible que tenga "Módulo pendiente por activar"
-  const todos = Array.from(document.querySelectorAll('div, section, main'));
-  for (const el of todos) {
-    if (el.children.length <= 4 && /m[oó]dulo pendiente por activar/i.test(el.textContent || '')) {
-      if (/clientes/i.test(el.textContent || '') || el.closest('[class*="cliente"], [id*="cliente"]')) {
-        return el;
-      }
-      const card = el.closest('.card') || el;
-      if (/clientes/i.test(card.textContent || '')) {
-        return card.parentElement || card;
-      }
-    }
-  }
-
-  return null;
-}
-
 function _asegurarMontajeClientesEnDom() {
-  const host = _buscarContenedorClientesEnDom();
-  if (!host) return Boolean(document.getElementById('tabla-clientes'));
+  const host = document.getElementById('contenedor-clientes');
+  if (!host) return false;
 
-  const yaMontado = Boolean(document.getElementById('tabla-clientes')) && host.contains(document.getElementById('tabla-clientes'));
-  if (!yaMontado) {
+  const tablaActual = document.getElementById('tabla-clientes');
+  if (!tablaActual || !host.contains(tablaActual)) {
     host.innerHTML = obtenerPlantillaSubpestanaClientes();
   }
   return true;
@@ -167,7 +134,7 @@ function obtenerPlantillaSubpestanaClientes() {
 
   return `
     <style>
-      .cli-compact-card { box-shadow:none; border:1px solid #e5e7eb; padding:14px 16px; }
+      .cli-compact-card { box-shadow:none; border:1px solid #e5e7eb; padding:14px 16px; margin-bottom:0; }
       .cli-header-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
       .cli-kpis-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(185px, 1fr)); gap:10px; margin-bottom:12px; }
       .cli-kpi-box { background:#f8fafc; border:1px solid #e2e8f0; border-radius:9px; padding:10px 12px; }
@@ -433,10 +400,6 @@ function obtenerPlantillaSubpestanaClientes() {
       </div>
     </div>
   `;
-}
-
-function obtenerPlantillaPestanaClientes() {
-  return obtenerPlantillaSubpestanaClientes();
 }
 
 function _filtrarListaClientesLocal(lista) {
@@ -877,43 +840,6 @@ async function cargarClientes() {
   await aplicarFiltrosClientesLocal();
 }
 
-function _activarClientesSiCorresponde() {
-  const pendiente = Array.from(document.querySelectorAll('div, section, main, p')).some(
-    el => el.children.length <= 3 && /m[oó]dulo pendiente por activar/i.test(el.textContent || '')
-  );
-  if (pendiente || _buscarContenedorClientesEnDom()) {
-    if (typeof db !== 'undefined') {
-      cargarClientes();
-    } else {
-      _asegurarMontajeClientesEnDom();
-    }
-  }
+async function cargarModuloClientes() {
+  await cargarClientes();
 }
-
-document.addEventListener('click', (ev) => {
-  const target = ev.target?.closest('button, a, [role="tab"], .tab, .nav-link');
-  if (target && /clientes/i.test((target.textContent || '').trim())) {
-    setTimeout(() => _activarClientesSiCorresponde(), 40);
-  }
-});
-
-document.addEventListener('DOMContentLoaded', () => {
-  setTimeout(() => _activarClientesSiCorresponde(), 120);
-
-  if (document.body) {
-    const observer = new MutationObserver(() => {
-      const tienePlaceholder = Array.from(document.querySelectorAll('div, section, main, p')).some(
-        el => el.children.length <= 3 && /m[oó]dulo pendiente por activar/i.test(el.textContent || '')
-      );
-      if (tienePlaceholder && !document.getElementById('tabla-clientes') && typeof db !== 'undefined') {
-        observer.disconnect();
-        cargarClientes().finally(() => {
-          if (document.body) {
-            observer.observe(document.body, { childList: true, subtree: true });
-          }
-        });
-      }
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-  }
-});
