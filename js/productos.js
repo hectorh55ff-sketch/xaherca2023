@@ -12,6 +12,7 @@ if (typeof formatoVES !== 'function') {
 let _cacheCasilleros = [];
 let _cacheProductos = [];
 let _cacheCompras = [];
+let _itemsCompraBorrador = [];
 let _canalRealtimeProductos = null;
 
 function _formatoUSD(valor) {
@@ -73,6 +74,7 @@ window.onTasaActualizadaRealtime = async function () {
     const tasa = typeof obtenerTasaActiva === 'function' ? await obtenerTasaActiva(false) : null;
     if (tasa) {
       document.getElementById('compra-tasa').value = Number(tasa);
+      _renderizarItemsCompraBorrador();
     }
   }
 };
@@ -90,8 +92,6 @@ async function cargarModuloProductos() {
     contenedor.innerHTML = '<p>No tienes permisos para ver Productos, Casilleros y Compras.</p>';
     return;
   }
-
-  const tasaHoy = typeof obtenerTasaActiva === 'function' ? await obtenerTasaActiva(true) : null;
 
   contenedor.innerHTML = `
     <!-- CASILLEROS / ENVASES RETORNABLES -->
@@ -300,51 +300,15 @@ async function cargarModuloProductos() {
       </div>
     </div>
 
-    <!-- COMPRAS -->
+    <!-- COMPRAS (HISTÓRICO Y BOTÓN PARA ABRIR MODAL MULTI-SKU) -->
     <div class="card" style="box-shadow:none; border:1px solid #e5e7eb;">
-      <h4>Registro de Compras (Entrada de Inventario)</h4>
-      <form onsubmit="registrarCompraProducto(event)">
-        <div class="grid">
-          <div>
-            <label for="compra-doc">Nro. Factura / Documento</label>
-            <input id="compra-doc" type="text" placeholder="Ej: FAC-1042" />
-          </div>
-          <div>
-            <label for="compra-proveedor">Proveedor</label>
-            <input id="compra-proveedor" type="text" required />
-          </div>
-          <div>
-            <label for="compra-fecha">Fecha de Compra</label>
-            <input id="compra-fecha" type="date" value="${obtenerFechaHoyLocal()}" required />
-          </div>
-          <div>
-            <label for="compra-tasa">Tasa de Cambio (Bs./USD)</label>
-            <input id="compra-tasa" type="number" step="0.0001" min="0.0001" value="${tasaHoy || ''}" required />
-          </div>
-          <div>
-            <label for="compra-producto">Producto</label>
-            <select id="compra-producto" required onchange="autocompletarCostoCompra()">
-              <option value="">Selecciona un producto...</option>
-            </select>
-          </div>
-          <div>
-            <label for="compra-cantidad">Cantidad</label>
-            <input id="compra-cantidad" type="number" step="1" min="1" required />
-          </div>
-          <div>
-            <label for="compra-costo">Costo Unitario Compra (USD)</label>
-            <input id="compra-costo" type="number" step="0.0001" min="0.0001" required />
-          </div>
-        </div>
-
-        <label for="compra-notas">Notas</label>
-        <input id="compra-notas" type="text" placeholder="Observaciones de la compra..." />
-
-        <div style="margin-top:10px;">
-          <button type="submit" class="btn-accion-admin btn-primary-admin">Registrar Compra y Sumar Stock</button>
-        </div>
-        <div id="msg-compra" class="ok-msg"></div>
-      </form>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+        <h4 style="margin:0;">Registro de Compras (Entrada de Inventario)</h4>
+        <button type="button" class="btn-accion-admin btn-primary-admin" onclick="abrirModalCompra()">
+          + Nueva Compra / Factura
+        </button>
+      </div>
+      <div id="msg-compra" class="ok-msg"></div>
 
       <table>
         <thead>
@@ -362,6 +326,109 @@ async function cargarModuloProductos() {
           <tr><td colspan="7">Cargando compras...</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- VENTANA MODAL DEDICADA PARA REGISTRAR COMPRA CON MÚLTIPLES SKU -->
+    <div id="modal-compra-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
+      <div class="card" style="width:100%; max-width:920px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:12px;">
+          <div>
+            <h4 style="margin:0; font-size:18px;">Registrar Compra de Proveedor (Multi-SKU)</h4>
+            <p style="margin:4px 0 0; font-size:13px; color:#6b7280;">
+              Agrega varios SKU en la misma compra, calcula el costo promedio ponderado y actualiza stock y casilleros retornables.
+            </p>
+          </div>
+          <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarModalCompra()">Cerrar</button>
+        </div>
+
+        <form onsubmit="registrarCompraProducto(event)" style="margin-top:12px;">
+          <div class="grid">
+            <div>
+              <label for="compra-doc">Nro. Factura / Documento</label>
+              <input id="compra-doc" type="text" placeholder="Ej: FAC-1042" />
+            </div>
+            <div>
+              <label for="compra-proveedor">Proveedor *</label>
+              <input id="compra-proveedor" type="text" required />
+            </div>
+            <div>
+              <label for="compra-fecha">Fecha de Compra *</label>
+              <input id="compra-fecha" type="date" required />
+            </div>
+            <div>
+              <label for="compra-tasa">Tasa de Cambio (Bs./USD) *</label>
+              <input id="compra-tasa" type="number" step="0.0001" min="0.0001" required oninput="_renderizarItemsCompraBorrador()" />
+            </div>
+          </div>
+
+          <div class="card" style="background:#f8fafc; border:1px solid #cbd5e1; box-shadow:none; margin-top:14px; padding:14px;">
+            <h5 style="margin:0 0 8px;">Agregar SKU a esta Compra</h5>
+            <div class="grid">
+              <div>
+                <label for="compra-producto">Producto / SKU *</label>
+                <select id="compra-producto" onchange="autocompletarCostoCompra()">
+                  <option value="">Selecciona un producto...</option>
+                </select>
+              </div>
+              <div>
+                <label for="compra-tipo-ingreso">Ingresar como</label>
+                <select id="compra-tipo-ingreso" onchange="actualizarAyudaCantidadCompra()">
+                  <option value="Unidad">Unidades</option>
+                  <option value="Caja">Cajas / Empaques</option>
+                </select>
+              </div>
+              <div>
+                <label id="lbl-compra-cantidad" for="compra-cantidad">Cantidad</label>
+                <input id="compra-cantidad" type="number" step="1" min="1" placeholder="Ej: 10" />
+              </div>
+              <div>
+                <label id="lbl-compra-costo" for="compra-costo">Costo Unitario (USD)</label>
+                <input id="compra-costo" type="number" step="0.0001" min="0.0001" placeholder="0.0000" />
+              </div>
+              <div>
+                <label for="compra-vencimiento">Vencimiento Lote (Opcional)</label>
+                <input id="compra-vencimiento" type="date" />
+              </div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-top:12px;">
+              <small id="ayuda-unidades-compra" style="color:#475569;">Selecciona un producto para ver su presentación y unidades por caja.</small>
+              <button type="button" class="btn-accion-admin btn-primary-admin" onclick="agregarItemCompraBorrador()">
+                + Agregar SKU a la Compra
+              </button>
+            </div>
+
+            <table>
+              <thead>
+                <tr>
+                  <th>SKU / Producto</th>
+                  <th>Ingreso</th>
+                  <th>Unidades Reales</th>
+                  <th>Costo Unit. USD</th>
+                  <th>Subtotal USD</th>
+                  <th>Vencimiento</th>
+                  <th>Quitar</th>
+                </tr>
+              </thead>
+              <tbody id="tabla-items-compra-borrador">
+                <tr><td colspan="7">Aún no has agregado SKU a esta compra.</td></tr>
+              </tbody>
+            </table>
+
+            <div id="resumen-totales-compra" style="margin-top:12px; text-align:right; font-weight:700; font-size:15px;">
+              Total Compra: $ 0.00 (Bs. 0,00)
+            </div>
+          </div>
+
+          <label for="compra-notas">Notas / Observaciones</label>
+          <input id="compra-notas" type="text" placeholder="Observaciones de la factura o guía..." />
+
+          <div style="margin-top:18px; display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarModalCompra()">Cancelar</button>
+            <button type="submit" class="btn-accion-admin btn-activar-usr">Confirmar Compra y Actualizar Inventario</button>
+          </div>
+        </form>
+      </div>
     </div>
   `;
 
@@ -796,17 +863,211 @@ function _poblarSelectProductosCompra() {
   const actual = select.value;
   select.innerHTML = '<option value="">Selecciona un producto...</option>' + _cacheProductos
     .filter(p => p.activo !== false)
-    .map(p => `<option value="${p.id}">${_escapar(_obtenerSkuProducto(p))} - ${_escapar(p.nombre)} (Stock: ${Number(p.stock || 0)})</option>`)
+    .map(p => {
+      const undCaja = Number(p.unidades_por_caja || 1);
+      const empaque = p.tipo_empaque || (undCaja > 1 ? 'Caja' : 'Unidad');
+      return `<option value="${p.id}">${_escapar(_obtenerSkuProducto(p))} - ${_escapar(p.nombre)} (${_escapar(empaque)} x ${undCaja} · Stock: ${Number(p.stock || 0)})</option>`;
+    })
     .join('');
   if (actual) select.value = actual;
 }
 
+function actualizarAyudaCantidadCompra() {
+  const prodId = document.getElementById('compra-producto')?.value;
+  const tipoIngreso = document.getElementById('compra-tipo-ingreso')?.value || 'Unidad';
+  const lblCant = document.getElementById('lbl-compra-cantidad');
+  const lblCosto = document.getElementById('lbl-compra-costo');
+  const ayuda = document.getElementById('ayuda-unidades-compra');
+  const prod = _cacheProductos.find(p => String(p.id) === String(prodId));
+
+  const undCaja = prod ? Math.max(1, Number(prod.unidades_por_caja || 1)) : 1;
+
+  if (tipoIngreso === 'Caja') {
+    if (lblCant) lblCant.textContent = 'Cantidad de Cajas';
+    if (lblCosto) lblCosto.textContent = 'Costo por Caja (USD)';
+  } else {
+    if (lblCant) lblCant.textContent = 'Cantidad de Unidades';
+    if (lblCosto) lblCosto.textContent = 'Costo Unitario (USD)';
+  }
+
+  if (!ayuda) return;
+  if (!prod) {
+    ayuda.textContent = 'Selecciona un producto para ver su presentación y unidades por caja.';
+    return;
+  }
+
+  const retornoInfo = prod.envase_retornable
+    ? ` · Casillero retornable: ${prod.tipo_envase_retornable || 'Sí'}`
+    : '';
+
+  if (tipoIngreso === 'Caja') {
+    ayuda.textContent = `1 Caja = ${undCaja} unidades (${prod.tipo_empaque || 'Caja'})${retornoInfo}.`;
+  } else {
+    ayuda.textContent = `Ingreso directo en unidades (1:${undCaja} por ${prod.tipo_empaque || 'empaque'})${retornoInfo}.`;
+  }
+}
+
 function autocompletarCostoCompra() {
-  const prodId = document.getElementById('compra-producto').value;
+  const prodId = document.getElementById('compra-producto')?.value;
+  const tipoIngreso = document.getElementById('compra-tipo-ingreso')?.value || 'Unidad';
   const prod = _cacheProductos.find(p => String(p.id) === String(prodId));
   const inputCosto = document.getElementById('compra-costo');
-  if (prod && inputCosto && !inputCosto.value) {
-    inputCosto.value = Number(prod.costo_usd || 0);
+  const inputVenc = document.getElementById('compra-vencimiento');
+
+  actualizarAyudaCantidadCompra();
+
+  if (prod && inputCosto) {
+    const costoBaseUnd = Number(prod.costo_usd || 0);
+    const undCaja = Math.max(1, Number(prod.unidades_por_caja || 1));
+    const sugerido = tipoIngreso === 'Caja' ? (costoBaseUnd * undCaja) : costoBaseUnd;
+    if (sugerido > 0) {
+      inputCosto.value = Number(sugerido.toFixed(4));
+    }
+  }
+  if (prod && inputVenc && prod.fecha_vencimiento && !inputVenc.value) {
+    inputVenc.value = prod.fecha_vencimiento;
+  }
+}
+
+async function abrirModalCompra() {
+  const overlay = document.getElementById('modal-compra-overlay');
+  _itemsCompraBorrador = [];
+  _poblarSelectProductosCompra();
+
+  const tasaHoy = typeof obtenerTasaActiva === 'function' ? await obtenerTasaActiva(true) : null;
+  const inputFecha = document.getElementById('compra-fecha');
+  const inputTasa = document.getElementById('compra-tasa');
+  const inputDoc = document.getElementById('compra-doc');
+  const inputProv = document.getElementById('compra-proveedor');
+  const inputNotas = document.getElementById('compra-notas');
+
+  if (inputFecha) inputFecha.value = obtenerFechaHoyLocal();
+  if (inputTasa) inputTasa.value = tasaHoy ? Number(tasaHoy) : '';
+  if (inputDoc) inputDoc.value = '';
+  if (inputProv) inputProv.value = '';
+  if (inputNotas) inputNotas.value = '';
+
+  _limpiarCamposItemCompra();
+  _renderizarItemsCompraBorrador();
+
+  if (overlay) {
+    overlay.style.display = 'flex';
+    if (inputProv) inputProv.focus();
+  }
+}
+
+function cerrarModalCompra() {
+  const overlay = document.getElementById('modal-compra-overlay');
+  if (overlay) overlay.style.display = 'none';
+  _itemsCompraBorrador = [];
+}
+
+function _limpiarCamposItemCompra() {
+  const selProd = document.getElementById('compra-producto');
+  const selTipo = document.getElementById('compra-tipo-ingreso');
+  const inpCant = document.getElementById('compra-cantidad');
+  const inpCosto = document.getElementById('compra-costo');
+  const inpVenc = document.getElementById('compra-vencimiento');
+
+  if (selProd) selProd.value = '';
+  if (selTipo) selTipo.value = 'Unidad';
+  if (inpCant) inpCant.value = '';
+  if (inpCosto) inpCosto.value = '';
+  if (inpVenc) inpVenc.value = '';
+  actualizarAyudaCantidadCompra();
+}
+
+function agregarItemCompraBorrador() {
+  const prodId = document.getElementById('compra-producto')?.value;
+  const prod = _cacheProductos.find(p => String(p.id) === String(prodId));
+  if (!prod) {
+    alert('Selecciona un producto para agregar a la compra.');
+    return;
+  }
+
+  const tipoIngreso = document.getElementById('compra-tipo-ingreso')?.value || 'Unidad';
+  const cantidadIngresada = parseInt(document.getElementById('compra-cantidad')?.value, 10) || 0;
+  const costoIngresado = parseFloat(document.getElementById('compra-costo')?.value) || 0;
+  const fechaVenc = document.getElementById('compra-vencimiento')?.value || null;
+
+  if (cantidadIngresada <= 0) {
+    alert('Ingresa una cantidad mayor a 0.');
+    return;
+  }
+  if (costoIngresado <= 0) {
+    alert('Ingresa un costo mayor a 0.');
+    return;
+  }
+
+  const undCaja = Math.max(1, Number(prod.unidades_por_caja || 1));
+  const unidadesReales = tipoIngreso === 'Caja' ? (cantidadIngresada * undCaja) : cantidadIngresada;
+  const costoUnitarioReal = tipoIngreso === 'Caja' ? (costoIngresado / undCaja) : costoIngresado;
+  const subtotalUsd = cantidadIngresada * costoIngresado;
+
+  _itemsCompraBorrador.push({
+    uid: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    producto_id: prod.id,
+    sku: _obtenerSkuProducto(prod),
+    nombre: prod.nombre,
+    tipo_ingreso: tipoIngreso,
+    cantidad_ingresada: cantidadIngresada,
+    unidades_por_caja: undCaja,
+    unidades_reales: unidadesReales,
+    costo_unitario_usd: Number(costoUnitarioReal.toFixed(4)),
+    subtotal_usd: Number(subtotalUsd.toFixed(4)),
+    fecha_vencimiento: fechaVenc,
+    envase_retornable: Boolean(prod.envase_retornable),
+    tipo_envase_retornable: prod.tipo_envase_retornable || null
+  });
+
+  _limpiarCamposItemCompra();
+  _renderizarItemsCompraBorrador();
+}
+
+function quitarItemCompraBorrador(uid) {
+  _itemsCompraBorrador = _itemsCompraBorrador.filter(item => String(item.uid) !== String(uid));
+  _renderizarItemsCompraBorrador();
+}
+
+function _renderizarItemsCompraBorrador() {
+  const tbody = document.getElementById('tabla-items-compra-borrador');
+  const resumen = document.getElementById('resumen-totales-compra');
+  if (!tbody) return;
+
+  const tasa = parseFloat(document.getElementById('compra-tasa')?.value) || 0;
+
+  if (_itemsCompraBorrador.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7">Aún no has agregado SKU a esta compra.</td></tr>';
+    if (resumen) resumen.textContent = 'Total Compra: $ 0.00 (Bs. 0,00)';
+    return;
+  }
+
+  let totalUsd = 0;
+  tbody.innerHTML = _itemsCompraBorrador.map(item => {
+    totalUsd += Number(item.subtotal_usd || 0);
+    const uidEsc = String(item.uid).replace(/'/g, "\\'");
+    const ingresoDesc = item.tipo_ingreso === 'Caja'
+      ? `${item.cantidad_ingresada} caja(s) × ${item.unidades_por_caja}`
+      : `${item.cantidad_ingresada} und.`;
+
+    return `
+      <tr>
+        <td><strong>${_escapar(item.sku)}</strong> - ${_escapar(item.nombre)}</td>
+        <td>${_escapar(ingresoDesc)}</td>
+        <td><strong>${item.unidades_reales} und.</strong></td>
+        <td>${_formatoUSD(item.costo_unitario_usd)}</td>
+        <td>${_formatoUSD(item.subtotal_usd)}</td>
+        <td>${_escapar(item.fecha_vencimiento || '—')}</td>
+        <td>
+          <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="quitarItemCompraBorrador('${uidEsc}')">Quitar</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  if (resumen) {
+    const totalBs = tasa > 0 ? totalUsd * tasa : 0;
+    resumen.textContent = `Total Compra (${_itemsCompraBorrador.length} SKU): ${_formatoUSD(totalUsd)} (${_formatoBsLocal(totalBs)})`;
   }
 }
 
@@ -815,23 +1076,27 @@ async function registrarCompraProducto(event) {
   const msg = document.getElementById('msg-compra');
   if (msg) msg.textContent = '';
 
-  const prodId = document.getElementById('compra-producto').value;
-  const prod = _cacheProductos.find(p => String(p.id) === String(prodId));
-  if (!prod) {
-    alert('Selecciona un producto válido.');
+  const tasa = parseFloat(document.getElementById('compra-tasa')?.value) || 0;
+  const fecha = document.getElementById('compra-fecha')?.value || obtenerFechaHoyLocal();
+  const proveedor = document.getElementById('compra-proveedor')?.value.trim();
+  const docNum = document.getElementById('compra-doc')?.value.trim() || null;
+  const notas = document.getElementById('compra-notas')?.value.trim() || null;
+
+  if (!proveedor) {
+    alert('Ingresa el nombre del proveedor.');
+    return;
+  }
+  if (tasa <= 0) {
+    alert('Ingresa una tasa de cambio válida mayor a 0.');
+    return;
+  }
+  if (_itemsCompraBorrador.length === 0) {
+    alert('Agrega al menos un SKU a la compra antes de guardar.');
     return;
   }
 
-  const cantidad = parseInt(document.getElementById('compra-cantidad').value, 10) || 0;
-  const costoUnit = parseFloat(document.getElementById('compra-costo').value) || 0;
-  const tasa = parseFloat(document.getElementById('compra-tasa').value) || 1;
-  const fecha = document.getElementById('compra-fecha').value || obtenerFechaHoyLocal();
-  const proveedor = document.getElementById('compra-proveedor').value.trim();
-  const docNum = document.getElementById('compra-doc').value.trim() || null;
-  const notas = document.getElementById('compra-notas').value.trim() || null;
-
-  const subtotalUsd = cantidad * costoUnit;
-  const totalBs = subtotalUsd * tasa;
+  const totalUsd = _itemsCompraBorrador.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
+  const totalBs = totalUsd * tasa;
 
   const { data: compraCreada, error: errCompra } = await db
     .from('compras')
@@ -840,8 +1105,8 @@ async function registrarCompraProducto(event) {
       proveedor,
       fecha_compra: fecha,
       tasa_cambio: tasa,
-      total_usd: subtotalUsd,
-      total_ves: totalBs,
+      total_usd: Number(totalUsd.toFixed(4)),
+      total_ves: Number(totalBs.toFixed(4)),
       notas,
       creado_por: typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null
     })
@@ -853,38 +1118,71 @@ async function registrarCompraProducto(event) {
     return;
   }
 
-  await db.from('compra_items').insert({
+  const itemsInsertar = _itemsCompraBorrador.map(it => ({
     compra_id: compraCreada.id,
-    producto_id: prod.id,
-    cantidad,
-    costo_unitario_usd: costoUnit,
-    subtotal_usd: subtotalUsd
-  });
+    producto_id: it.producto_id,
+    cantidad: it.unidades_reales,
+    cantidad_ingresada: it.cantidad_ingresada,
+    tipo_ingreso: it.tipo_ingreso,
+    unidades_por_caja: it.unidades_por_caja,
+    costo_unitario_usd: it.costo_unitario_usd,
+    subtotal_usd: it.subtotal_usd,
+    fecha_vencimiento: it.fecha_vencimiento
+  }));
 
-  const stockAnterior = Number(prod.stock || 0);
-  const costoAnterior = Number(prod.costo_usd || 0);
-  const nuevoStock = stockAnterior + cantidad;
-  const nuevoCosto = nuevoStock > 0
-    ? ((stockAnterior * costoAnterior) + (cantidad * costoUnit)) / nuevoStock
-    : costoUnit;
-
-  await db
-    .from('productos')
-    .update({
-      stock: nuevoStock,
-      costo_usd: Number(nuevoCosto.toFixed(4))
-    })
-    .eq('id', prod.id);
-
-  if (msg) {
-    msg.textContent = `Compra registrada. Stock de "${prod.nombre}" actualizado a ${nuevoStock} unidades.`;
+  const { error: errItems } = await db.from('compra_items').insert(itemsInsertar);
+  if (errItems) {
+    alert('Compra guardada, pero hubo un error al registrar los ítems: ' + errItems.message);
   }
 
-  event.target.reset();
-  document.getElementById('compra-fecha').value = obtenerFechaHoyLocal();
-  const tasaActual = typeof obtenerTasaActiva === 'function' ? await obtenerTasaActiva(false) : null;
-  if (tasaActual) document.getElementById('compra-tasa').value = Number(tasaActual);
+  const acumCasilleros = new Map();
 
+  for (const it of _itemsCompraBorrador) {
+    const prod = _cacheProductos.find(p => String(p.id) === String(it.producto_id));
+    if (!prod) continue;
+
+    const stockAnterior = Number(prod.stock || 0);
+    const costoAnterior = Number(prod.costo_usd || 0);
+    const nuevoStock = stockAnterior + Number(it.unidades_reales || 0);
+    const nuevoCosto = nuevoStock > 0
+      ? ((stockAnterior * costoAnterior) + (Number(it.unidades_reales || 0) * Number(it.costo_unitario_usd || 0))) / nuevoStock
+      : Number(it.costo_unitario_usd || 0);
+
+    const updateProd = {
+      stock: nuevoStock,
+      costo_usd: Number(nuevoCosto.toFixed(4))
+    };
+    if (it.fecha_vencimiento) {
+      updateProd.fecha_vencimiento = it.fecha_vencimiento;
+    }
+
+    await db.from('productos').update(updateProd).eq('id', prod.id);
+
+    if (prod.envase_retornable && prod.tipo_envase_retornable) {
+      const cantidadCasilleros = it.tipo_ingreso === 'Caja'
+        ? Number(it.cantidad_ingresada || 0)
+        : Math.ceil(Number(it.unidades_reales || 0) / Math.max(1, Number(prod.unidades_por_caja || 1)));
+
+      const key = String(prod.tipo_envase_retornable).trim();
+      acumCasilleros.set(key, (acumCasilleros.get(key) || 0) + cantidadCasilleros);
+    }
+  }
+
+  for (const [nombreCasillero, sumaCant] of acumCasilleros.entries()) {
+    const cas = _cacheCasilleros.find(c => String(c.nombre).trim().toLowerCase() === nombreCasillero.toLowerCase());
+    if (cas) {
+      const nuevoStockCas = Number(cas.stock_almacen || 0) + sumaCant;
+      await db.from('casilleros').update({ stock_almacen: nuevoStockCas }).eq('id', cas.id);
+    }
+  }
+
+  if (msg) {
+    msg.textContent = `Compra registrada (${_itemsCompraBorrador.length} SKU · ${_formatoUSD(totalUsd)}). Inventario actualizado.`;
+  }
+
+  cerrarModalCompra();
+  await cargarCasilleros();
+  _poblarOpcionesEnvaseRetornable();
   await cargarProductos();
   _poblarSelectProductosCompra();
   await cargarCompras();
@@ -895,6 +1193,7 @@ async function eliminarCompra(id) {
   if (!c) return;
   if (!confirm(`¿Eliminar el registro de compra #${c.id} (${c.proveedor})?`)) return;
 
+  await db.from('compra_items').delete().eq('compra_id', c.id);
   const { error } = await db.from('compras').delete().eq('id', c.id);
   if (error) {
     alert('Error al eliminar compra: ' + error.message);
