@@ -1533,14 +1533,82 @@ function imprimirFacturaCompraActual() {
 async function eliminarCompra(id) {
   const c = _cacheCompras.find(x => String(x.id) === String(id));
   if (!c) return;
-  if (!confirm(`¿Eliminar el registro de compra #${c.id} (${c.proveedor})?`)) return;
+  if (!confirm(`¿Eliminar el registro de compra #${c.id} (${c.proveedor}) y rebajar las cantidades del inventario?`)) return;
 
-  await db.from('compra_items').delete().eq('compra_id', c.id);
-  const { error } = await db.from('compras').delete().eq('id', c.id);
-  if (error) {
-    alert('Error al eliminar compra: ' + error.message);
+  const { data: itemsCompra, error: errLeerItems } = await db
+    .from('compra_items')
+    .select('*')
+    .eq('compra_id', c.id);
+
+  if (errLeerItems) {
+    alert('Error al consultar los ítems de la compra: ' + errLeerItems.message);
     return;
   }
+
+  const listaItems = itemsCompra || [];
+  const acumReversionCasilleros = new Map();
+
+  for (const it of listaItems) {
+    const prod = _cacheProductos.find(p => String(p.id) === String(it.producto_id));
+    if (!prod) continue;
+
+    const unidadesARebajar = Number(it.cantidad || 0);
+    const stockActual = Number(prod.stock || 0);
+    const nuevoStock = Math.max(0, stockActual - unidadesARebajar);
+
+    const { error: errProd } = await db
+      .from('productos')
+      .update({ stock: nuevoStock })
+      .eq('id', prod.id);
+
+    if (errProd) {
+      alert(`Error al rebajar stock del producto "${prod.nombre}": ` + errProd.message);
+      return;
+    }
+
+    if (prod.envase_retornable && prod.tipo_envase_retornable) {
+      const { unidadesPorCaja } = _obtenerDatosEmpaqueProducto({
+        ...prod,
+        unidades_por_caja: it.unidades_por_caja || prod.unidades_por_caja || 1
+      });
+      const cantCasilleros = it.tipo_ingreso === 'Caja'
+        ? Number(it.cantidad_ingresada || 0)
+        : Math.ceil(unidadesARebajar / unidadesPorCaja);
+
+      const key = String(prod.tipo_envase_retornable).trim();
+      acumReversionCasilleros.set(key, (acumReversionCasilleros.get(key) || 0) + cantCasilleros);
+    }
+  }
+
+  for (const [nombreCasillero, restaCant] of acumReversionCasilleros.entries()) {
+    const cas = _cacheCasilleros.find(x => String(x.nombre).trim().toLowerCase() === nombreCasillero.toLowerCase());
+    if (cas) {
+      const nuevoStockCas = Math.max(0, Number(cas.stock_almacen || 0) - restaCant);
+      await db.from('casilleros').update({ stock_almacen: nuevoStockCas }).eq('id', cas.id);
+    }
+  }
+
+  const { error: errBorrarItems } = await db.from('compra_items').delete().eq('compra_id', c.id);
+  if (errBorrarItems) {
+    alert('Error al eliminar ítems de la compra: ' + errBorrarItems.message);
+    return;
+  }
+
+  const { error: errBorrarCompra } = await db.from('compras').delete().eq('id', c.id);
+  if (errBorrarCompra) {
+    alert('Error al eliminar compra: ' + errBorrarCompra.message);
+    return;
+  }
+
+  const msg = document.getElementById('msg-compra');
+  if (msg) {
+    msg.textContent = `Compra #${c.id} eliminada y stock de productos revertido.`;
+  }
+
+  await cargarCasilleros();
+  _poblarOpcionesEnvaseRetornable();
+  await cargarProductos();
+  _poblarSelectProductosCompra();
   await cargarCompras();
 }
 
