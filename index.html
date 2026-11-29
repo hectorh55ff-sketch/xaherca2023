@@ -271,6 +271,7 @@
   <script src="js/productos-casilleros.js"></script>
   <script src="js/productos-compras.js"></script>
   <script src="js/productos.js"></script>
+  <script src="js/clientes.js"></script>
 
   <script>
     function mostrarSeccion(idSeccion) {
@@ -304,9 +305,14 @@
         cargarModuloAdmin();
       } else if (idSeccion === 'sec-productos' && typeof cargarModuloProductos === 'function') {
         cargarModuloProductos();
+      } else if (idSeccion === 'sec-clientes') {
+        if (typeof cargarModuloClientes === 'function') {
+          cargarModuloClientes();
+        } else if (typeof cargarClientes === 'function') {
+          cargarClientes();
+        }
       }
     }
   </script>
 </body>
 </html>
-
