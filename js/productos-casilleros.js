@@ -735,15 +735,18 @@ async function cargarReporteCasillerosSql() {
         .filter(Boolean)
     );
 
+    const comprasCubiertasEnMovs = new Set();
     let movs = (movsSql || [])
       .filter(m => {
         if (_esFacturaEliminadaCasillero(null, null, m)) return false;
         if (m.compra_id && mapaCompras.has(String(m.compra_id))) {
           const comp = mapaCompras.get(String(m.compra_id));
           if (_esFacturaEliminadaCasillero(comp, null, m)) return false;
+          comprasCubiertasEnMovs.add(`id:${String(m.compra_id)}`);
         }
         const docKey = String(m.documento_ref || '').replace(/^doc:\s*/i, '').trim().toLowerCase();
         if (docKey && comprasEliminadasPorDoc.has(docKey)) return false;
+        if (docKey) comprasCubiertasEnMovs.add(`doc:${docKey}`);
         return true;
       })
       .map(m => {
@@ -763,45 +766,48 @@ async function cargarReporteCasillerosSql() {
         };
       });
 
-    if (movs.length === 0) {
-      const mapaProd = new Map((productosSql || []).map(p => [String(p.id), p]));
-      const casilleroPorNombre = new Map(
-        (casillerosSql || []).map(c => [String(c.nombre || '').trim().toLowerCase(), c])
-      );
+    const mapaProd = new Map((productosSql || []).map(p => [String(p.id), p]));
+    const casilleroPorNombre = new Map(
+      (casillerosSql || []).map(c => [String(c.nombre || '').trim().toLowerCase(), c])
+    );
 
-      for (const it of (itemsSql || [])) {
-        const compra = mapaCompras.get(String(it.compra_id));
-        if (!compra || _esFacturaEliminadaCasillero(compra, it, null)) continue;
+    for (const it of (itemsSql || [])) {
+      const compra = mapaCompras.get(String(it.compra_id));
+      if (!compra || _esFacturaEliminadaCasillero(compra, it, null)) continue;
 
-        const prod = mapaProd.get(String(it.producto_id));
-        if (!prod || !prod.envase_retornable || !prod.tipo_envase_retornable) continue;
-
-        const cas = casilleroPorNombre.get(String(prod.tipo_envase_retornable).trim().toLowerCase());
-        if (!cas) continue;
-
-        const fechaCompra = String(compra.fecha_compra || '').slice(0, 10);
-        const { unidadesPorCaja } = typeof _obtenerDatosEmpaqueProducto === 'function'
-          ? _obtenerDatosEmpaqueProducto(prod)
-          : { unidadesPorCaja: Number(prod.unidades_por_caja || 1) || 1 };
-
-        const cantCasilleros = it.tipo_ingreso === 'Caja'
-          ? Number(it.cantidad_ingresada || 0)
-          : Math.ceil(Number(it.cantidad || 0) / unidadesPorCaja);
-
-        if (cantCasilleros <= 0) continue;
-
-        const montoBs = cantCasilleros * Number(cas.monto_bs || 0);
-        movs.push({
-          fecha: fechaCompra || '—',
-          proveedor: compra.proveedor || '—',
-          casilleroId: String(cas.id),
-          casilleroTexto: `${cas.codigo || ''} — ${cas.nombre || ''}`,
-          movimiento: 'cargo_compra',
-          cantidad: cantCasilleros,
-          detalle: compra.numero_documento ? `Doc: ${compra.numero_documento}` : `Compra #${compra.id}`,
-          montoBs
-        });
+      const docCompraKey = String(compra.numero_documento || '').trim().toLowerCase();
+      if (comprasCubiertasEnMovs.has(`id:${String(compra.id)}`) || (docCompraKey && comprasCubiertasEnMovs.has(`doc:${docCompraKey}`))) {
+        continue;
       }
+
+      const prod = mapaProd.get(String(it.producto_id));
+      if (!prod || !prod.envase_retornable || !prod.tipo_envase_retornable) continue;
+
+      const cas = casilleroPorNombre.get(String(prod.tipo_envase_retornable).trim().toLowerCase());
+      if (!cas) continue;
+
+      const fechaCompra = String(compra.fecha_compra || '').slice(0, 10);
+      const { unidadesPorCaja } = typeof _obtenerDatosEmpaqueProducto === 'function'
+        ? _obtenerDatosEmpaqueProducto(prod)
+        : { unidadesPorCaja: Number(prod.unidades_por_caja || 1) || 1 };
+
+      const cantCasilleros = it.tipo_ingreso === 'Caja'
+        ? Number(it.cantidad_ingresada || 0)
+        : Math.ceil(Number(it.cantidad || 0) / unidadesPorCaja);
+
+      if (cantCasilleros <= 0) continue;
+
+      const montoBs = cantCasilleros * Number(cas.monto_bs || 0);
+      movs.push({
+        fecha: fechaCompra || '—',
+        proveedor: compra.proveedor || '—',
+        casilleroId: String(cas.id),
+        casilleroTexto: `${cas.codigo || ''} — ${cas.nombre || ''}`,
+        movimiento: 'cargo_compra',
+        cantidad: cantCasilleros,
+        detalle: compra.numero_documento ? `Doc: ${compra.numero_documento}` : `Compra #${compra.id}`,
+        montoBs
+      });
     }
 
     if (fechaDesde) movs = movs.filter(m => m.fecha !== '—' && m.fecha >= fechaDesde);
