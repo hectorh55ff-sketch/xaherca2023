@@ -61,19 +61,19 @@ function tienePermiso(clavePermiso) {
 }
 
 function aplicarEstadoSesionEnUI() {
-  const loginBox = document.getElementById('login-container') || document.getElementById('vista-login');
-  const appBox = document.getElementById('app-container') || document.getElementById('vista-principal') || document.getElementById('contenedor-principal');
-  const etiquetaUsr = document.getElementById('usuario-activo-header') || document.getElementById('nombre-usuario-header');
+  const pantallaLogin = document.getElementById('pantalla-login');
+  const appPrincipal = document.getElementById('app-principal');
+  const etiquetaUsr = document.getElementById('usuario-logueado-info');
 
   if (usuarioActual) {
-    if (loginBox) loginBox.style.display = 'none';
-    if (appBox) appBox.style.display = 'block';
+    if (pantallaLogin) pantallaLogin.style.display = 'none';
+    if (appPrincipal) appPrincipal.style.display = 'block';
     if (etiquetaUsr) {
       etiquetaUsr.textContent = `${usuarioActual.nombre || usuarioActual.usuario} (${usuarioActual.usuario})`;
     }
   } else {
-    if (loginBox) loginBox.style.display = 'block';
-    if (appBox) appBox.style.display = 'none';
+    if (pantallaLogin) pantallaLogin.style.display = 'flex';
+    if (appPrincipal) appPrincipal.style.display = 'none';
     if (etiquetaUsr) {
       etiquetaUsr.textContent = '';
     }
@@ -89,7 +89,7 @@ async function restaurarSesionAlCargar() {
     return false;
   }
 
-  // Hidrata de inmediato desde localStorage para evitar parpadeo al refrescar
+  // Hidrata de inmediato desde localStorage para mantener sesión al refrescar
   usuarioActual = sesion.usuario;
   permisosUsuarioActual = Array.isArray(sesion.permisos) ? sesion.permisos : [];
   window.permisosUsuarioActual = permisosUsuarioActual;
@@ -101,13 +101,11 @@ async function restaurarSesionAlCargar() {
       .eq('id', sesion.usuario.id)
       .maybeSingle();
 
-    // Si la consulta devolvió un error de red, conserva la sesión local temporalmente
     if (error) {
       console.warn('No se pudo revalidar sesión en línea, usando caché local:', error.message);
       return true;
     }
 
-    // Si el usuario ya no existe o está desactivado en BD, cierra sesión
     if (!usrActualizado || usrActualizado.activo === false) {
       cerrarSesionLocal();
       return false;
@@ -142,19 +140,24 @@ function cerrarSesionLocal() {
   aplicarEstadoSesionEnUI();
 }
 
-function cerrarSesionUsuario() {
+function cerrarSesion() {
   cerrarSesionLocal();
-  if (typeof mostrarLogin === 'function') {
-    mostrarLogin();
-  }
+  const inputUsuario = document.getElementById('login-usuario');
+  const inputClave = document.getElementById('login-clave');
+  const msgError = document.getElementById('login-error');
+  if (inputUsuario) inputUsuario.value = '';
+  if (inputClave) inputClave.value = '';
+  if (msgError) msgError.textContent = '';
 }
+
+const cerrarSesionUsuario = cerrarSesion;
 
 async function iniciarSesion(event) {
   if (event) event.preventDefault();
 
-  const inputUsr = document.getElementById('login-usuario') || document.getElementById('usuario');
-  const inputClave = document.getElementById('login-clave') || document.getElementById('clave') || document.getElementById('password');
-  const msgError = document.getElementById('login-error') || document.getElementById('msg-login');
+  const inputUsr = document.getElementById('login-usuario');
+  const inputClave = document.getElementById('login-clave');
+  const msgError = document.getElementById('login-error');
 
   if (msgError) msgError.textContent = '';
 
@@ -210,6 +213,10 @@ async function iniciarSesion(event) {
     await cargarModuloAdmin();
   }
 }
+
+window.iniciarSesion = iniciarSesion;
+window.cerrarSesion = cerrarSesion;
+window.cerrarSesionUsuario = cerrarSesionUsuario;
 
 document.addEventListener('DOMContentLoaded', async () => {
   if (typeof inyectarEstilosBotonesAdmin === 'function') {
