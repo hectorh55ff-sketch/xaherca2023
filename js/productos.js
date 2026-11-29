@@ -165,24 +165,28 @@ function _esCompraAnulada(c) {
 }
 
 async function _existeDocumentoCompraActivo(numeroDocumento) {
-  const docLimpio = String(numeroDocumento || '').trim();
+  const docLimpio = String(numeroDocumento || '').trim().toLowerCase();
   if (!docLimpio) return null;
 
   const { data, error } = await db
     .from('compras')
-    .select('id, numero_documento, proveedor, fecha_compra, notas, anulada, eliminada, estado')
-    .ilike('numero_documento', docLimpio);
+    .select('*')
+    .order('id', { ascending: false });
 
-  if (error || !Array.isArray(data) || data.length === 0) {
+  const registros = (!error && Array.isArray(data) && data.length > 0)
+    ? data
+    : _cacheCompras;
+
+  if (!Array.isArray(registros) || registros.length === 0) {
     return null;
   }
 
-  const coincidenciaExactaActiva = data.find(row => {
-    const docRow = String(row.numero_documento || '').trim().toLowerCase();
-    return docRow === docLimpio.toLowerCase() && !_esCompraAnulada(row);
+  const coincidenciaActiva = registros.find(row => {
+    const docRow = String(row?.numero_documento ?? '').trim().toLowerCase();
+    return docRow !== '' && docRow === docLimpio && !_esCompraAnulada(row);
   });
 
-  return coincidenciaExactaActiva || null;
+  return coincidenciaActiva || null;
 }
 
 function iniciarRealtimeProductos() {
