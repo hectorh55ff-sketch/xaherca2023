@@ -300,7 +300,7 @@ async function cargarModuloProductos() {
       </div>
     </div>
 
-    <!-- COMPRAS (HISTÓRICO Y BOTÓN PARA ABRIR MODAL MULTI-SKU) -->
+    <!-- COMPRAS (HISTÓRICO, FILTROS Y BOTÓN PARA ABRIR MODAL MULTI-SKU) -->
     <div class="card" style="box-shadow:none; border:1px solid #e5e7eb;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
         <h4 style="margin:0;">Registro de Compras (Entrada de Inventario)</h4>
@@ -309,6 +309,36 @@ async function cargarModuloProductos() {
         </button>
       </div>
       <div id="msg-compra" class="ok-msg"></div>
+
+      <!-- FILTROS DE COMPRAS -->
+      <div style="margin-top:12px; padding:12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
+        <div class="grid">
+          <div>
+            <label for="filtro-compra-desde">Fecha Desde</label>
+            <input id="filtro-compra-desde" type="date" onchange="cargarCompras()" />
+          </div>
+          <div>
+            <label for="filtro-compra-hasta">Fecha Hasta</label>
+            <input id="filtro-compra-hasta" type="date" onchange="cargarCompras()" />
+          </div>
+          <div>
+            <label for="filtro-compra-proveedor">Proveedor</label>
+            <input id="filtro-compra-proveedor" type="text" placeholder="Ej: Polar" oninput="cargarCompras()" />
+          </div>
+          <div>
+            <label for="filtro-compra-producto">Producto / SKU</label>
+            <select id="filtro-compra-producto" onchange="cargarCompras()">
+              <option value="">Todos los productos</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin-top:10px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <small id="info-resumen-compras" style="color:#475569;">Mostrando las últimas 5 compras</small>
+          <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="limpiarFiltrosCompras()">
+            Limpiar Filtros
+          </button>
+        </div>
+      </div>
 
       <table>
         <thead>
@@ -326,6 +356,32 @@ async function cargarModuloProductos() {
           <tr><td colspan="7">Cargando compras...</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- VENTANA MODAL DEDICADA PARA VER FACTURA / DETALLE DE COMPRA -->
+    <div id="modal-ver-compra-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
+      <div class="card" style="width:100%; max-width:860px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:12px;">
+          <div>
+            <h4 style="margin:0; font-size:18px;">Detalle de Factura / Compra</h4>
+            <p style="margin:4px 0 0; font-size:13px; color:#6b7280;">
+              Información completa de la compra y los SKU ingresados al inventario.
+            </p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn-accion-admin btn-primary-admin" onclick="imprimirFacturaCompraActual()">
+              Imprimir
+            </button>
+            <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarModalVerCompra()">
+              Cerrar
+            </button>
+          </div>
+        </div>
+
+        <div id="contenido-factura-compra" style="margin-top:14px;">
+          Cargando detalle de compra...
+        </div>
+      </div>
     </div>
 
     <!-- VENTANA MODAL DEDICADA PARA REGISTRAR COMPRA CON MÚLTIPLES SKU -->
@@ -859,17 +915,27 @@ async function cargarProductos() {
 
 function _poblarSelectProductosCompra() {
   const select = document.getElementById('compra-producto');
-  if (!select) return;
-  const actual = select.value;
-  select.innerHTML = '<option value="">Selecciona un producto...</option>' + _cacheProductos
-    .filter(p => p.activo !== false)
-    .map(p => {
-      const undCaja = Number(p.unidades_por_caja || 1);
-      const empaque = p.tipo_empaque || (undCaja > 1 ? 'Caja' : 'Unidad');
-      return `<option value="${p.id}">${_escapar(_obtenerSkuProducto(p))} - ${_escapar(p.nombre)} (${_escapar(empaque)} x ${undCaja} · Stock: ${Number(p.stock || 0)})</option>`;
-    })
-    .join('');
-  if (actual) select.value = actual;
+  if (select) {
+    const actual = select.value;
+    select.innerHTML = '<option value="">Selecciona un producto...</option>' + _cacheProductos
+      .filter(p => p.activo !== false)
+      .map(p => {
+        const undCaja = Number(p.unidades_por_caja || 1);
+        const empaque = p.tipo_empaque || (undCaja > 1 ? 'Caja' : 'Unidad');
+        return `<option value="${p.id}">${_escapar(_obtenerSkuProducto(p))} - ${_escapar(p.nombre)} (${_escapar(empaque)} x ${undCaja} · Stock: ${Number(p.stock || 0)})</option>`;
+      })
+      .join('');
+    if (actual) select.value = actual;
+  }
+
+  const filtroProd = document.getElementById('filtro-compra-producto');
+  if (filtroProd) {
+    const actualFiltro = filtroProd.value;
+    filtroProd.innerHTML = '<option value="">Todos los productos</option>' + _cacheProductos
+      .map(p => `<option value="${p.id}">${_escapar(_obtenerSkuProducto(p))} - ${_escapar(p.nombre)}</option>`)
+      .join('');
+    if (actualFiltro) filtroProd.value = actualFiltro;
+  }
 }
 
 function actualizarAyudaCantidadCompra() {
@@ -1188,6 +1254,179 @@ async function registrarCompraProducto(event) {
   await cargarCompras();
 }
 
+async function verFacturaCompra(compraId) {
+  const overlay = document.getElementById('modal-ver-compra-overlay');
+  const contenedor = document.getElementById('contenido-factura-compra');
+  if (!overlay || !contenedor) return;
+
+  contenedor.innerHTML = '<p>Cargando información de la factura...</p>';
+  overlay.style.display = 'flex';
+
+  const compra = _cacheCompras.find(c => String(c.id) === String(compraId));
+  if (!compra) {
+    contenedor.innerHTML = '<p>No se encontró el registro de compra.</p>';
+    return;
+  }
+
+  const [{ data: empresa }, { data: items, error: errItems }] = await Promise.all([
+    db.from('config_empresa').select('*').eq('id', 1).maybeSingle(),
+    db.from('compra_items').select('*').eq('compra_id', compra.id).order('id', { ascending: true })
+  ]);
+
+  if (errItems) {
+    contenedor.innerHTML = `<p>Error al cargar los ítems de la compra: ${_escapar(errItems.message)}</p>`;
+    return;
+  }
+
+  const mapaProd = new Map(_cacheProductos.map(p => [String(p.id), p]));
+  const listaItems = items || [];
+
+  const filasItems = listaItems.length > 0
+    ? listaItems.map(it => {
+      const prod = mapaProd.get(String(it.producto_id));
+      const skuTexto = prod ? _obtenerSkuProducto(prod) : `ID #${it.producto_id}`;
+      const nombreProd = prod ? prod.nombre : 'Producto';
+      const undCaja = Math.max(1, Number(it.unidades_por_caja || (prod && prod.unidades_por_caja) || 1));
+      const cantIngresada = Number(it.cantidad_ingresada || it.cantidad || 0);
+      const tipoIngreso = it.tipo_ingreso || 'Unidad';
+      const ingresoFmt = tipoIngreso === 'Caja'
+        ? `${cantIngresada} caja(s) × ${undCaja}`
+        : `${cantIngresada} und.`;
+      const undReales = Number(it.cantidad || cantIngresada);
+      const costoUnit = Number(it.costo_unitario_usd || 0);
+      const subtotalUsd = Number(it.subtotal_usd || (undReales * costoUnit));
+      const subtotalBs = subtotalUsd * Number(compra.tasa_cambio || 0);
+
+      return `
+        <tr>
+          <td><strong>${_escapar(skuTexto)}</strong> — ${_escapar(nombreProd)}</td>
+          <td>${_escapar(ingresoFmt)}</td>
+          <td><strong>${undReales} und.</strong></td>
+          <td>${_formatoUSD(costoUnit)}</td>
+          <td>${_formatoUSD(subtotalUsd)}</td>
+          <td>${_formatoBsLocal(subtotalBs)}</td>
+          <td>${_escapar(it.fecha_vencimiento || (prod && prod.fecha_vencimiento) || '—')}</td>
+        </tr>
+      `;
+    }).join('')
+    : '<tr><td colspan="7">No hay ítems detallados registrados para esta compra.</td></tr>';
+
+  contenedor.innerHTML = `
+    <div id="area-impresion-factura" style="background:#ffffff; color:#111827; padding:12px; border:1px solid #e5e7eb; border-radius:8px;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; border-bottom:2px solid #111827; padding-bottom:12px;">
+        <div>
+          <h3 style="margin:0; font-size:20px;">${_escapar((empresa && empresa.nombre_empresa) || 'Distribuidora')}</h3>
+          ${empresa && empresa.rif ? `<div style="font-size:13px; color:#374151;">RIF: ${_escapar(empresa.rif)}</div>` : ''}
+          ${empresa && empresa.telefonos ? `<div style="font-size:13px; color:#374151;">Teléfonos: ${_escapar(empresa.telefonos)}</div>` : ''}
+          ${empresa && empresa.direccion ? `<div style="font-size:12px; color:#6b7280;">${_escapar(empresa.direccion)}</div>` : ''}
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:16px; font-weight:700;">SOPORTE DE COMPRA #${_escapar(compra.id)}</div>
+          <div style="font-size:13px;"><strong>Documento:</strong> ${_escapar(compra.numero_documento || '—')}</div>
+          <div style="font-size:13px;"><strong>Fecha:</strong> ${_escapar(compra.fecha_compra)}</div>
+          <div style="font-size:13px;"><strong>Tasa:</strong> ${_formatoBsLocal(compra.tasa_cambio)}</div>
+        </div>
+      </div>
+
+      <div style="margin-top:12px; display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; background:#f9fafb; padding:10px 12px; border-radius:6px; border:1px solid #e5e7eb;">
+        <div><strong>Proveedor:</strong> ${_escapar(compra.proveedor || '—')}</div>
+        <div><strong>Total SKU:</strong> ${listaItems.length}</div>
+        <div><strong>Notas:</strong> ${_escapar(compra.notas || 'Sin observaciones')}</div>
+      </div>
+
+      <table style="margin-top:14px;">
+        <thead>
+          <tr>
+            <th>SKU / Producto</th>
+            <th>Presentación / Ingreso</th>
+            <th>Unidades Reales</th>
+            <th>Costo Unit. USD</th>
+            <th>Subtotal USD</th>
+            <th>Subtotal Bs.</th>
+            <th>Vencimiento</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${filasItems}
+        </tbody>
+      </table>
+
+      <div style="margin-top:16px; display:flex; justify-content:flex-end;">
+        <div style="min-width:260px; background:#f9fafb; border:1px solid #d1d5db; border-radius:8px; padding:12px;">
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <span>Total USD:</span>
+            <strong>${_formatoUSD(compra.total_usd)}</strong>
+          </div>
+          <div style="display:flex; justify-content:space-between; font-size:15px;">
+            <span>Total Bs.:</span>
+            <strong>${_formatoBsLocal(compra.total_ves)}</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function cerrarModalVerCompra() {
+  const overlay = document.getElementById('modal-ver-compra-overlay');
+  if (overlay) overlay.style.display = 'none';
+}
+
+function imprimirFacturaCompraActual() {
+  const area = document.getElementById('area-impresion-factura');
+  if (!area) return;
+
+  const ventana = window.open('', '_blank', 'width=900,height=700');
+  if (!ventana) {
+    alert('Permite las ventanas emergentes en tu navegador para imprimir la factura.');
+    return;
+  }
+
+  ventana.document.write(`
+    <!DOCTYPE html>
+    <html lang="es">
+    <head>
+      <meta charset="UTF-8" />
+      <title>Factura de Compra</title>
+      <style>
+        body {
+          font-family: Arial, sans-serif;
+          margin: 24px;
+          color: #111827;
+        }
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          margin-top: 12px;
+        }
+        th, td {
+          border-bottom: 1px solid #d1d5db;
+          padding: 8px;
+          text-align: left;
+          font-size: 13px;
+        }
+        th {
+          background: #f3f4f6;
+        }
+        @media print {
+          body { margin: 0; }
+        }
+      </style>
+    </head>
+    <body>
+      ${area.innerHTML}
+      <script>
+        window.onload = function () {
+          window.print();
+          window.onafterprint = function () { window.close(); };
+        };
+      <\/script>
+    </body>
+    </html>
+  `);
+  ventana.document.close();
+}
+
 async function eliminarCompra(id) {
   const c = _cacheCompras.find(x => String(x.id) === String(id));
   if (!c) return;
@@ -1202,23 +1441,88 @@ async function eliminarCompra(id) {
   await cargarCompras();
 }
 
+function limpiarFiltrosCompras() {
+  const fDesde = document.getElementById('filtro-compra-desde');
+  const fHasta = document.getElementById('filtro-compra-hasta');
+  const fProv = document.getElementById('filtro-compra-proveedor');
+  const fProd = document.getElementById('filtro-compra-producto');
+
+  if (fDesde) fDesde.value = '';
+  if (fHasta) fHasta.value = '';
+  if (fProv) fProv.value = '';
+  if (fProd) fProd.value = '';
+
+  cargarCompras();
+}
+
 async function cargarCompras() {
   const tbody = document.getElementById('tabla-compras');
+  const resumenEl = document.getElementById('info-resumen-compras');
   if (!tbody) return;
 
-  const { data, error } = await db.from('compras').select('*').order('id', { ascending: false }).limit(30);
+  const fechaDesde = document.getElementById('filtro-compra-desde')?.value || '';
+  const fechaHasta = document.getElementById('filtro-compra-hasta')?.value || '';
+  const proveedorFiltro = (document.getElementById('filtro-compra-proveedor')?.value || '').trim().toLowerCase();
+  const productoFiltro = document.getElementById('filtro-compra-producto')?.value || '';
+
+  const hayFiltros = Boolean(fechaDesde || fechaHasta || proveedorFiltro || productoFiltro);
+
+  let query = db
+    .from('compras')
+    .select('*')
+    .order('fecha_compra', { ascending: false })
+    .order('id', { ascending: false });
+
+  if (fechaDesde) {
+    query = query.gte('fecha_compra', fechaDesde);
+  }
+  if (fechaHasta) {
+    query = query.lte('fecha_compra', fechaHasta);
+  }
+  if (!hayFiltros) {
+    query = query.limit(5);
+  } else {
+    query = query.limit(100);
+  }
+
+  const { data, error } = await query;
   if (error) {
     tbody.innerHTML = `<tr><td colspan="7">Error: ${_escapar(error.message)}</td></tr>`;
     return;
   }
 
-  _cacheCompras = data || [];
-  if (_cacheCompras.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7">No hay compras registradas.</td></tr>';
+  let lista = data || [];
+
+  if (proveedorFiltro) {
+    lista = lista.filter(c => String(c.proveedor || '').toLowerCase().includes(proveedorFiltro));
+  }
+
+  if (productoFiltro && lista.length > 0) {
+    const compraIds = lista.map(c => c.id);
+    const { data: itemsMatch } = await db
+      .from('compra_items')
+      .select('compra_id')
+      .eq('producto_id', productoFiltro)
+      .in('compra_id', compraIds);
+
+    const idsConProducto = new Set((itemsMatch || []).map(x => String(x.compra_id)));
+    lista = lista.filter(c => idsConProducto.has(String(c.id)));
+  }
+
+  _cacheCompras = lista;
+
+  if (resumenEl) {
+    resumenEl.textContent = hayFiltros
+      ? `Resultados filtrados: ${lista.length} compra(s)`
+      : `Mostrando las últimas ${lista.length} compra(s)`;
+  }
+
+  if (lista.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7">No hay compras que coincidan con el criterio.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = _cacheCompras.map(c => {
+  tbody.innerHTML = lista.map(c => {
     const idEsc = String(c.id).replace(/'/g, "\\'");
     return `
       <tr>
@@ -1229,7 +1533,10 @@ async function cargarCompras() {
         <td>${_formatoUSD(c.total_usd)}</td>
         <td>${_formatoBsLocal(c.total_ves)}</td>
         <td>
-          <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarCompra('${idEsc}')">Eliminar</button>
+          <div class="acciones-usuario-grupo">
+            <button type="button" class="btn-accion-admin btn-primary-admin" onclick="verFacturaCompra('${idEsc}')">Ver Factura</button>
+            <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarCompra('${idEsc}')">Eliminar</button>
+          </div>
         </td>
       </tr>
     `;
