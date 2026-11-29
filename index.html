@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sistema de Distribuidora</title>
   <style>
+    * {
+      box-sizing: border-box;
+    }
+
     body {
       font-family: Arial, sans-serif;
       margin: 0;
@@ -31,6 +35,7 @@
 
     #app-principal {
       display: none;
+      min-height: 100vh;
     }
 
     header {
@@ -60,7 +65,7 @@
       flex-wrap: wrap;
     }
 
-    nav {
+    nav.menu-principal {
       background: #1f2937;
       padding: 10px 24px;
       display: flex;
@@ -68,6 +73,101 @@
       align-items: center;
       gap: 10px;
       flex-wrap: wrap;
+      border-bottom: 1px solid #374151;
+    }
+
+    .btn-nav {
+      appearance: none;
+      border: 1px solid #4b5563;
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      background: #374151;
+      color: #f9fafb;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn-nav:hover {
+      background: #4b5563;
+    }
+
+    .btn-nav.activo {
+      background: #2563eb;
+      border-color: #3b82f6;
+      color: #ffffff;
+    }
+
+    .btn-accion-admin {
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+
+    .btn-primary-admin {
+      background: #2563eb;
+      color: #ffffff;
+    }
+
+    .btn-primary-admin:hover {
+      background: #1d4ed8;
+    }
+
+    .btn-secundario-admin {
+      background: #e5e7eb;
+      color: #1f2937;
+      border-color: #d1d5db;
+    }
+
+    .btn-secundario-admin:hover {
+      background: #d1d5db;
+    }
+
+    .btn-activar-usr {
+      background: #16a34a;
+      color: #ffffff;
+    }
+
+    .btn-desactivar-usr {
+      background: #d97706;
+      color: #ffffff;
+    }
+
+    .btn-editar-usr {
+      background: #0284c7;
+      color: #ffffff;
+    }
+
+    .btn-eliminar-usr {
+      background: #dc2626;
+      color: #ffffff;
+    }
+
+    .badge-estado-activo {
+      display: inline-block;
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #86efac;
+      border-radius: 999px;
+      font-weight: 700;
+    }
+
+    .badge-estado-inactivo {
+      display: inline-block;
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #fca5a5;
+      border-radius: 999px;
+      font-weight: 700;
     }
 
     main {
@@ -105,7 +205,6 @@
       padding: 8px;
       border: 1px solid #d1d5db;
       border-radius: 6px;
-      box-sizing: border-box;
     }
 
     table {
@@ -197,23 +296,23 @@
       </div>
     </header>
 
-    <nav>
-      <button type="button" id="btn-nav-admin" class="btn-accion-admin btn-primary-admin" onclick="mostrarSeccion('sec-admin')">
+    <nav class="menu-principal" aria-label="Menú principal">
+      <button type="button" id="btn-nav-admin" class="btn-nav activo" onclick="mostrarSeccion('sec-admin')">
         Administración
       </button>
-      <button type="button" id="btn-nav-productos" class="btn-accion-admin btn-secundario-admin" onclick="mostrarSeccion('sec-productos')">
+      <button type="button" id="btn-nav-productos" class="btn-nav" onclick="mostrarSeccion('sec-productos')">
         Productos y Casilleros
       </button>
-      <button type="button" id="btn-nav-clientes" class="btn-accion-admin btn-secundario-admin" onclick="mostrarSeccion('sec-clientes')">
+      <button type="button" id="btn-nav-clientes" class="btn-nav" onclick="mostrarSeccion('sec-clientes')">
         Clientes
       </button>
-      <button type="button" id="btn-nav-pedidos" class="btn-accion-admin btn-secundario-admin" onclick="mostrarSeccion('sec-pedidos')">
+      <button type="button" id="btn-nav-pedidos" class="btn-nav" onclick="mostrarSeccion('sec-pedidos')">
         Pedidos y Facturación
       </button>
-      <button type="button" id="btn-nav-consolidacion" class="btn-accion-admin btn-secundario-admin" onclick="mostrarSeccion('sec-consolidacion')">
+      <button type="button" id="btn-nav-consolidacion" class="btn-nav" onclick="mostrarSeccion('sec-consolidacion')">
         Consolidación de Carga
       </button>
-      <button type="button" id="btn-nav-cobranzas" class="btn-accion-admin btn-secundario-admin" onclick="mostrarSeccion('sec-cobranzas')">
+      <button type="button" id="btn-nav-cobranzas" class="btn-nav" onclick="mostrarSeccion('sec-cobranzas')">
         Cobranzas
       </button>
     </nav>
@@ -275,6 +374,11 @@
 
   <script>
     function mostrarSeccion(idSeccion) {
+      const appPrincipal = document.getElementById('app-principal');
+      const pantallaLogin = document.getElementById('pantalla-login');
+      if (appPrincipal) appPrincipal.style.display = 'block';
+      if (pantallaLogin) pantallaLogin.style.display = 'none';
+
       document.querySelectorAll('.seccion').forEach(sec => sec.classList.remove('activa'));
       const objetivo = document.getElementById(idSeccion);
       if (objetivo) objetivo.classList.add('activa');
@@ -288,18 +392,9 @@
         'sec-cobranzas': 'btn-nav-cobranzas'
       };
 
-      Object.values(mapaBotones).forEach(btnId => {
-        const btn = document.getElementById(btnId);
-        if (!btn) return;
-        btn.classList.remove('btn-primary-admin');
-        btn.classList.add('btn-secundario-admin');
-      });
-
+      document.querySelectorAll('.btn-nav').forEach(btn => btn.classList.remove('activo'));
       const btnActivo = document.getElementById(mapaBotones[idSeccion]);
-      if (btnActivo) {
-        btnActivo.classList.remove('btn-secundario-admin');
-        btnActivo.classList.add('btn-primary-admin');
-      }
+      if (btnActivo) btnActivo.classList.add('activo');
 
       if (idSeccion === 'sec-admin' && typeof cargarModuloAdmin === 'function') {
         cargarModuloAdmin();
