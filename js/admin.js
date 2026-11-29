@@ -1,5 +1,14 @@
 // js/admin.js
 
+window.tasaActivaHoy = window.tasaActivaHoy || {
+  fecha: null,
+  valor: null,
+  registro: null
+};
+
+let _canalRealtimeAdmin = null;
+let _intervaloSyncAdmin = null;
+
 function obtenerFechaHoyLocal() {
   const ahora = new Date();
   const anio = ahora.getFullYear();
@@ -8,8 +17,90 @@ function obtenerFechaHoyLocal() {
   return `${anio}-${mes}-${dia}`;
 }
 
+async function obtenerTasaActiva(forzarConsulta = false) {
+  const hoy = obtenerFechaHoyLocal();
+
+  if (!forzarConsulta && window.tasaActivaHoy.fecha === hoy && window.tasaActivaHoy.valor !== null) {
+    return window.tasaActivaHoy.valor;
+  }
+
+  const { data: tasaHoy } = await db
+    .from('tasas_cambio')
+    .select('id, fecha, tasa, moneda_base, moneda_destino')
+    .eq('fecha', hoy)
+    .maybeSingle();
+
+  if (tasaHoy && tasaHoy.tasa !== null && tasaHoy.tasa !== undefined) {
+    window.tasaActivaHoy = {
+      fecha: hoy,
+      valor: Number(tasaHoy.tasa),
+      registro: tasaHoy
+    };
+    return window.tasaActivaHoy.valor;
+  }
+
+  window.tasaActivaHoy = {
+    fecha: hoy,
+    valor: null,
+    registro: null
+  };
+  return null;
+}
+
+function iniciarRealtimeAdmin() {
+  if (_canalRealtimeAdmin) {
+    return;
+  }
+
+  _canalRealtimeAdmin = db
+    .channel('sync-admin-tiempo-real')
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'tasas_cambio' },
+      async () => {
+        await refrescarHeaderEmpresaYTasa(true);
+        if (document.getElementById('tabla-historico-tasas')) {
+          await cargarHistoricoTasas();
+        }
+        if (typeof window.onTasaActualizadaRealtime === 'function') {
+          await window.onTasaActualizadaRealtime(window.tasaActivaHoy);
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'config_empresa' },
+      async () => {
+        await refrescarHeaderEmpresaYTasa(true);
+        if (document.getElementById('emp-nombre')) {
+          await cargarFormularioEmpresa();
+        }
+      }
+    )
+    .subscribe((status) => {
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        if (_canalRealtimeAdmin) {
+          db.removeChannel(_canalRealtimeAdmin);
+          _canalRealtimeAdmin = null;
+        }
+      }
+    });
+
+  if (!_intervaloSyncAdmin) {
+    _intervaloSyncAdmin = setInterval(async () => {
+      if (!document.hidden) {
+        if (!_canalRealtimeAdmin) {
+          iniciarRealtimeAdmin();
+        }
+        await refrescarHeaderEmpresaYTasa(true);
+      }
+    }, 30000);
+  }
+}
+
 async function cargarModuloAdmin() {
-  await refrescarHeaderEmpresaYTasa();
+  iniciarRealtimeAdmin();
+  await refrescarHeaderEmpresaYTasa(true);
 
   const contenedor = document.getElementById('contenedor-admin');
   if (!contenedor) return;
@@ -163,7 +254,7 @@ async function cargarModuloAdmin() {
   if (tienePermiso('admin_empresa')) {
     const hoy = obtenerFechaHoyLocal();
     const inputFecha = document.getElementById('tasa-fecha');
-    if (inputFecha) inputFecha.value = hoy;
+    if (inputFecha && !inputFecha.value) inputFecha.value = hoy;
     await cargarFormularioEmpresa();
     await cargarHistoricoTasas();
   }
@@ -173,7 +264,9 @@ async function cargarModuloAdmin() {
   }
 }
 
-async function refrescarHeaderEmpresaYTasa() {
+async function refrescarHeaderEmpresaYTasa(forzarConsulta = false) {
+  iniciarRealtimeAdmin();
+
   const { data: emp } = await db
     .from('config_empresa')
     .select('*')
@@ -181,28 +274,31 @@ async function refrescarHeaderEmpresaYTasa() {
     .maybeSingle();
 
   if (emp) {
-    document.getElementById('titulo-empresa').textContent = emp.nombre_empresa || 'Distribuidora';
+    const tituloEl = document.getElementById('titulo-empresa');
+    if (tituloEl) {
+      tituloEl.textContent = emp.nombre_empresa || 'Distribuidora';
+    }
     const imgHeader = document.getElementById('logo-encabezado-img');
-    if (emp.logo_encabezado_url) {
-      imgHeader.src = emp.logo_encabezado_url;
-      imgHeader.style.display = 'block';
-    } else {
-      imgHeader.style.display = 'none';
+    if (imgHeader) {
+      if (emp.logo_encabezado_url) {
+        imgHeader.src = emp.logo_encabezado_url;
+        imgHeader.style.display = 'block';
+      } else {
+        imgHeader.style.display = 'none';
+      }
     }
   }
 
   const hoy = obtenerFechaHoyLocal();
-  const { data: tasaHoy } = await db
-    .from('tasas_cambio')
-    .select('fecha, tasa, moneda_base, moneda_destino')
-    .eq('fecha', hoy)
-    .maybeSingle();
+  const valorTasa = await obtenerTasaActiva(forzarConsulta);
 
   const tasaSpan = document.getElementById('tasa-activa-header');
-  if (tasaHoy) {
-    tasaSpan.textContent = `Tasa del día (${tasaHoy.fecha}): ${formatoVES(tasaHoy.tasa)}`;
-  } else {
-    tasaSpan.textContent = `Tasa del día (${hoy}): Sin registrar`;
+  if (tasaSpan) {
+    if (valorTasa !== null && !Number.isNaN(valorTasa)) {
+      tasaSpan.textContent = `Tasa del día (${hoy}): ${formatoVES(valorTasa)}`;
+    } else {
+      tasaSpan.textContent = `Tasa del día (${hoy}): Sin registrar`;
+    }
   }
 }
 
@@ -247,7 +343,7 @@ async function guardarConfigEmpresa(event) {
   }
 
   msg.textContent = 'Datos de empresa guardados correctamente.';
-  await refrescarHeaderEmpresaYTasa();
+  await refrescarHeaderEmpresaYTasa(true);
 }
 
 function editarTasaHistorico(fecha, tasa) {
@@ -295,7 +391,7 @@ async function guardarTasaDia(event) {
   msg.textContent = `Tasa del ${fecha} guardada correctamente.`;
   document.getElementById('tasa-valor').value = '';
   await cargarHistoricoTasas();
-  await refrescarHeaderEmpresaYTasa();
+  await refrescarHeaderEmpresaYTasa(true);
 }
 
 async function cargarHistoricoTasas() {
@@ -406,3 +502,9 @@ async function cargarListaUsuarios() {
     </tr>
   `).join('');
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+  if (typeof db !== 'undefined' && db && typeof db.channel === 'function') {
+    iniciarRealtimeAdmin();
+  }
+});
