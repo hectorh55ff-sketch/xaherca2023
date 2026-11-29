@@ -124,14 +124,32 @@ function _buscarContenedorClientesEnDom() {
     const el = document.querySelector(sel);
     if (el) return el;
   }
+
+  // Buscar cualquier card o contenedor visible que tenga "Módulo pendiente por activar"
+  const todos = Array.from(document.querySelectorAll('div, section, main'));
+  for (const el of todos) {
+    if (el.children.length <= 4 && /m[oó]dulo pendiente por activar/i.test(el.textContent || '')) {
+      if (/clientes/i.test(el.textContent || '') || el.closest('[class*="cliente"], [id*="cliente"]')) {
+        return el;
+      }
+      const card = el.closest('.card') || el;
+      if (/clientes/i.test(card.textContent || '')) {
+        return card.parentElement || card;
+      }
+    }
+  }
+
   return null;
 }
 
 function _asegurarMontajeClientesEnDom() {
-  if (document.getElementById('tabla-clientes')) return true;
   const host = _buscarContenedorClientesEnDom();
-  if (!host) return false;
-  host.innerHTML = obtenerPlantillaSubpestanaClientes();
+  if (!host) return Boolean(document.getElementById('tabla-clientes'));
+
+  const yaMontado = Boolean(document.getElementById('tabla-clientes')) && host.contains(document.getElementById('tabla-clientes'));
+  if (!yaMontado) {
+    host.innerHTML = obtenerPlantillaSubpestanaClientes();
+  }
   return true;
 }
 
@@ -415,6 +433,10 @@ function obtenerPlantillaSubpestanaClientes() {
       </div>
     </div>
   `;
+}
+
+function obtenerPlantillaPestanaClientes() {
+  return obtenerPlantillaSubpestanaClientes();
 }
 
 function _filtrarListaClientesLocal(lista) {
@@ -855,8 +877,43 @@ async function cargarClientes() {
   await aplicarFiltrosClientesLocal();
 }
 
+function _activarClientesSiCorresponde() {
+  const pendiente = Array.from(document.querySelectorAll('div, section, main, p')).some(
+    el => el.children.length <= 3 && /m[oó]dulo pendiente por activar/i.test(el.textContent || '')
+  );
+  if (pendiente || _buscarContenedorClientesEnDom()) {
+    if (typeof db !== 'undefined') {
+      cargarClientes();
+    } else {
+      _asegurarMontajeClientesEnDom();
+    }
+  }
+}
+
+document.addEventListener('click', (ev) => {
+  const target = ev.target?.closest('button, a, [role="tab"], .tab, .nav-link');
+  if (target && /clientes/i.test((target.textContent || '').trim())) {
+    setTimeout(() => _activarClientesSiCorresponde(), 40);
+  }
+});
+
 document.addEventListener('DOMContentLoaded', () => {
-  if (_buscarContenedorClientesEnDom() && typeof db !== 'undefined') {
-    cargarClientes();
+  setTimeout(() => _activarClientesSiCorresponde(), 120);
+
+  if (document.body) {
+    const observer = new MutationObserver(() => {
+      const tienePlaceholder = Array.from(document.querySelectorAll('div, section, main, p')).some(
+        el => el.children.length <= 3 && /m[oó]dulo pendiente por activar/i.test(el.textContent || '')
+      );
+      if (tienePlaceholder && !document.getElementById('tabla-clientes') && typeof db !== 'undefined') {
+        observer.disconnect();
+        cargarClientes().finally(() => {
+          if (document.body) {
+            observer.observe(document.body, { childList: true, subtree: true });
+          }
+        });
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
   }
 });
