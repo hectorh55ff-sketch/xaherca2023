@@ -291,6 +291,7 @@
   <script src="js/config.js"></script>
   <script src="js/auth.js"></script>
   <script src="js/admin.js"></script>
+  <script src="js/productos.js"></script>
 
   <script>
     function mostrarSeccion(idSeccion) {
@@ -318,6 +319,12 @@
       if (btnActivo) {
         btnActivo.classList.remove('btn-secundario-admin');
         btnActivo.classList.add('btn-primary-admin');
+      }
+
+      if (idSeccion === 'sec-admin' && typeof cargarModuloAdmin === 'function') {
+        cargarModuloAdmin();
+      } else if (idSeccion === 'sec-productos' && typeof cargarModuloProductos === 'function') {
+        cargarModuloProductos();
       }
     }
   </script>
