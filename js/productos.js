@@ -458,6 +458,30 @@ async function cargarModuloProductos() {
               </div>
             </div>
 
+            <!-- REFERENCIA Y EDICIÓN RÁPIDA DE LOS 3 PRECIOS DE VENTA DEL SKU -->
+            <div style="margin-top:12px; padding:10px 12px; background:#ffffff; border:1px solid #e2e8f0; border-radius:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                <small style="font-weight:600; color:#334155;">
+                  Precios de Venta del SKU (Normal / Mayorista / Distribuidor) — Referencia y edición rápida:
+                </small>
+                <small id="estado-precios-sku-compra" style="color:#64748b;">Selecciona un SKU</small>
+              </div>
+              <div class="grid">
+                <div>
+                  <label for="compra-precio-normal">Precio Normal ($)</label>
+                  <input id="compra-precio-normal" type="number" step="0.0001" min="0" placeholder="0.0000" />
+                </div>
+                <div>
+                  <label for="compra-precio-mayor">Precio Mayorista ($)</label>
+                  <input id="compra-precio-mayor" type="number" step="0.0001" min="0" placeholder="Opcional" />
+                </div>
+                <div>
+                  <label for="compra-precio-dist">Precio Distribuidor ($)</label>
+                  <input id="compra-precio-dist" type="number" step="0.0001" min="0" placeholder="Opcional" />
+                </div>
+              </div>
+            </div>
+
             <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-top:12px;">
               <small id="ayuda-unidades-compra" style="color:#475569;">Selecciona un producto para tomar su presentación y unidades por caja desde la base de datos.</small>
               <button type="button" class="btn-accion-admin btn-primary-admin" onclick="agregarItemCompraBorrador()">
@@ -947,6 +971,26 @@ function _poblarSelectProductosCompra() {
   }
 }
 
+function _cargarPreciosVentaEnCompra(prod) {
+  const inpNormal = document.getElementById('compra-precio-normal');
+  const inpMayor = document.getElementById('compra-precio-mayor');
+  const inpDist = document.getElementById('compra-precio-dist');
+  const estadoEl = document.getElementById('estado-precios-sku-compra');
+
+  if (!prod) {
+    if (inpNormal) inpNormal.value = '';
+    if (inpMayor) inpMayor.value = '';
+    if (inpDist) inpDist.value = '';
+    if (estadoEl) estadoEl.textContent = 'Selecciona un SKU';
+    return;
+  }
+
+  if (inpNormal) inpNormal.value = prod.precio_usd != null ? Number(prod.precio_usd) : '';
+  if (inpMayor) inpMayor.value = prod.precio_mayorista_usd != null ? Number(prod.precio_mayorista_usd) : '';
+  if (inpDist) inpDist.value = prod.precio_distribuidor_usd != null ? Number(prod.precio_distribuidor_usd) : '';
+  if (estadoEl) estadoEl.textContent = `Cargado de BD (${_obtenerSkuProducto(prod)}) — editable`;
+}
+
 function actualizarAyudaCantidadCompra() {
   const prodId = document.getElementById('compra-producto')?.value;
   const tipoIngreso = document.getElementById('compra-tipo-ingreso')?.value || 'Unidad';
@@ -998,6 +1042,7 @@ function alSeleccionarProductoCompra() {
     selectTipo.value = 'Unidad';
   }
 
+  _cargarPreciosVentaEnCompra(prod || null);
   autocompletarCostoCompra();
 }
 
@@ -1068,6 +1113,7 @@ function _limpiarCamposItemCompra() {
   if (inpCant) inpCant.value = '';
   if (inpCosto) inpCosto.value = '';
   if (inpVenc) inpVenc.value = '';
+  _cargarPreciosVentaEnCompra(null);
   actualizarAyudaCantidadCompra();
 }
 
@@ -1084,6 +1130,10 @@ function agregarItemCompraBorrador() {
   const costoIngresado = parseFloat(document.getElementById('compra-costo')?.value) || 0;
   const fechaVenc = document.getElementById('compra-vencimiento')?.value || null;
 
+  const precioNormalVal = document.getElementById('compra-precio-normal')?.value;
+  const precioMayorVal = document.getElementById('compra-precio-mayor')?.value;
+  const precioDistVal = document.getElementById('compra-precio-dist')?.value;
+
   if (cantidadIngresada <= 0) {
     alert('Ingresa una cantidad mayor a 0.');
     return;
@@ -1098,6 +1148,10 @@ function agregarItemCompraBorrador() {
   const costoUnitarioReal = tipoIngreso === 'Caja' ? (costoIngresado / unidadesPorCaja) : costoIngresado;
   const subtotalUsd = cantidadIngresada * costoIngresado;
 
+  const precioNormalEditado = precioNormalVal !== '' ? parseFloat(precioNormalVal) : Number(prod.precio_usd || 0);
+  const precioMayorEditado = precioMayorVal !== '' ? parseFloat(precioMayorVal) : null;
+  const precioDistEditado = precioDistVal !== '' ? parseFloat(precioDistVal) : null;
+
   _itemsCompraBorrador.push({
     uid: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     producto_id: prod.id,
@@ -1111,6 +1165,9 @@ function agregarItemCompraBorrador() {
     costo_unitario_usd: Number(costoUnitarioReal.toFixed(4)),
     subtotal_usd: Number(subtotalUsd.toFixed(4)),
     fecha_vencimiento: fechaVenc,
+    precio_usd: Number(precioNormalEditado.toFixed(4)),
+    precio_mayorista_usd: precioMayorEditado != null ? Number(precioMayorEditado.toFixed(4)) : null,
+    precio_distribuidor_usd: precioDistEditado != null ? Number(precioDistEditado.toFixed(4)) : null,
     envase_retornable: Boolean(prod.envase_retornable),
     tipo_envase_retornable: prod.tipo_envase_retornable || null
   });
@@ -1146,9 +1203,18 @@ function _renderizarItemsCompraBorrador() {
       ? `${item.cantidad_ingresada} ${etiquetaEmpaque}(s) × ${item.unidades_por_caja} und`
       : `${item.cantidad_ingresada} und.`;
 
+    const preciosResumen = [
+      `N: ${_formatoUSD(item.precio_usd)}`,
+      item.precio_mayorista_usd != null ? `M: ${_formatoUSD(item.precio_mayorista_usd)}` : null,
+      item.precio_distribuidor_usd != null ? `D: ${_formatoUSD(item.precio_distribuidor_usd)}` : null
+    ].filter(Boolean).join(' · ');
+
     return `
       <tr>
-        <td><strong>${_escapar(item.sku)}</strong> - ${_escapar(item.nombre)}</td>
+        <td>
+          <strong>${_escapar(item.sku)}</strong> - ${_escapar(item.nombre)}<br />
+          <small style="color:#64748b;">Precios: ${_escapar(preciosResumen)}</small>
+        </td>
         <td>${_escapar(ingresoDesc)}</td>
         <td><strong>${item.unidades_reales} und.</strong></td>
         <td>${_formatoUSD(item.costo_unitario_usd)}</td>
@@ -1247,7 +1313,10 @@ async function registrarCompraProducto(event) {
 
     const updateProd = {
       stock: nuevoStock,
-      costo_usd: Number(nuevoCosto.toFixed(4))
+      costo_usd: Number(nuevoCosto.toFixed(4)),
+      precio_usd: it.precio_usd != null ? Number(it.precio_usd) : Number(prod.precio_usd || 0),
+      precio_mayorista_usd: it.precio_mayorista_usd,
+      precio_distribuidor_usd: it.precio_distribuidor_usd
     };
     if (it.fecha_vencimiento) {
       updateProd.fecha_vencimiento = it.fecha_vencimiento;
