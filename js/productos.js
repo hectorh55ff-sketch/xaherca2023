@@ -164,6 +164,27 @@ function _esCompraAnulada(c) {
   return /\[ELIMINADA/i.test(String(c.notas || '')) || /\[ANULADA/i.test(String(c.notas || ''));
 }
 
+async function _existeDocumentoCompraActivo(numeroDocumento) {
+  const docLimpio = String(numeroDocumento || '').trim();
+  if (!docLimpio) return null;
+
+  const { data, error } = await db
+    .from('compras')
+    .select('id, numero_documento, proveedor, fecha_compra, notas, anulada, eliminada, estado')
+    .ilike('numero_documento', docLimpio);
+
+  if (error || !Array.isArray(data) || data.length === 0) {
+    return null;
+  }
+
+  const coincidenciaExactaActiva = data.find(row => {
+    const docRow = String(row.numero_documento || '').trim().toLowerCase();
+    return docRow === docLimpio.toLowerCase() && !_esCompraAnulada(row);
+  });
+
+  return coincidenciaExactaActiva || null;
+}
+
 function iniciarRealtimeProductos() {
   if (_canalRealtimeProductos || typeof db === 'undefined' || typeof db.channel !== 'function') {
     return;
@@ -445,6 +466,10 @@ async function cargarModuloProductos() {
           <div>
             <label for="filtro-compra-hasta">Fecha Hasta</label>
             <input id="filtro-compra-hasta" type="date" onchange="cargarCompras()" />
+          </div>
+          <div>
+            <label for="filtro-compra-doc">Nro. Documento</label>
+            <input id="filtro-compra-doc" type="text" placeholder="Ej: 0001" oninput="cargarCompras()" />
           </div>
           <div>
             <label for="filtro-compra-proveedor">Proveedor</label>
@@ -1371,6 +1396,14 @@ async function registrarCompraProducto(event) {
     return;
   }
 
+  if (docNum) {
+    const duplicadaActiva = await _existeDocumentoCompraActivo(docNum);
+    if (duplicadaActiva) {
+      alert(`El número de documento "${docNum}" ya está registrado en la compra #${duplicadaActiva.id} (${duplicadaActiva.proveedor}). No se puede repetir a menos que la factura esté eliminada.`);
+      return;
+    }
+  }
+
   const totalUsd = _itemsCompraBorrador.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
   const totalBs = totalUsd * tasa;
 
@@ -1806,11 +1839,13 @@ async function eliminarCompra(id) {
 function limpiarFiltrosCompras() {
   const fDesde = document.getElementById('filtro-compra-desde');
   const fHasta = document.getElementById('filtro-compra-hasta');
+  const fDoc = document.getElementById('filtro-compra-doc');
   const fProv = document.getElementById('filtro-compra-proveedor');
   const fProd = document.getElementById('filtro-compra-producto');
 
   if (fDesde) fDesde.value = '';
   if (fHasta) fHasta.value = '';
+  if (fDoc) fDoc.value = '';
   if (fProv) fProv.value = '';
   if (fProd) fProd.value = '';
 
@@ -1824,10 +1859,11 @@ async function cargarCompras() {
 
   const fechaDesde = document.getElementById('filtro-compra-desde')?.value || '';
   const fechaHasta = document.getElementById('filtro-compra-hasta')?.value || '';
+  const docFiltro = (document.getElementById('filtro-compra-doc')?.value || '').trim().toLowerCase();
   const proveedorFiltro = (document.getElementById('filtro-compra-proveedor')?.value || '').trim().toLowerCase();
   const productoFiltro = document.getElementById('filtro-compra-producto')?.value || '';
 
-  const hayFiltros = Boolean(fechaDesde || fechaHasta || proveedorFiltro || productoFiltro);
+  const hayFiltros = Boolean(fechaDesde || fechaHasta || docFiltro || proveedorFiltro || productoFiltro);
 
   let query = db
     .from('compras')
@@ -1854,6 +1890,10 @@ async function cargarCompras() {
   }
 
   let lista = data || [];
+
+  if (docFiltro) {
+    lista = lista.filter(c => String(c.numero_documento || '').toLowerCase().includes(docFiltro));
+  }
 
   if (proveedorFiltro) {
     lista = lista.filter(c => String(c.proveedor || '').toLowerCase().includes(proveedorFiltro));
