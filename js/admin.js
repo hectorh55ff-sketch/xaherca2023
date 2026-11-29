@@ -10,6 +10,78 @@ let _canalRealtimeAdmin = null;
 let _intervaloSyncAdmin = null;
 let _cacheUsuariosAdmin = [];
 
+function inyectarEstilosBotonesAdmin() {
+  if (document.getElementById('estilos-botones-admin')) return;
+
+  const style = document.createElement('style');
+  style.id = 'estilos-botones-admin';
+  style.textContent = `
+    .acciones-usuario-grupo {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      align-items: flex-start;
+    }
+    .btn-accion-admin {
+      border: none;
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: #ffffff;
+      cursor: pointer;
+      white-space: nowrap;
+      line-height: 1.25;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+      transition: transform 0.12s ease, filter 0.15s ease, box-shadow 0.15s ease;
+    }
+    .btn-accion-admin:hover:not(:disabled) {
+      filter: brightness(1.07);
+      transform: translateY(-1px);
+      box-shadow: 0 3px 6px rgba(0, 0, 0, 0.16);
+    }
+    .btn-accion-admin:active:not(:disabled) {
+      transform: translateY(0);
+    }
+    .btn-accion-admin:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+    .btn-editar-usr {
+      background-color: #b45309;
+    }
+    .btn-desactivar-usr {
+      background-color: #475569;
+    }
+    .btn-activar-usr {
+      background-color: #0f766e;
+    }
+    .btn-eliminar-usr {
+      background-color: #b91c1c;
+    }
+    .badge-estado-activo {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background-color: #dcfce7;
+      color: #166534;
+    }
+    .badge-estado-inactivo {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background-color: #fee2e2;
+      color: #991b1b;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 function obtenerFechaHoyLocal() {
   const ahora = new Date();
   const anio = ahora.getFullYear();
@@ -131,6 +203,7 @@ function iniciarRealtimeAdmin() {
 }
 
 async function cargarModuloAdmin() {
+  inyectarEstilosBotonesAdmin();
   iniciarRealtimeAdmin();
   await refrescarHeaderEmpresaYTasa(true);
 
@@ -278,521 +351,3 @@ async function cargarModuloAdmin() {
           <textarea id="usr-direccion" rows="2" placeholder="Dirección completa del usuario"></textarea>
 
           <label>Permisos habilitados</label>
-          <div class="grid">${checksPermisos}</div>
-
-          <button type="submit" class="primary">Crear Usuario</button>
-          <div id="msg-usuario" class="ok-msg"></div>
-        </form>
-
-        <div id="panel-editar-usuario" class="card" style="display:none; margin-top:20px; background:#f9fafb; border:1px solid #cbd5e1; box-shadow:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-            <h4 style="margin:0;">Detalle y Edición de Usuario</h4>
-            <button type="button" onclick="cerrarPanelEditarUsuario()">Cerrar</button>
-          </div>
-
-          <div id="info-auditoria-usuario" style="padding:10px 12px; background:#ffffff; border:1px solid #e5e7eb; border-radius:6px; margin-bottom:14px; font-size:0.92em;"></div>
-
-          <form onsubmit="guardarEdicionUsuario(event)">
-            <input id="edit-usr-id" type="hidden" />
-            <div class="grid">
-              <div>
-                <label for="edit-usr-nombre">Nombre completo</label>
-                <input id="edit-usr-nombre" type="text" required />
-              </div>
-              <div>
-                <label for="edit-usr-usuario">Usuario (login)</label>
-                <input id="edit-usr-usuario" type="text" required />
-              </div>
-              <div>
-                <label for="edit-usr-clave">Nueva contraseña (opcional)</label>
-                <input id="edit-usr-clave" type="password" placeholder="Dejar vacío para mantener la actual" />
-              </div>
-              <div>
-                <label for="edit-usr-rol">Rol</label>
-                <select id="edit-usr-rol">
-                  <option value="vendedor">Vendedor</option>
-                  <option value="administracion">Administración</option>
-                  <option value="logistica">Consolidación / Carga</option>
-                  <option value="cobranzas">Cobranzas</option>
-                  <option value="admin">Administrador</option>
-                </select>
-              </div>
-              <div>
-                <label for="edit-usr-telefono">Teléfono</label>
-                <input id="edit-usr-telefono" type="text" />
-              </div>
-              <div>
-                <label for="edit-usr-correo">Correo electrónico</label>
-                <input id="edit-usr-correo" type="email" />
-              </div>
-              <div>
-                <label for="edit-usr-estado">Estado</label>
-                <select id="edit-usr-estado">
-                  <option value="true">Activo</option>
-                  <option value="false">Inactivo</option>
-                </select>
-              </div>
-            </div>
-
-            <label for="edit-usr-direccion">Dirección</label>
-            <textarea id="edit-usr-direccion" rows="2"></textarea>
-
-            <label>Permisos habilitados</label>
-            <div class="grid">${checksEditarPermisos}</div>
-
-            <div style="margin-top:12px; display:flex; gap:10px;">
-              <button type="submit" class="primary">Guardar Cambios</button>
-              <button type="button" onclick="cerrarPanelEditarUsuario()">Cancelar</button>
-            </div>
-            <div id="msg-editar-usuario" class="ok-msg"></div>
-          </form>
-        </div>
-
-        <table style="margin-top:16px;">
-          <thead>
-            <tr>
-              <th>Nombre</th>
-              <th>Usuario</th>
-              <th>Rol</th>
-              <th>Teléfono</th>
-              <th>Correo</th>
-              <th>Dirección</th>
-              <th>Creado por</th>
-              <th>Fecha creación</th>
-              <th>Estado</th>
-              <th>Acciones</th>
-            </tr>
-          </thead>
-          <tbody id="tabla-usuarios">
-            <tr><td colspan="10">Cargando usuarios...</td></tr>
-          </tbody>
-        </table>
-      </div>
-    `;
-  }
-
-  contenedor.innerHTML = html;
-
-  if (tienePermiso('admin_empresa')) {
-    const hoy = obtenerFechaHoyLocal();
-    const inputFecha = document.getElementById('tasa-fecha');
-    if (inputFecha && !inputFecha.value) inputFecha.value = hoy;
-    await cargarFormularioEmpresa();
-    await cargarHistoricoTasas();
-  }
-
-  if (tienePermiso('admin_usuarios')) {
-    await cargarListaUsuarios();
-  }
-}
-
-async function refrescarHeaderEmpresaYTasa(forzarConsulta = false) {
-  iniciarRealtimeAdmin();
-
-  const { data: emp } = await db
-    .from('config_empresa')
-    .select('*')
-    .eq('id', 1)
-    .maybeSingle();
-
-  if (emp) {
-    const tituloEl = document.getElementById('titulo-empresa');
-    if (tituloEl) {
-      tituloEl.textContent = emp.nombre_empresa || 'Distribuidora';
-    }
-    const imgHeader = document.getElementById('logo-encabezado-img');
-    if (imgHeader) {
-      if (emp.logo_encabezado_url) {
-        imgHeader.src = emp.logo_encabezado_url;
-        imgHeader.style.display = 'block';
-      } else {
-        imgHeader.style.display = 'none';
-      }
-    }
-  }
-
-  const hoy = obtenerFechaHoyLocal();
-  const valorTasa = await obtenerTasaActiva(forzarConsulta);
-
-  const tasaSpan = document.getElementById('tasa-activa-header');
-  if (tasaSpan) {
-    if (valorTasa !== null && !Number.isNaN(valorTasa)) {
-      tasaSpan.textContent = `Tasa del día (${hoy}): ${formatoVES(valorTasa)}`;
-    } else {
-      tasaSpan.textContent = `Tasa del día (${hoy}): Sin registrar`;
-    }
-  }
-}
-
-async function cargarFormularioEmpresa() {
-  const { data: emp } = await db
-    .from('config_empresa')
-    .select('*')
-    .eq('id', 1)
-    .maybeSingle();
-
-  if (!emp) return;
-  document.getElementById('emp-nombre').value = emp.nombre_empresa || '';
-  document.getElementById('emp-rif').value = emp.rif || '';
-  document.getElementById('emp-telefonos').value = emp.telefonos || '';
-  document.getElementById('emp-correo').value = emp.correo || '';
-  document.getElementById('emp-direccion').value = emp.direccion || '';
-  document.getElementById('emp-logo-header').value = emp.logo_encabezado_url || '';
-  document.getElementById('emp-logo-docs').value = emp.logo_documentos_url || '';
-}
-
-async function guardarConfigEmpresa(event) {
-  event.preventDefault();
-  const msg = document.getElementById('msg-empresa');
-  msg.textContent = '';
-
-  const payload = {
-    id: 1,
-    nombre_empresa: document.getElementById('emp-nombre').value.trim(),
-    rif: document.getElementById('emp-rif').value.trim(),
-    telefonos: document.getElementById('emp-telefonos').value.trim(),
-    correo: document.getElementById('emp-correo').value.trim(),
-    direccion: document.getElementById('emp-direccion').value.trim(),
-    logo_encabezado_url: document.getElementById('emp-logo-header').value.trim() || null,
-    logo_documentos_url: document.getElementById('emp-logo-docs').value.trim() || null,
-    actualizado_en: new Date().toISOString()
-  };
-
-  const { error } = await db.from('config_empresa').upsert(payload);
-  if (error) {
-    alert('Error al guardar empresa: ' + error.message);
-    return;
-  }
-
-  msg.textContent = 'Datos de empresa guardados correctamente.';
-  await refrescarHeaderEmpresaYTasa(true);
-}
-
-function editarTasaHistorico(fecha, tasa) {
-  const inputFecha = document.getElementById('tasa-fecha');
-  const inputValor = document.getElementById('tasa-valor');
-  const msg = document.getElementById('msg-tasa');
-  const card = document.getElementById('card-tasa-cambio');
-
-  if (inputFecha) inputFecha.value = fecha;
-  if (inputValor) {
-    inputValor.value = Number(tasa);
-    inputValor.focus();
-  }
-  if (msg) {
-    msg.textContent = `Editando tasa del ${fecha}. Modifica el valor y haz clic en "Guardar Tasa".`;
-  }
-  if (card) {
-    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
-}
-
-async function guardarTasaDia(event) {
-  event.preventDefault();
-  const msg = document.getElementById('msg-tasa');
-  msg.textContent = '';
-
-  const fecha = document.getElementById('tasa-fecha').value;
-  const tasa = parseFloat(document.getElementById('tasa-valor').value);
-
-  const { error } = await db
-    .from('tasas_cambio')
-    .upsert({
-      fecha,
-      tasa,
-      moneda_base: 'USD',
-      moneda_destino: 'VES',
-      registrado_por: typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null
-    }, { onConflict: 'fecha' });
-
-  if (error) {
-    alert('Error al guardar tasa: ' + error.message);
-    return;
-  }
-
-  msg.textContent = `Tasa del ${fecha} guardada correctamente.`;
-  document.getElementById('tasa-valor').value = '';
-  await cargarHistoricoTasas();
-  await refrescarHeaderEmpresaYTasa(true);
-}
-
-async function cargarHistoricoTasas() {
-  const tbody = document.getElementById('tabla-historico-tasas');
-  if (!tbody) return;
-
-  const { data, error } = await db
-    .from('tasas_cambio')
-    .select('fecha, tasa, moneda_base, moneda_destino')
-    .order('fecha', { ascending: false })
-    .limit(20);
-
-  if (error) {
-    tbody.innerHTML = `<tr><td colspan="4">Error: ${escaparHTML(error.message)}</td></tr>`;
-    return;
-  }
-
-  if (!data || data.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="4">No hay tasas registradas aún.</td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = data.map(row => {
-    const fechaEscapada = String(row.fecha).replace(/'/g, "\\'");
-    const tasaNumerica = Number(row.tasa);
-    return `
-      <tr>
-        <td>${escaparHTML(row.fecha)}</td>
-        <td>${escaparHTML(row.moneda_base)} / ${escaparHTML(row.moneda_destino)}</td>
-        <td>${formatoVES(row.tasa)}</td>
-        <td>
-          <button type="button" onclick="editarTasaHistorico('${fechaEscapada}', ${tasaNumerica})">
-            Editar
-          </button>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-async function crearUsuarioConPermisos(event) {
-  event.preventDefault();
-  const msg = document.getElementById('msg-usuario');
-  msg.textContent = '';
-
-  const creadorId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
-  const creadorNombre = typeof usuarioActual !== 'undefined' && usuarioActual
-    ? (usuarioActual.nombre || usuarioActual.usuario || 'Sistema')
-    : 'Sistema';
-
-  const nuevoUsuario = {
-    nombre: document.getElementById('usr-nombre').value.trim(),
-    usuario: document.getElementById('usr-usuario').value.trim(),
-    clave_hash: document.getElementById('usr-clave').value.trim(),
-    rol: document.getElementById('usr-rol').value,
-    telefono: document.getElementById('usr-telefono').value.trim() || null,
-    correo: document.getElementById('usr-correo').value.trim() || null,
-    direccion: document.getElementById('usr-direccion').value.trim() || null,
-    creado_por: creadorId,
-    creado_por_nombre: creadorNombre,
-    creado_en: new Date().toISOString(),
-    activo: true
-  };
-
-  const { data: creado, error } = await db
-    .from('usuarios')
-    .insert(nuevoUsuario)
-    .select('id')
-    .single();
-
-  if (error) {
-    alert('Error al crear usuario: ' + error.message);
-    return;
-  }
-
-  const seleccionados = Array.from(document.querySelectorAll('.chk-permiso:checked')).map(chk => ({
-    usuario_id: creado.id,
-    clave_permiso: chk.value,
-    habilitado: true
-  }));
-
-  if (seleccionados.length > 0) {
-    const { error: permError } = await db.from('permisos_usuario').insert(seleccionados);
-    if (permError) {
-      alert('Usuario creado, pero hubo un error en permisos: ' + permError.message);
-    }
-  }
-
-  msg.textContent = 'Usuario y permisos creados correctamente.';
-  event.target.reset();
-  await cargarListaUsuarios();
-}
-
-function cerrarPanelEditarUsuario() {
-  const panel = document.getElementById('panel-editar-usuario');
-  const msg = document.getElementById('msg-editar-usuario');
-  if (msg) msg.textContent = '';
-  if (panel) panel.style.display = 'none';
-}
-
-async function abrirEditarUsuario(usuarioId) {
-  const usr = _cacheUsuariosAdmin.find(u => String(u.id) === String(usuarioId));
-  if (!usr) return;
-
-  const panel = document.getElementById('panel-editar-usuario');
-  const infoAuditoria = document.getElementById('info-auditoria-usuario');
-  const msg = document.getElementById('msg-editar-usuario');
-  if (msg) msg.textContent = '';
-
-  document.getElementById('edit-usr-id').value = usr.id;
-  document.getElementById('edit-usr-nombre').value = usr.nombre || '';
-  document.getElementById('edit-usr-usuario').value = usr.usuario || '';
-  document.getElementById('edit-usr-clave').value = '';
-  document.getElementById('edit-usr-rol').value = usr.rol || 'vendedor';
-  document.getElementById('edit-usr-telefono').value = usr.telefono || '';
-  document.getElementById('edit-usr-correo').value = usr.correo || '';
-  document.getElementById('edit-usr-direccion').value = usr.direccion || '';
-  document.getElementById('edit-usr-estado').value = usr.activo ? 'true' : 'false';
-
-  const creadorTexto = usr._creadorResuelto || usr.creado_por_nombre || (usr.creado_por ? `ID #${usr.creado_por}` : 'No registrado');
-  const fechaCreacionTexto = formatearFechaHoraLocal(usr.creado_en);
-
-  if (infoAuditoria) {
-    infoAuditoria.innerHTML = `
-      <strong>Información de registro:</strong><br />
-      <span><strong>Creado por:</strong> ${escaparHTML(creadorTexto)}</span> &nbsp;|&nbsp;
-      <span><strong>Fecha de creación:</strong> ${escaparHTML(fechaCreacionTexto)}</span> &nbsp;|&nbsp;
-      <span><strong>ID:</strong> ${escaparHTML(usr.id)}</span>
-    `;
-  }
-
-  const checkboxes = Array.from(document.querySelectorAll('.chk-editar-permiso'));
-  checkboxes.forEach(chk => {
-    chk.checked = false;
-  });
-
-  const { data: permisosUsr } = await db
-    .from('permisos_usuario')
-    .select('clave_permiso, habilitado')
-    .eq('usuario_id', usr.id);
-
-  if (Array.isArray(permisosUsr)) {
-    const habilitados = new Set(
-      permisosUsr.filter(p => p.habilitado !== false).map(p => p.clave_permiso)
-    );
-    checkboxes.forEach(chk => {
-      chk.checked = habilitados.has(chk.value);
-    });
-  }
-
-  if (panel) {
-    panel.style.display = 'block';
-    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
-}
-
-async function guardarEdicionUsuario(event) {
-  event.preventDefault();
-  const msg = document.getElementById('msg-editar-usuario');
-  if (msg) msg.textContent = '';
-
-  const id = document.getElementById('edit-usr-id').value;
-  if (!id) return;
-
-  const payload = {
-    nombre: document.getElementById('edit-usr-nombre').value.trim(),
-    usuario: document.getElementById('edit-usr-usuario').value.trim(),
-    rol: document.getElementById('edit-usr-rol').value,
-    telefono: document.getElementById('edit-usr-telefono').value.trim() || null,
-    correo: document.getElementById('edit-usr-correo').value.trim() || null,
-    direccion: document.getElementById('edit-usr-direccion').value.trim() || null,
-    activo: document.getElementById('edit-usr-estado').value === 'true'
-  };
-
-  const nuevaClave = document.getElementById('edit-usr-clave').value.trim();
-  if (nuevaClave) {
-    payload.clave_hash = nuevaClave;
-  }
-
-  const { error } = await db
-    .from('usuarios')
-    .update(payload)
-    .eq('id', id);
-
-  if (error) {
-    alert('Error al actualizar usuario: ' + error.message);
-    return;
-  }
-
-  const seleccionados = Array.from(document.querySelectorAll('.chk-editar-permiso:checked')).map(chk => ({
-    usuario_id: isNaN(Number(id)) ? id : Number(id),
-    clave_permiso: chk.value,
-    habilitado: true
-  }));
-
-  const { error: delError } = await db
-    .from('permisos_usuario')
-    .delete()
-    .eq('usuario_id', id);
-
-  if (delError) {
-    alert('Usuario actualizado, pero hubo un error al limpiar permisos anteriores: ' + delError.message);
-  } else if (seleccionados.length > 0) {
-    const { error: insError } = await db
-      .from('permisos_usuario')
-      .insert(seleccionados);
-
-    if (insError) {
-      alert('Usuario actualizado, pero hubo un error al guardar los nuevos permisos: ' + insError.message);
-    }
-  }
-
-  if (msg) {
-    msg.textContent = 'Información y permisos del usuario actualizados correctamente.';
-  }
-
-  await cargarListaUsuarios();
-}
-
-async function cargarListaUsuarios() {
-  const tbody = document.getElementById('tabla-usuarios');
-  if (!tbody) return;
-
-  const { data, error } = await db
-    .from('usuarios')
-    .select('*')
-    .order('id', { ascending: true });
-
-  if (error) {
-    tbody.innerHTML = `<tr><td colspan="10">Error: ${escaparHTML(error.message)}</td></tr>`;
-    return;
-  }
-
-  if (!data || data.length === 0) {
-    _cacheUsuariosAdmin = [];
-    tbody.innerHTML = '<tr><td colspan="10">No hay usuarios registrados.</td></tr>';
-    return;
-  }
-
-  const mapaUsuariosPorId = new Map(data.map(u => [String(u.id), u]));
-
-  _cacheUsuariosAdmin = data.map(u => {
-    const creadorObj = u.creado_por ? mapaUsuariosPorId.get(String(u.creado_por)) : null;
-    const creadorResuelto =
-      u.creado_por_nombre ||
-      (creadorObj ? (creadorObj.nombre || creadorObj.usuario) : null) ||
-      (u.creado_por ? `ID #${u.creado_por}` : 'No registrado');
-
-    return {
-      ...u,
-      _creadorResuelto: creadorResuelto
-    };
-  });
-
-  tbody.innerHTML = _cacheUsuariosAdmin.map(u => {
-    const idEscapado = String(u.id).replace(/'/g, "\\'");
-    return `
-      <tr>
-        <td>${escaparHTML(u.nombre || '')}</td>
-        <td>${escaparHTML(u.usuario || '')}</td>
-        <td>${escaparHTML(u.rol || '')}</td>
-        <td>${escaparHTML(u.telefono || '—')}</td>
-        <td>${escaparHTML(u.correo || '—')}</td>
-        <td>${escaparHTML(u.direccion || '—')}</td>
-        <td>${escaparHTML(u._creadorResuelto)}</td>
-        <td>${escaparHTML(formatearFechaHoraLocal(u.creado_en))}</td>
-        <td>${u.activo ? 'Activo' : 'Inactivo'}</td>
-        <td>
-          <button type="button" onclick="abrirEditarUsuario('${idEscapado}')">
-            Editar
-          </button>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  if (typeof db !== 'undefined' && db && typeof db.channel === 'function') {
-    iniciarRealtimeAdmin();
-  }
-});
