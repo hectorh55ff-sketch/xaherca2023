@@ -125,6 +125,32 @@ function obtenerPlantillaSubpestanaCompras() {
       </div>
     </div>
 
+    <!-- VENTANA MODAL DEDICADA PARA VER FACTURAS POR VENCER / VENCIDAS -->
+    <div id="modal-cxp-facturas-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
+      <div class="card" style="width:100%; max-width:900px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:12px;">
+          <div>
+            <h4 id="titulo-modal-cxp-facturas" style="margin:0; font-size:18px;">Facturas por Pagar</h4>
+            <p id="subtitulo-modal-cxp-facturas" style="margin:4px 0 0; font-size:13px; color:#6b7280;">
+              Relación de facturas pendientes con el proveedor.
+            </p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn-accion-admin btn-primary-admin" onclick="imprimirReporteCxpActual()">
+              Imprimir
+            </button>
+            <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarModalCxpFacturas()">
+              Cerrar
+            </button>
+          </div>
+        </div>
+
+        <div id="contenido-modal-cxp-facturas" style="margin-top:14px;">
+          Cargando facturas...
+        </div>
+      </div>
+    </div>
+
     <!-- VENTANA MODAL DEDICADA PARA REGISTRAR COMPRA CON MÚLTIPLES SKU -->
     <div id="modal-compra-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
       <div class="card" style="width:100%; max-width:920px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
@@ -263,34 +289,122 @@ function obtenerPlantillaSubpestanaCompras() {
   `;
 }
 
-function abrirPestanaFacturasCxp(tipo) {
+function cerrarModalCxpFacturas() {
+  const overlay = document.getElementById('modal-cxp-facturas-overlay');
+  if (overlay) overlay.style.display = 'none';
+}
+
+function imprimirReporteCxpActual() {
+  const area = document.getElementById('area-impresion-cxp');
+  if (!area) return;
+
+  const ventana = window.open('', '_blank', 'width=920,height=720');
+  if (!ventana) {
+    alert('Permite las ventanas emergentes en tu navegador para imprimir el reporte.');
+    return;
+  }
+
+  ventana.document.write(`
+    <!DOCTYPE html>
+    <html lang="es">
+    <head>
+      <meta charset="UTF-8" />
+      <title>Reporte de Cuentas por Pagar</title>
+      <style>
+        body {
+          font-family: Arial, sans-serif;
+          margin: 24px;
+          color: #111827;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          margin-top: 12px;
+        }
+        th, td {
+          border-bottom: 1px solid #d1d5db;
+          padding: 8px;
+          text-align: left;
+          font-size: 13px;
+        }
+        th {
+          background: #f3f4f6;
+        }
+        @media print {
+          body { margin: 0; }
+        }
+      </style>
+    </head>
+    <body>
+      ${area.innerHTML}
+      <script>
+        window.onload = function () {
+          window.print();
+          window.onafterprint = function () { window.close(); };
+        };
+      <\/script>
+    </body>
+    </html>
+  `);
+  ventana.document.close();
+}
+
+async function abrirPestanaFacturasCxp(tipo) {
+  const overlay = document.getElementById('modal-cxp-facturas-overlay');
+  const contenedor = document.getElementById('contenido-modal-cxp-facturas');
+  const tituloModal = document.getElementById('titulo-modal-cxp-facturas');
+  const subtituloModal = document.getElementById('subtitulo-modal-cxp-facturas');
+  if (!overlay || !contenedor) return;
+
   const esVencidas = tipo === 'vencidas';
   const lista = esVencidas
     ? _cacheCuentasPorPagarCompras.vencidas
     : _cacheCuentasPorPagarCompras.porVencer;
   const hoyStr = _cacheCuentasPorPagarCompras.hoyStr || _obtenerFechaHoyLocalFallback();
 
-  const titulo = esVencidas
-    ? 'Facturas Vencidas por Pagar (Proveedores)'
-    : 'Facturas por Vencer (Proveedores)';
+  const tituloEncabezado = esVencidas
+    ? 'FACTURAS VENCIDAS'
+    : 'FACTURAS POR VENCER';
+
+  if (tituloModal) {
+    tituloModal.textContent = esVencidas
+      ? 'Detalle de Facturas Vencidas (Proveedores)'
+      : 'Detalle de Facturas por Vencer (Proveedores)';
+  }
+  if (subtituloModal) {
+    subtituloModal.textContent = esVencidas
+      ? 'Facturas con fecha de vencimiento superada a la fecha actual.'
+      : 'Facturas a crédito o abiertas pendientes de vencer.';
+  }
+
+  contenedor.innerHTML = '<p>Cargando información...</p>';
+  overlay.style.display = 'flex';
+
+  const { data: empresa } = await db
+    .from('config_empresa')
+    .select('*')
+    .eq('id', 1)
+    .maybeSingle();
 
   const totalUsd = lista.reduce((acc, item) => acc + Number(item.montoUsd || 0), 0);
   const totalBs = lista.reduce((acc, item) => acc + Number(item.montoBs || 0), 0);
 
   const filasHtml = lista.length > 0
     ? lista.map(item => {
-      const estadoDias = esVencidas
+      const detalleVenc = esVencidas
         ? `${Math.abs(item.diasRestantes)} día(s) vencida`
-        : (item.diasRestantes === 0 ? 'Vence hoy' : `Vence en ${item.diasRestantes} día(s)`);
+        : (item.diasRestantes === 0 ? 'Vence hoy' : `En ${item.diasRestantes} día(s)`);
 
       return `
         <tr>
-          <td>${_escapar(item.fechaCompra || '—')}</td>
           <td><strong>${_escapar(item.doc)}</strong></td>
           <td>${_escapar(item.proveedor)}</td>
           <td>${item.diasCredito > 0 ? `${item.diasCredito} días` : 'Contado'}</td>
+          <td>${_escapar(item.fechaCompra || '—')}</td>
           <td><strong>${_escapar(item.fechaVence || '—')}</strong></td>
-          <td>${_escapar(estadoDias)}</td>
+          <td>${_escapar(detalleVenc)}</td>
           <td>${_formatoUSD(item.montoUsd)}</td>
           <td>${_formatoBsLocal(item.montoBs)}</td>
         </tr>
@@ -298,97 +412,35 @@ function abrirPestanaFacturasCxp(tipo) {
     }).join('')
     : `<tr><td colspan="8">No hay ${esVencidas ? 'facturas vencidas' : 'facturas por vencer'} a la fecha (${_escapar(hoyStr)}).</td></tr>`;
 
-  const pestana = window.open('', '_blank');
-  if (!pestana) {
-    alert('Permite las ventanas emergentes en tu navegador para abrir el listado en una nueva pestaña.');
-    return;
-  }
-
-  pestana.document.write(`
-    <!DOCTYPE html>
-    <html lang="es">
-    <head>
-      <meta charset="UTF-8" />
-      <title>${_escapar(titulo)}</title>
-      <style>
-        body {
-          font-family: Arial, sans-serif;
-          margin: 24px;
-          color: #0f172a;
-          background: #f8fafc;
-        }
-        .cabecera {
-          background: #ffffff;
-          border: 1px solid #e2e8f0;
-          border-radius: 10px;
-          padding: 16px 20px;
-          margin-bottom: 16px;
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          gap: 12px;
-          flex-wrap: wrap;
-        }
-        .resumen {
-          display: flex;
-          gap: 16px;
-          flex-wrap: wrap;
-          font-size: 14px;
-        }
-        table {
-          width: 100%;
-          border-collapse: collapse;
-          background: #ffffff;
-          border-radius: 10px;
-          overflow: hidden;
-          box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
-        }
-        th, td {
-          padding: 10px 12px;
-          border-bottom: 1px solid #e5e7eb;
-          text-align: left;
-          font-size: 13px;
-        }
-        th {
-          background: #f1f5f9;
-          color: #334155;
-        }
-        .btn-print {
-          padding: 8px 14px;
-          border: none;
-          border-radius: 6px;
-          background: #2563eb;
-          color: #ffffff;
-          font-weight: 600;
-          cursor: pointer;
-        }
-        @media print {
-          .btn-print { display: none; }
-          body { background: #ffffff; margin: 0; }
-        }
-      </style>
-    </head>
-    <body>
-      <div class="cabecera">
+  contenedor.innerHTML = `
+    <div id="area-impresion-cxp" style="position:relative; background:#ffffff; color:#111827; padding:14px; border:1px solid #e5e7eb; border-radius:8px;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; border-bottom:2px solid #111827; padding-bottom:12px;">
         <div>
-          <h2 style="margin:0 0 4px;">${_escapar(titulo)}</h2>
-          <div style="font-size:13px; color:#64748b;">Corte a la fecha: ${_escapar(hoyStr)}</div>
+          <h3 style="margin:0; font-size:20px;">${_escapar((empresa && empresa.nombre_empresa) || 'Distribuidora')}</h3>
+          ${empresa && empresa.rif ? `<div style="font-size:13px; color:#374151;">RIF: ${_escapar(empresa.rif)}</div>` : ''}
+          ${empresa && empresa.telefonos ? `<div style="font-size:13px; color:#374151;">Teléfonos: ${_escapar(empresa.telefonos)}</div>` : ''}
+          ${empresa && empresa.direccion ? `<div style="font-size:12px; color:#6b7280;">${_escapar(empresa.direccion)}</div>` : ''}
         </div>
-        <div class="resumen">
-          <div><strong>Cantidad:</strong> ${lista.length}</div>
-          <div><strong>Total USD:</strong> ${_formatoUSD(totalUsd)}</div>
-          <div><strong>Total Bs.:</strong> ${_formatoBsLocal(totalBs)}</div>
-          <button type="button" class="btn-print" onclick="window.print()">Imprimir</button>
+        <div style="text-align:right;">
+          <div style="font-size:16px; font-weight:700;">${_escapar(tituloEncabezado)}</div>
+          <div style="font-size:13px;"><strong>Fecha de corte:</strong> ${_escapar(hoyStr)}</div>
+          <div style="font-size:13px;"><strong>Total facturas:</strong> ${lista.length}</div>
         </div>
       </div>
 
-      <table>
+      <div style="margin-top:12px; display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; background:#f9fafb; padding:10px 12px; border-radius:6px; border:1px solid #e5e7eb;">
+        <div><strong>Condición:</strong> ${esVencidas ? 'Vencidas por pagar' : 'Por vencer'}</div>
+        <div><strong>Facturas listadas:</strong> ${lista.length}</div>
+        <div><strong>Corte:</strong> ${_escapar(hoyStr)}</div>
+      </div>
+
+      <table style="margin-top:14px;">
         <thead>
           <tr>
-            <th>Fecha Compra</th>
             <th>Documento</th>
             <th>Proveedor</th>
             <th>Crédito</th>
+            <th>Fecha Compra</th>
             <th>Vencimiento</th>
             <th>Estado</th>
             <th>Monto USD</th>
@@ -399,10 +451,21 @@ function abrirPestanaFacturasCxp(tipo) {
           ${filasHtml}
         </tbody>
       </table>
-    </body>
-    </html>
-  `);
-  pestana.document.close();
+
+      <div style="margin-top:16px; display:flex; justify-content:flex-end;">
+        <div style="min-width:260px; background:#f9fafb; border:1px solid #d1d5db; border-radius:8px; padding:12px;">
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <span>Total USD:</span>
+            <strong>${_formatoUSD(totalUsd)}</strong>
+          </div>
+          <div style="display:flex; justify-content:space-between; font-size:15px;">
+            <span>Total Bs.:</span>
+            <strong>${_formatoBsLocal(totalBs)}</strong>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function _extraerDiasCreditoCompra(c) {
