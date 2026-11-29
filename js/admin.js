@@ -25,8 +25,8 @@ function inyectarEstilosBotonesAdmin() {
     .btn-accion-admin {
       border: none;
       border-radius: 8px;
-      padding: 6px 12px;
-      font-size: 0.84rem;
+      padding: 7px 14px;
+      font-size: 0.85rem;
       font-weight: 600;
       color: #ffffff;
       cursor: pointer;
@@ -48,10 +48,14 @@ function inyectarEstilosBotonesAdmin() {
       cursor: not-allowed;
       box-shadow: none;
     }
+    .btn-primary-admin {
+      background-color: #1d4ed8;
+    }
     .btn-editar-usr {
       background-color: #b45309;
     }
-    .btn-desactivar-usr {
+    .btn-desactivar-usr,
+    .btn-secundario-admin {
       background-color: #475569;
     }
     .btn-activar-usr {
@@ -254,7 +258,7 @@ async function cargarModuloAdmin() {
             </div>
           </div>
 
-          <button type="submit" class="primary">Guardar Empresa</button>
+          <button type="submit" class="btn-accion-admin btn-primary-admin">Guardar Empresa</button>
           <div id="msg-empresa" class="ok-msg"></div>
         </form>
       </div>
@@ -272,7 +276,7 @@ async function cargarModuloAdmin() {
               <input id="tasa-valor" type="number" step="0.0001" min="0.0001" required />
             </div>
           </div>
-          <button type="submit" class="primary">Guardar Tasa</button>
+          <button type="submit" class="btn-accion-admin btn-primary-admin">Guardar Tasa</button>
           <div id="msg-tasa" class="ok-msg"></div>
         </form>
 
@@ -353,14 +357,14 @@ async function cargarModuloAdmin() {
           <label>Permisos habilitados</label>
           <div class="grid">${checksPermisos}</div>
 
-          <button type="submit" class="primary">Crear Usuario</button>
+          <button type="submit" class="btn-accion-admin btn-primary-admin">Crear Usuario</button>
           <div id="msg-usuario" class="ok-msg"></div>
         </form>
 
         <div id="panel-editar-usuario" class="card" style="display:none; margin-top:20px; background:#f9fafb; border:1px solid #cbd5e1; box-shadow:none;">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
             <h4 style="margin:0;">Detalle y Edición de Usuario</h4>
-            <button type="button" class="btn-accion-admin btn-desactivar-usr" onclick="cerrarPanelEditarUsuario()">Cerrar</button>
+            <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarPanelEditarUsuario()">Cerrar</button>
           </div>
 
           <div id="info-auditoria-usuario" style="padding:10px 12px; background:#ffffff; border:1px solid #e5e7eb; border-radius:6px; margin-bottom:14px; font-size:0.92em;"></div>
@@ -414,8 +418,8 @@ async function cargarModuloAdmin() {
             <div class="grid">${checksEditarPermisos}</div>
 
             <div style="margin-top:12px; display:flex; gap:10px;">
-              <button type="submit" class="primary">Guardar Cambios</button>
-              <button type="button" class="btn-accion-admin btn-desactivar-usr" onclick="cerrarPanelEditarUsuario()">Cancelar</button>
+              <button type="submit" class="btn-accion-admin btn-primary-admin">Guardar Cambios</button>
+              <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="cerrarPanelEditarUsuario()">Cancelar</button>
             </div>
             <div id="msg-editar-usuario" class="ok-msg"></div>
           </form>
