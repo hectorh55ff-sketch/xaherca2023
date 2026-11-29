@@ -115,15 +115,47 @@ async function _obtenerUsuarioActualNombre() {
   return 'Administrador';
 }
 
+function _obtenerHoraActualTexto() {
+  const ahora = new Date();
+  const hh = String(ahora.getHours()).padStart(2, '0');
+  const min = String(ahora.getMinutes()).padStart(2, '0');
+  const ss = String(ahora.getSeconds()).padStart(2, '0');
+  return `${hh}:${min}:${ss}`;
+}
+
 function _obtenerFechaHoraActualTexto() {
   const ahora = new Date();
   const yyyy = ahora.getFullYear();
   const mm = String(ahora.getMonth() + 1).padStart(2, '0');
   const dd = String(ahora.getDate()).padStart(2, '0');
-  const hh = String(ahora.getHours()).padStart(2, '0');
-  const min = String(ahora.getMinutes()).padStart(2, '0');
-  const ss = String(ahora.getSeconds()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`;
+  return `${yyyy}-${mm}-${dd} ${_obtenerHoraActualTexto()}`;
+}
+
+function _extraerMetaCreacion(c) {
+  let usuario = c?.creada_por_nombre || c?.usuario_nombre || '';
+  let hora = c?.hora_compra || '';
+
+  const notas = String(c?.notas || '');
+  const match = notas.match(/\[CREADA(?:\s+por\s+([^\]|]+))?(?:\s*\|\s*([^\]]+))?\]/i);
+  if (match) {
+    if (!usuario && match[1]) usuario = match[1].trim();
+    if (!hora && match[2]) hora = match[2].trim();
+  }
+
+  if (!hora && c?.created_at) {
+    const dt = new Date(c.created_at);
+    if (!Number.isNaN(dt.getTime())) {
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const min = String(dt.getMinutes()).padStart(2, '0');
+      const ss = String(dt.getSeconds()).padStart(2, '0');
+      hora = `${hh}:${min}:${ss}`;
+    }
+  }
+
+  return {
+    hora: hora || '',
+    usuario: usuario || ''
+  };
 }
 
 function _extraerMetaEliminacion(c) {
@@ -450,7 +482,7 @@ async function cargarModuloProductos() {
       </div>
     </div>
 
-    <!-- COMPRAS (HISTÓRICO, FILTROS Y BOTÓN PARA ABRIR MODAL MULTI-SKU) -->
+    <!-- COMPRAS (HISTÓRICO, FILTROS COMPACTOS EN UNA LÍNEA Y BOTÓN PARA ABRIR MODAL MULTI-SKU) -->
     <div class="card" style="box-shadow:none; border:1px solid #e5e7eb;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
         <h4 style="margin:0;">Registro de Compras (Entrada de Inventario)</h4>
@@ -460,37 +492,39 @@ async function cargarModuloProductos() {
       </div>
       <div id="msg-compra" class="ok-msg"></div>
 
-      <!-- FILTROS DE COMPRAS -->
-      <div style="margin-top:12px; padding:12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
-        <div class="grid">
-          <div>
-            <label for="filtro-compra-desde">Fecha Desde</label>
-            <input id="filtro-compra-desde" type="date" onchange="cargarCompras()" />
+      <!-- FILTROS DE COMPRAS EN UNA SOLA LÍNEA -->
+      <div style="margin-top:10px; padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;">
+        <div style="display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap;">
+          <div style="flex:0 0 132px; min-width:120px;">
+            <label for="filtro-compra-desde" style="font-size:11.5px; margin-bottom:2px; display:block;">Fecha Desde</label>
+            <input id="filtro-compra-desde" type="date" onchange="cargarCompras()" style="padding:5px 7px; font-size:12px; height:31px; width:100%; box-sizing:border-box;" />
           </div>
-          <div>
-            <label for="filtro-compra-hasta">Fecha Hasta</label>
-            <input id="filtro-compra-hasta" type="date" onchange="cargarCompras()" />
+          <div style="flex:0 0 132px; min-width:120px;">
+            <label for="filtro-compra-hasta" style="font-size:11.5px; margin-bottom:2px; display:block;">Fecha Hasta</label>
+            <input id="filtro-compra-hasta" type="date" onchange="cargarCompras()" style="padding:5px 7px; font-size:12px; height:31px; width:100%; box-sizing:border-box;" />
           </div>
-          <div>
-            <label for="filtro-compra-doc">Nro. Documento</label>
-            <input id="filtro-compra-doc" type="text" placeholder="Ej: 0001" oninput="cargarCompras()" />
+          <div style="flex:0 0 112px; min-width:96px;">
+            <label for="filtro-compra-doc" style="font-size:11.5px; margin-bottom:2px; display:block;">Nro. Documento</label>
+            <input id="filtro-compra-doc" type="text" placeholder="Ej: 0001" oninput="cargarCompras()" style="padding:5px 7px; font-size:12px; height:31px; width:100%; box-sizing:border-box;" />
           </div>
-          <div>
-            <label for="filtro-compra-proveedor">Proveedor</label>
-            <input id="filtro-compra-proveedor" type="text" placeholder="Ej: Polar" oninput="cargarCompras()" />
+          <div style="flex:0 0 135px; min-width:110px;">
+            <label for="filtro-compra-proveedor" style="font-size:11.5px; margin-bottom:2px; display:block;">Proveedor</label>
+            <input id="filtro-compra-proveedor" type="text" placeholder="Ej: Polar" oninput="cargarCompras()" style="padding:5px 7px; font-size:12px; height:31px; width:100%; box-sizing:border-box;" />
           </div>
-          <div>
-            <label for="filtro-compra-producto">Producto / SKU</label>
-            <select id="filtro-compra-producto" onchange="cargarCompras()">
+          <div style="flex:1 1 160px; min-width:140px;">
+            <label for="filtro-compra-producto" style="font-size:11.5px; margin-bottom:2px; display:block;">Producto / SKU</label>
+            <select id="filtro-compra-producto" onchange="cargarCompras()" style="padding:5px 7px; font-size:12px; height:31px; width:100%; box-sizing:border-box;">
               <option value="">Todos los productos</option>
             </select>
           </div>
+          <div style="flex:0 0 auto;">
+            <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="limpiarFiltrosCompras()" style="padding:5px 10px; font-size:12px; height:31px; white-space:nowrap;">
+              Limpiar Filtros
+            </button>
+          </div>
         </div>
-        <div style="margin-top:10px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-          <small id="info-resumen-compras" style="color:#475569;">Mostrando las últimas 5 compras</small>
-          <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="limpiarFiltrosCompras()">
-            Limpiar Filtros
-          </button>
+        <div style="margin-top:6px;">
+          <small id="info-resumen-compras" style="color:#64748b; font-size:11.5px;">Mostrando las últimas 5 compras</small>
         </div>
       </div>
 
@@ -1385,7 +1419,7 @@ async function registrarCompraProducto(event) {
   const fecha = document.getElementById('compra-fecha')?.value || obtenerFechaHoyLocal();
   const proveedor = document.getElementById('compra-proveedor')?.value.trim();
   const docNum = document.getElementById('compra-doc')?.value.trim() || null;
-  const notas = document.getElementById('compra-notas')?.value.trim() || null;
+  const notasBase = document.getElementById('compra-notas')?.value.trim() || '';
 
   if (!proveedor) {
     alert('Ingresa el nombre del proveedor.');
@@ -1408,6 +1442,11 @@ async function registrarCompraProducto(event) {
     }
   }
 
+  const usuarioCreador = await _obtenerUsuarioActualNombre();
+  const horaRegistro = _obtenerHoraActualTexto();
+  const marcaCreacion = `[CREADA por ${usuarioCreador} | ${horaRegistro}]`;
+  const notasFinales = notasBase ? `${notasBase} ${marcaCreacion}` : marcaCreacion;
+
   const totalUsd = _itemsCompraBorrador.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
   const totalBs = totalUsd * tasa;
 
@@ -1420,7 +1459,7 @@ async function registrarCompraProducto(event) {
       tasa_cambio: tasa,
       total_usd: Number(totalUsd.toFixed(4)),
       total_ves: Number(totalBs.toFixed(4)),
-      notas,
+      notas: notasFinales,
       creado_por: typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null
     })
     .select('id')
@@ -1601,6 +1640,7 @@ async function verFacturaCompra(compraId) {
     : '<tr><td colspan="7">No hay ítems detallados registrados para esta compra.</td></tr>';
 
   const notasLimpias = String(compra.notas || '')
+    .replace(/\s*\[CREADA[^\]]*\]/gi, '')
     .replace(/(?:\s*\[ANULADA\])+/gi, '')
     .replace(/\s*\[ELIMINADA[^\]]*\]/gi, '')
     .trim();
@@ -1932,15 +1972,25 @@ async function cargarCompras() {
     const idEsc = String(c.id).replace(/'/g, "\\'");
     const anulada = _esCompraAnulada(c);
     const metaElim = anulada ? _extraerMetaEliminacion(c) : null;
+    const metaCreacion = _extraerMetaCreacion(c);
 
     const estiloFila = anulada
       ? 'style="background:#f1f5f9; color:#94a3b8; opacity:0.82;"'
       : '';
     const estiloTexto = anulada ? 'text-decoration:line-through; color:#94a3b8;' : '';
+    const colorSubMeta = anulada ? '#cbd5e1' : '#94a3b8';
+
+    const partesSubMeta = [metaCreacion.hora, metaCreacion.usuario].filter(Boolean).join(' · ');
 
     return `
       <tr ${estiloFila} aria-disabled="${anulada ? 'true' : 'false'}">
-        <td style="${estiloTexto}">${_escapar(c.fecha_compra)}</td>
+        <td>
+          <span style="${estiloTexto}">${_escapar(c.fecha_compra)}</span>
+          ${partesSubMeta
+            ? `<br /><small style="font-size:10.5px; line-height:1.2; color:${colorSubMeta};">${_escapar(partesSubMeta)}</small>`
+            : ''
+          }
+        </td>
         <td style="${estiloTexto}">${_escapar(c.numero_documento || '—')}</td>
         <td>
           <span style="${estiloTexto}">${_escapar(c.proveedor)}</span>
