@@ -121,11 +121,14 @@ function obtenerPlantillaSubpestanaSku() {
       .sku-compact-card { box-shadow:none; border:1px solid #e5e7eb; padding:14px 16px; }
       .sku-header-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
       .sku-actions-row { display:flex; gap:7px; flex-wrap:wrap; align-items:center; }
-      .sku-tops-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:12px; margin-bottom:14px; }
+      .sku-tops-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:12px; margin-bottom:14px; }
       .sku-top-box { background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; }
-      .sku-top-title { margin:0 0 8px; font-size:13px; font-weight:700; color:#0f172a; display:flex; justify-content:space-between; align-items:center; }
+      .sku-valor-box { background:linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color:#ffffff; border:1px solid #0f172a; border-radius:10px; padding:10px 12px; display:flex; flex-direction:column; justify-content:space-between; }
+      .sku-valor-monto { font-size:21px; font-weight:800; color:#38bdf8; line-height:1.2; margin:4px 0; }
+      .sku-valor-sub { font-size:11px; color:#cbd5e1; line-height:1.35; }
+      .sku-top-title { margin:0 0 8px; font-size:12.5px; font-weight:700; color:#0f172a; display:flex; justify-content:space-between; align-items:center; }
       .sku-top-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:5px; }
-      .sku-top-item { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; padding:4px 7px; background:#ffffff; border:1px solid #e5e7eb; border-radius:6px; }
+      .sku-top-item { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11.5px; padding:4px 7px; background:#ffffff; border:1px solid #e5e7eb; border-radius:6px; }
       .sku-filtros-bar { display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap; padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:12px; }
       .sku-filtros-bar label { font-size:11px; margin-bottom:2px; display:block; color:#475569; }
       .sku-filtros-bar input, .sku-filtros-bar select { padding:5px 8px; font-size:12px; height:31px; }
@@ -136,6 +139,7 @@ function obtenerPlantillaSubpestanaSku() {
       .sku-thumb-empty { width:34px; height:34px; border-radius:6px; border:1px dashed #cbd5e1; background:#f8fafc; display:inline-flex; align-items:center; justify-content:center; font-size:10px; color:#94a3b8; flex-shrink:0; }
       .sku-badge-cat { display:inline-block; font-size:10.5px; padding:1px 6px; border-radius:999px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; font-weight:600; }
       .sku-mini-line { font-size:11px; color:#64748b; display:block; margin-top:1px; }
+      .sku-costo-total-line { font-size:10.5px; color:#0f766e; font-weight:700; display:block; margin-top:1px; }
       .sku-btn-sm { padding:4px 8px !important; font-size:11px !important; line-height:1.2 !important; white-space:nowrap !important; }
       .sku-row-actions { display:inline-flex; align-items:center; gap:4px; flex-wrap:nowrap; white-space:nowrap; }
       .sku-row-actions .btn-accion-admin {
@@ -156,11 +160,11 @@ function obtenerPlantillaSubpestanaSku() {
       <div class="sku-header-bar">
         <div>
           <h4 style="margin:0; font-size:16px;">Catálogo de Productos y Precios (SKU)</h4>
-          <small style="color:#64748b; font-size:11.5px;">Consulta directa a SQL · Categorías, imagen de referencia, tops y listas PDF</small>
+          <small style="color:#64748b; font-size:11.5px;">Consulta directa a SQL · Categorías, imagen de referencia, tops, valoración y listas PDF</small>
         </div>
         <div class="sku-actions-row">
-          <button type="button" class="btn-accion-admin btn-secundario-admin sku-btn-sm" onclick="abrirModalCategoriaSku()">
-            + Crear Categoría
+          <button type="button" class="btn-accion-admin btn-secundario-admin sku-btn-sm" onclick="abrirModalGestionCategoriasSku()">
+            Categorías
           </button>
           <button type="button" class="btn-accion-admin btn-secundario-admin sku-btn-sm" onclick="abrirModalListaPreciosPdf()">
             Lista Precios PDF
@@ -173,8 +177,17 @@ function obtenerPlantillaSubpestanaSku() {
 
       <div id="msg-producto" class="ok-msg"></div>
 
-      <!-- TOP 3 MÁS VENDIDOS Y TOP 10 EN 0 DE INVENTARIO (100% SQL) -->
+      <!-- RESUMEN VALORACIÓN INVENTARIO + TOP 3 MÁS VENDIDOS + TOP 10 EN 0 (100% SQL) -->
       <div class="sku-tops-grid">
+        <div class="sku-valor-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; font-weight:700;">
+            <span>Total $ en Inventario Disponible</span>
+            <span style="font-size:10px; background:rgba(56,189,248,0.2); color:#7dd3fc; padding:1px 6px; border-radius:999px;">Costo × Stock</span>
+          </div>
+          <div id="sku-total-inventario-usd" class="sku-valor-monto">$0.00</div>
+          <div id="sku-resumen-inventario-meta" class="sku-valor-sub">Calculando desde SQL...</div>
+        </div>
+
         <div class="sku-top-box">
           <div class="sku-top-title">
             <span>Top 3 Productos Más Vendidos</span>
@@ -248,7 +261,7 @@ function obtenerPlantillaSubpestanaSku() {
               <th>Producto / Categoría</th>
               <th>Retornable</th>
               <th>Precios USD (N/M/D)</th>
-              <th>Costo</th>
+              <th>Costo / Total $</th>
               <th>Precio Bs.</th>
               <th>Stock / Empaque</th>
               <th>Estado</th>
@@ -262,31 +275,52 @@ function obtenerPlantillaSubpestanaSku() {
       </div>
     </div>
 
-    <!-- MODAL CREAR CATEGORÍA EN SQL -->
+    <!-- MODAL GESTIONAR CATEGORÍAS (VER, CREAR, EDITAR, ELIMINAR EN SQL) -->
     <div id="modal-categoria-sku-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
-      <div class="card" style="width:100%; max-width:480px; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+      <div class="card" style="width:100%; max-width:640px; max-height:90vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:10px;">
           <div>
-            <h4 style="margin:0; font-size:16px;">Crear Nueva Categoría de Productos</h4>
-            <p style="margin:3px 0 0; font-size:12px; color:#64748b;">Se guarda directamente en SQL (categorias_producto).</p>
+            <h4 id="titulo-modal-categoria-sku" style="margin:0; font-size:16px;">Categorías de Productos</h4>
+            <p style="margin:3px 0 0; font-size:12px; color:#64748b;">Crea, edita o elimina categorías directamente en SQL (categorias_producto).</p>
           </div>
           <button type="button" class="btn-accion-admin btn-secundario-admin sku-btn-sm" onclick="cerrarModalCategoriaSku()">Cerrar</button>
         </div>
 
-        <form onsubmit="guardarCategoriaSkuSql(event)" style="margin-top:12px;">
-          <div style="margin-bottom:10px;">
-            <label for="cat-sku-nombre">Nombre de la Categoría *</label>
-            <input id="cat-sku-nombre" type="text" placeholder="Ej: Bebidas, Maltas, Licores, Alimentos" required />
+        <form onsubmit="guardarCategoriaSkuSql(event)" style="margin-top:12px; padding-bottom:12px; border-bottom:1px solid #e5e7eb;">
+          <input id="cat-sku-id" type="hidden" value="" />
+          <div class="grid" style="margin-bottom:0;">
+            <div>
+              <label for="cat-sku-nombre">Nombre de la Categoría *</label>
+              <input id="cat-sku-nombre" type="text" placeholder="Ej: Bebidas, Maltas, Licores..." required />
+            </div>
+            <div>
+              <label for="cat-sku-desc">Descripción (Opcional)</label>
+              <input id="cat-sku-desc" type="text" placeholder="Ej: Línea de consumo masivo" />
+            </div>
           </div>
-          <div>
-            <label for="cat-sku-desc">Descripción (Opcional)</label>
-            <input id="cat-sku-desc" type="text" placeholder="Ej: Línea de consumo masivo" />
-          </div>
-          <div style="margin-top:16px; display:flex; justify-content:flex-end; gap:8px;">
-            <button type="button" class="btn-accion-admin btn-secundario-admin sku-btn-sm" onclick="cerrarModalCategoriaSku()">Cancelar</button>
-            <button type="submit" class="btn-accion-admin btn-activar-usr sku-btn-sm">Guardar Categoría</button>
+          <div style="margin-top:10px; display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" id="btn-cancelar-edicion-cat" class="btn-accion-admin btn-secundario-admin sku-btn-sm" style="display:none;" onclick="cancelarEdicionCategoriaSku()">Cancelar Edición</button>
+            <button type="submit" id="btn-guardar-categoria-sku" class="btn-accion-admin btn-activar-usr sku-btn-sm">+ Crear Categoría</button>
           </div>
         </form>
+
+        <div style="margin-top:12px;">
+          <div style="font-size:12px; font-weight:700; color:#0f172a; margin-bottom:8px;">Categorías Creadas en SQL</div>
+          <div style="overflow-x:auto;">
+            <table class="sku-table">
+              <thead>
+                <tr>
+                  <th>Categoría</th>
+                  <th>Descripción</th>
+                  <th style="white-space:nowrap;">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="tabla-categorias-sku-lista">
+                <tr><td colspan="3">Cargando categorías...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -359,7 +393,7 @@ function obtenerPlantillaSubpestanaSku() {
                 <select id="prod-categoria" style="flex:1;">
                   <option value="">Sin categoría</option>
                 </select>
-                <button type="button" class="btn-accion-admin btn-secundario-admin sku-btn-sm" style="white-space:nowrap;" onclick="abrirModalCategoriaSku()">+ Cat.</button>
+                <button type="button" class="btn-accion-admin btn-secundario-admin sku-btn-sm" style="white-space:nowrap;" onclick="abrirModalGestionCategoriasSku()">Cat.</button>
               </div>
             </div>
             <div>
@@ -494,29 +528,151 @@ async function _poblarSelectsCategoriasSku(categoriasSql = null) {
   }
 }
 
-function abrirModalCategoriaSku() {
-  const overlay = document.getElementById('modal-categoria-sku-overlay');
-  if (!overlay) return;
+function cancelarEdicionCategoriaSku() {
+  document.getElementById('cat-sku-id').value = '';
   document.getElementById('cat-sku-nombre').value = '';
   document.getElementById('cat-sku-desc').value = '';
+  document.getElementById('titulo-modal-categoria-sku').textContent = 'Categorías de Productos';
+  document.getElementById('btn-guardar-categoria-sku').textContent = '+ Crear Categoría';
+  document.getElementById('btn-cancelar-edicion-cat').style.display = 'none';
+}
+
+async function _renderizarTablaCategoriasSkuSql() {
+  const tbody = document.getElementById('tabla-categorias-sku-lista');
+  if (!tbody) return;
+
+  const lista = await _cargarCategoriasSkuSql();
+  if (lista.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="3">No hay categorías creadas en SQL todavía.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = lista.map(c => {
+    const idEsc = String(c.id).replace(/'/g, "\\'");
+    return `
+      <tr>
+        <td><strong>${_escaparHtmlSku(c.nombre || '')}</strong></td>
+        <td><span style="color:#64748b; font-size:11.5px;">${_escaparHtmlSku(c.descripcion || '—')}</span></td>
+        <td style="white-space:nowrap;">
+          <div class="sku-row-actions">
+            <button type="button" class="btn-accion-admin btn-editar-usr" onclick="editarCategoriaSkuSql('${idEsc}')">Editar</button>
+            <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarCategoriaSkuSql('${idEsc}')">Borrar</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function abrirModalGestionCategoriasSku() {
+  const overlay = document.getElementById('modal-categoria-sku-overlay');
+  if (!overlay) return;
+  cancelarEdicionCategoriaSku();
   overlay.style.display = 'flex';
+  await _renderizarTablaCategoriasSkuSql();
   document.getElementById('cat-sku-nombre').focus();
+}
+
+function abrirModalCategoriaSku() {
+  return abrirModalGestionCategoriasSku();
 }
 
 function cerrarModalCategoriaSku() {
   const overlay = document.getElementById('modal-categoria-sku-overlay');
   if (overlay) overlay.style.display = 'none';
+  cancelarEdicionCategoriaSku();
+}
+
+async function editarCategoriaSkuSql(id) {
+  const { data: cat, error } = await db
+    .from('categorias_producto')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (error || !cat) {
+    alert('No se pudo cargar la categoría desde SQL.');
+    return;
+  }
+
+  document.getElementById('cat-sku-id').value = cat.id;
+  document.getElementById('cat-sku-nombre').value = cat.nombre || '';
+  document.getElementById('cat-sku-desc').value = cat.descripcion || '';
+  document.getElementById('titulo-modal-categoria-sku').textContent = `Editar Categoría: ${cat.nombre || ''}`;
+  document.getElementById('btn-guardar-categoria-sku').textContent = 'Guardar Cambios';
+  document.getElementById('btn-cancelar-edicion-cat').style.display = 'inline-flex';
+  document.getElementById('cat-sku-nombre').focus();
+}
+
+async function eliminarCategoriaSkuSql(id) {
+  const { data: cat, error: errRead } = await db
+    .from('categorias_producto')
+    .select('id, nombre')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (errRead || !cat) return;
+  if (!confirm(`¿Eliminar la categoría "${cat.nombre}"? Los productos asociados quedarán sin categoría asignada.`)) return;
+
+  await db.from('productos').update({ categoria_id: null, categoria_nombre: null }).eq('categoria_id', cat.id);
+
+  const { error } = await db.from('categorias_producto').delete().eq('id', cat.id);
+  if (error) {
+    alert('Error al eliminar categoría en SQL: ' + error.message);
+    return;
+  }
+
+  await Promise.all([
+    _renderizarTablaCategoriasSkuSql(),
+    _poblarSelectsCategoriasSku(),
+    cargarProductos()
+  ]);
 }
 
 async function guardarCategoriaSkuSql(event) {
   event.preventDefault();
+  const id = document.getElementById('cat-sku-id').value;
   const nombre = document.getElementById('cat-sku-nombre').value.trim();
   const descripcion = document.getElementById('cat-sku-desc').value.trim() || null;
   const msg = document.getElementById('msg-producto');
 
   if (!nombre) return;
 
-  const intentos = [
+  if (id) {
+    const intentosUpdate = [
+      { nombre, descripcion },
+      { nombre }
+    ];
+
+    let okUpdate = false;
+    let ultimoError = null;
+    for (const payload of intentosUpdate) {
+      const res = await db.from('categorias_producto').update(payload).eq('id', id);
+      if (!res.error) {
+        okUpdate = true;
+        ultimoError = null;
+        break;
+      }
+      ultimoError = res.error;
+    }
+
+    if (!okUpdate) {
+      alert('Error al actualizar categoría en SQL: ' + (ultimoError?.message || 'Error desconocido'));
+      return;
+    }
+
+    await db.from('productos').update({ categoria_nombre: nombre }).eq('categoria_id', id);
+    if (msg) msg.textContent = `Categoría "${nombre}" actualizada en SQL.`;
+    cancelarEdicionCategoriaSku();
+    await Promise.all([
+      _renderizarTablaCategoriasSkuSql(),
+      _poblarSelectsCategoriasSku(),
+      cargarProductos()
+    ]);
+    return;
+  }
+
+  const intentosInsert = [
     { nombre, descripcion, activa: true },
     { nombre, descripcion, activo: true },
     { nombre, descripcion },
@@ -526,7 +682,7 @@ async function guardarCategoriaSkuSql(event) {
   let creada = null;
   let ultimoError = null;
 
-  for (const payload of intentos) {
+  for (const payload of intentosInsert) {
     const res = await db
       .from('categorias_producto')
       .insert(payload)
@@ -551,7 +707,8 @@ async function guardarCategoriaSkuSql(event) {
   if (selModal && creada?.id) selModal.value = String(creada.id);
 
   if (msg) msg.textContent = `Categoría "${nombre}" creada en SQL.`;
-  cerrarModalCategoriaSku();
+  cancelarEdicionCategoriaSku();
+  await _renderizarTablaCategoriasSkuSql();
 }
 
 async function previsualizarImagenSku(event) {
@@ -844,7 +1001,33 @@ async function eliminarProducto(id) {
   }
 }
 
+function _actualizarValoracionInventarioSql(productosLista) {
+  const elMonto = document.getElementById('sku-total-inventario-usd');
+  const elMeta = document.getElementById('sku-resumen-inventario-meta');
+  if (!elMonto || !elMeta) return;
+
+  const lista = productosLista || [];
+  let totalCostoUsd = 0;
+  let totalUnidades = 0;
+  let skusConStock = 0;
+
+  for (const p of lista) {
+    const stockNum = Number(p.stock || 0);
+    const costoNum = Number(p.costo_usd || 0);
+    if (stockNum > 0) {
+      totalUnidades += stockNum;
+      totalCostoUsd += stockNum * costoNum;
+      skusConStock += 1;
+    }
+  }
+
+  elMonto.textContent = _formatearUsdSku(totalCostoUsd);
+  elMeta.textContent = `${skusConStock} SKU con existencia · ${totalUnidades.toLocaleString('es-VE')} und. en total`;
+}
+
 async function _cargarTopsSkuSql(productosLista) {
+  _actualizarValoracionInventarioSql(productosLista);
+
   const ulTop3 = document.getElementById('top-3-mas-vendidos');
   const ulTop10Cero = document.getElementById('top-10-cero-inventario');
   if (!ulTop3 || !ulTop10Cero) return;
@@ -994,6 +1177,8 @@ async function aplicarFiltrosSkuLocal() {
     const { tipoEmpaque, unidadesPorCaja } = _obtenerEmpaqueLocal(p);
     const empaqueTexto = unidadesPorCaja > 1 ? `${tipoEmpaque} (${unidadesPorCaja} und)` : `${tipoEmpaque}`;
     const stockNum = Number(p.stock || 0);
+    const costoUnitNum = Number(p.costo_usd || 0);
+    const totalCostoSkuUsd = stockNum * costoUnitNum;
 
     return `
       <tr>
@@ -1012,7 +1197,10 @@ async function aplicarFiltrosSkuLocal() {
         </td>
         <td><span style="font-size:11.5px;">${_escaparHtmlSku(envaseTexto)}</span></td>
         <td><span style="font-size:11.5px;">${_escaparHtmlSku(preciosLineas)}</span></td>
-        <td>${_formatearUsdSku(p.costo_usd)}</td>
+        <td>
+          <span>${_formatearUsdSku(costoUnitNum)}</span>
+          <span class="sku-costo-total-line">Total: ${_formatearUsdSku(totalCostoSkuUsd)}</span>
+        </td>
         <td>${_escaparHtmlSku(precioBsTexto)}</td>
         <td>
           <strong style="color:${stockNum <= 0 ? '#dc2626' : '#0f172a'};">${stockNum} und.</strong>
