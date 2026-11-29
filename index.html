@@ -127,4 +127,16 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="js/config
+  <script src="js/config.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/admin.js"></script>
+
+  <script>
+    function mostrarSeccion(idSeccion) {
+      document.querySelectorAll('.seccion').forEach(sec => sec.classList.remove('activa'));
+      const objetivo = document.getElementById(idSeccion);
+      if (objetivo) objetivo.classList.add('activa');
+    }
+  </script>
+</body>
+</html>
