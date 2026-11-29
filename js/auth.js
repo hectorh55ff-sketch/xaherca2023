@@ -34,6 +34,7 @@ async function iniciarSesion(event) {
     .eq('usuario', usuarioInput)
     .eq('activo', true)
     .maybeSingle();
+  console.log('Login debug:', { usuarioInput, claveInput, user, error });
 
   if (error || !user || user.clave_hash !== claveInput) {
     msgError.textContent = 'Usuario o contraseña incorrectos.';
