@@ -30,6 +30,11 @@ function _escapar(txt) {
     .replace(/'/g, '&#39;');
 }
 
+function _esUuidValido(valor) {
+  return typeof valor === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(valor.trim());
+}
+
 function _obtenerSkuProducto(p) {
   if (!p) return '';
   return p.codigo_sku || p.sku || '';
@@ -289,7 +294,9 @@ async function _cargarBorradorCompraSql() {
 }
 
 async function _guardarItemBorradorSql(item) {
-  const userId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
+  const rawUserId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
+  const userId = _esUuidValido(rawUserId) ? rawUserId.trim() : null;
+
   const { error } = await db
     .from('compra_items_borrador')
     .insert({ ...item, creado_por: userId });
@@ -400,13 +407,12 @@ async function _actualizarPanelResumenCompras(comprasActivas) {
   const hoyStr = typeof obtenerFechaHoyLocal === 'function'
     ? obtenerFechaHoyLocal()
     : _obtenerFechaHoyLocalFallback();
-  const prefijoMes = hoyStr.slice(0, 7); // YYYY-MM
+  const prefijoMes = hoyStr.slice(0, 7);
 
   if (etiquetaMes) {
     etiquetaMes.textContent = `Mes: ${prefijoMes}`;
   }
 
-  // 1) Cuentas por pagar y facturas vencidas (compras activas no pagadas)
   const pendientes = (comprasActivas || []).filter(c => !_estaPagadaCompra(c));
   let totalPendienteUsd = 0;
   let totalPendienteBs = 0;
@@ -509,7 +515,6 @@ async function _actualizarPanelResumenCompras(comprasActivas) {
     `;
   }
 
-  // 2) Top 3 productos más comprados en el mes actual
   if (!cuerpoTop3) return;
 
   const comprasMes = (comprasActivas || []).filter(c => String(c.fecha_compra || '').startsWith(prefijoMes));
@@ -1871,7 +1876,8 @@ async function registrarCompraProducto(event) {
 
   const totalUsd = itemsBorradorSql.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
   const totalBs = totalUsd * tasa;
-  const creadoPorId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
+  const rawUserId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
+  const creadoPorId = _esUuidValido(rawUserId) ? rawUserId.trim() : null;
 
   const payloadCompra = {
     numero_documento: docNum,
@@ -2403,7 +2409,6 @@ async function cargarCompras() {
   const resumenEl = document.getElementById('info-resumen-compras');
   if (!tbody) return;
 
-  // Actualiza Top 3 del mes y Cuentas por Pagar / Facturas Vencidas desde SQL
   const { data: todasActivas } = await db
     .from('compras')
     .select('*')
