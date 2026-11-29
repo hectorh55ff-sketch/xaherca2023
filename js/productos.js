@@ -9,10 +9,6 @@ if (typeof formatoVES !== 'function') {
   };
 }
 
-let _cacheCasilleros = [];
-let _cacheProductos = [];
-let _cacheCompras = [];
-let _itemsCompraBorrador = [];
 let _canalRealtimeProductos = null;
 
 function _formatoUSD(valor) {
@@ -224,13 +220,11 @@ async function _cargarBorradorCompraSql() {
     .order('id', { ascending: true });
 
   if (error) {
-    alert('No se pudo leer el borrador desde SQL (verifica que exista la tabla compra_items_borrador): ' + error.message);
-    _itemsCompraBorrador = [];
-    return _itemsCompraBorrador;
+    alert('No se pudo leer el borrador desde SQL (verifica la tabla compra_items_borrador): ' + error.message);
+    return [];
   }
 
-  _itemsCompraBorrador = Array.isArray(data) ? data : [];
-  return _itemsCompraBorrador;
+  return Array.isArray(data) ? data : [];
 }
 
 async function _guardarItemBorradorSql(item) {
@@ -243,7 +237,6 @@ async function _guardarItemBorradorSql(item) {
     alert('Error al guardar el ítem en SQL (compra_items_borrador): ' + error.message);
     return false;
   }
-  await _cargarBorradorCompraSql();
   return true;
 }
 
@@ -257,7 +250,6 @@ async function _quitarItemBorradorSql(uid) {
     alert('Error al quitar el ítem en SQL (compra_items_borrador): ' + error.message);
     return false;
   }
-  await _cargarBorradorCompraSql();
   return true;
 }
 
@@ -271,7 +263,6 @@ async function _limpiarBorradorCompraSql() {
     alert('Error al limpiar el borrador en SQL (compra_items_borrador): ' + error.message);
     return false;
   }
-  _itemsCompraBorrador = [];
   return true;
 }
 
@@ -285,13 +276,13 @@ function iniciarRealtimeProductos() {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'casilleros' }, async () => {
       if (document.getElementById('tabla-casilleros')) {
         await cargarCasilleros();
-        _poblarOpcionesEnvaseRetornable();
+        await _poblarOpcionesEnvaseRetornable();
       }
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'productos' }, async () => {
       if (document.getElementById('tabla-productos')) {
         await cargarProductos();
-        _poblarSelectProductosCompra();
+        await _poblarSelectProductosCompra();
       }
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'compras' }, async () => {
@@ -306,8 +297,7 @@ function iniciarRealtimeProductos() {
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'compra_items_borrador' }, async () => {
       if (document.getElementById('tabla-items-compra-borrador')) {
-        await _cargarBorradorCompraSql();
-        _renderizarItemsCompraBorrador();
+        await _renderizarItemsCompraBorrador();
       }
     })
     .subscribe();
@@ -321,7 +311,7 @@ window.onTasaActualizadaRealtime = async function () {
     const tasa = typeof obtenerTasaActiva === 'function' ? await obtenerTasaActiva(false) : null;
     if (tasa) {
       document.getElementById('compra-tasa').value = Number(tasa);
-      _renderizarItemsCompraBorrador();
+      await _renderizarItemsCompraBorrador();
     }
   }
 };
@@ -766,10 +756,9 @@ async function cargarModuloProductos() {
   `;
 
   await cargarCasilleros();
-  _poblarOpcionesEnvaseRetornable();
+  await _poblarOpcionesEnvaseRetornable();
   await cargarProductos();
-  _poblarSelectProductosCompra();
-  await _cargarBorradorCompraSql();
+  await _poblarSelectProductosCompra();
   await cargarCompras();
 }
 
@@ -786,14 +775,23 @@ function toggleUnidadesCaja() {
   }
 }
 
-function abrirModalCasillero(casilleroId = null) {
+async function abrirModalCasillero(casilleroId = null) {
   const overlay = document.getElementById('modal-casillero-overlay');
   const titulo = document.getElementById('titulo-modal-casillero');
   const btnGuardar = document.getElementById('btn-guardar-casillero');
 
   if (casilleroId) {
-    const c = _cacheCasilleros.find(x => String(x.id) === String(casilleroId));
-    if (!c) return;
+    const { data: c, error } = await db
+      .from('casilleros')
+      .select('*')
+      .eq('id', casilleroId)
+      .maybeSingle();
+
+    if (error || !c) {
+      alert('No se pudo cargar el casillero desde SQL.');
+      return;
+    }
+
     if (titulo) titulo.textContent = `Editar Tipo de Casillero: ${c.codigo || ''}`;
     if (btnGuardar) btnGuardar.textContent = 'Guardar Cambios Casillero';
 
@@ -828,8 +826,8 @@ function cerrarModalCasillero() {
   if (overlay) overlay.style.display = 'none';
 }
 
-function editarCasillero(id) {
-  abrirModalCasillero(id);
+async function editarCasillero(id) {
+  await abrirModalCasillero(id);
 }
 
 async function guardarCasillero(event) {
@@ -860,12 +858,17 @@ async function guardarCasillero(event) {
   if (msg) msg.textContent = id ? 'Tipo de casillero actualizado correctamente.' : 'Tipo de casillero creado correctamente.';
   cerrarModalCasillero();
   await cargarCasilleros();
-  _poblarOpcionesEnvaseRetornable();
+  await _poblarOpcionesEnvaseRetornable();
 }
 
 async function alternarEstadoCasillero(id) {
-  const c = _cacheCasilleros.find(x => String(x.id) === String(id));
-  if (!c) return;
+  const { data: c, error: errRead } = await db
+    .from('casilleros')
+    .select('id, activo')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (errRead || !c) return;
 
   const { error } = await db
     .from('casilleros')
@@ -877,12 +880,17 @@ async function alternarEstadoCasillero(id) {
     return;
   }
   await cargarCasilleros();
-  _poblarOpcionesEnvaseRetornable();
+  await _poblarOpcionesEnvaseRetornable();
 }
 
 async function eliminarCasillero(id) {
-  const c = _cacheCasilleros.find(x => String(x.id) === String(id));
-  if (!c) return;
+  const { data: c, error: errRead } = await db
+    .from('casilleros')
+    .select('id, codigo, nombre')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (errRead || !c) return;
   if (!confirm(`¿Eliminar el casillero "${c.codigo} - ${c.nombre}"?`)) return;
 
   const { error } = await db.from('casilleros').delete().eq('id', c.id);
@@ -891,7 +899,7 @@ async function eliminarCasillero(id) {
     return;
   }
   await cargarCasilleros();
-  _poblarOpcionesEnvaseRetornable();
+  await _poblarOpcionesEnvaseRetornable();
 }
 
 async function cargarCasilleros() {
@@ -904,13 +912,13 @@ async function cargarCasilleros() {
     return;
   }
 
-  _cacheCasilleros = data || [];
-  if (_cacheCasilleros.length === 0) {
+  const lista = data || [];
+  if (lista.length === 0) {
     tbody.innerHTML = '<tr><td colspan="8">No hay casilleros registrados.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = _cacheCasilleros.map(c => {
+  tbody.innerHTML = lista.map(c => {
     const idEsc = String(c.id).replace(/'/g, "\\'");
     const activo = Boolean(c.activo);
     const enAlmacen = Number(c.stock_almacen || 0);
@@ -942,12 +950,17 @@ async function cargarCasilleros() {
   }).join('');
 }
 
-function _poblarOpcionesEnvaseRetornable() {
+async function _poblarOpcionesEnvaseRetornable() {
   const select = document.getElementById('prod-envase-retornable');
   if (!select) return;
   const actual = select.value;
 
-  const opcionesCasilleros = _cacheCasilleros
+  const { data } = await db
+    .from('casilleros')
+    .select('nombre, codigo, activo')
+    .order('codigo', { ascending: true });
+
+  const opcionesCasilleros = (data || [])
     .filter(c => c.activo !== false)
     .map(c => `<option value="${_escapar(c.nombre)}">${_escapar(c.nombre)} (${_escapar(c.codigo)})</option>`);
 
@@ -964,15 +977,24 @@ function _poblarOpcionesEnvaseRetornable() {
   }
 }
 
-function abrirModalProducto(productoId = null) {
+async function abrirModalProducto(productoId = null) {
   const overlay = document.getElementById('modal-sku-overlay');
   const titulo = document.getElementById('titulo-modal-sku');
   const btnGuardar = document.getElementById('btn-guardar-sku');
-  _poblarOpcionesEnvaseRetornable();
+  await _poblarOpcionesEnvaseRetornable();
 
   if (productoId) {
-    const p = _cacheProductos.find(x => String(x.id) === String(productoId));
-    if (!p) return;
+    const { data: p, error } = await db
+      .from('productos')
+      .select('*')
+      .eq('id', productoId)
+      .maybeSingle();
+
+    if (error || !p) {
+      alert('No se pudo cargar el producto desde SQL.');
+      return;
+    }
+
     const skuValor = _obtenerSkuProducto(p);
     if (titulo) titulo.textContent = `Editar SKU: ${skuValor}`;
     if (btnGuardar) btnGuardar.textContent = 'Guardar Cambios SKU';
@@ -1034,8 +1056,8 @@ function cerrarModalProducto() {
   if (overlay) overlay.style.display = 'none';
 }
 
-function editarProducto(id) {
-  abrirModalProducto(id);
+async function editarProducto(id) {
+  await abrirModalProducto(id);
 }
 
 async function guardarProducto(event) {
@@ -1087,12 +1109,17 @@ async function guardarProducto(event) {
   if (msg) msg.textContent = id ? 'SKU actualizado correctamente.' : 'Nuevo SKU guardado en inventario.';
   cerrarModalProducto();
   await cargarProductos();
-  _poblarSelectProductosCompra();
+  await _poblarSelectProductosCompra();
 }
 
 async function alternarEstadoProducto(id) {
-  const p = _cacheProductos.find(x => String(x.id) === String(id));
-  if (!p) return;
+  const { data: p, error: errRead } = await db
+    .from('productos')
+    .select('id, activo')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (errRead || !p) return;
 
   const { error } = await db.from('productos').update({ activo: !p.activo }).eq('id', p.id);
   if (error) {
@@ -1100,12 +1127,17 @@ async function alternarEstadoProducto(id) {
     return;
   }
   await cargarProductos();
-  _poblarSelectProductosCompra();
+  await _poblarSelectProductosCompra();
 }
 
 async function eliminarProducto(id) {
-  const p = _cacheProductos.find(x => String(x.id) === String(id));
-  if (!p) return;
+  const { data: p, error: errRead } = await db
+    .from('productos')
+    .select('id, sku, codigo_sku, nombre')
+    .eq('id', id)
+    .maybeSingle();
+
+  if (errRead || !p) return;
   const skuTexto = _obtenerSkuProducto(p);
   if (!confirm(`¿Eliminar el SKU "${skuTexto} - ${p.nombre}"?`)) return;
 
@@ -1115,7 +1147,7 @@ async function eliminarProducto(id) {
     return;
   }
   await cargarProductos();
-  _poblarSelectProductosCompra();
+  await _poblarSelectProductosCompra();
 }
 
 async function cargarProductos() {
@@ -1128,15 +1160,15 @@ async function cargarProductos() {
     return;
   }
 
-  _cacheProductos = data || [];
-  if (_cacheProductos.length === 0) {
+  const lista = data || [];
+  if (lista.length === 0) {
     tbody.innerHTML = '<tr><td colspan="9">No hay productos registrados. Haz clic en "+ Agregar Nuevo SKU".</td></tr>';
     return;
   }
 
   const tasaActual = typeof obtenerTasaActiva === 'function' ? await obtenerTasaActiva(false) : null;
 
-  tbody.innerHTML = _cacheProductos.map(p => {
+  tbody.innerHTML = lista.map(p => {
     const idEsc = String(p.id).replace(/'/g, "\\'");
     const activo = Boolean(p.activo);
     const skuTexto = _obtenerSkuProducto(p);
@@ -1190,11 +1222,14 @@ async function cargarProductos() {
   }).join('');
 }
 
-function _poblarSelectProductosCompra() {
+async function _poblarSelectProductosCompra() {
+  const { data } = await db.from('productos').select('*').order('id', { ascending: true });
+  const productosSql = data || [];
+
   const select = document.getElementById('compra-producto');
   if (select) {
     const actual = select.value;
-    select.innerHTML = '<option value="">Selecciona un producto...</option>' + _cacheProductos
+    select.innerHTML = '<option value="">Selecciona un producto...</option>' + productosSql
       .filter(p => p.activo !== false)
       .map(p => {
         const { tipoEmpaque, unidadesPorCaja } = _obtenerDatosEmpaqueProducto(p);
@@ -1207,7 +1242,7 @@ function _poblarSelectProductosCompra() {
   const filtroProd = document.getElementById('filtro-compra-producto');
   if (filtroProd) {
     const actualFiltro = filtroProd.value;
-    filtroProd.innerHTML = '<option value="">Todos los productos</option>' + _cacheProductos
+    filtroProd.innerHTML = '<option value="">Todos los productos</option>' + productosSql
       .map(p => `<option value="${p.id}">${_escapar(_obtenerSkuProducto(p))} - ${_escapar(p.nombre)}</option>`)
       .join('');
     if (actualFiltro) filtroProd.value = actualFiltro;
@@ -1234,14 +1269,19 @@ function _cargarPreciosVentaEnCompra(prod) {
   if (estadoEl) estadoEl.textContent = `Cargado de BD (${_obtenerSkuProducto(prod)}) — editable`;
 }
 
-function actualizarAyudaCantidadCompra() {
+async function actualizarAyudaCantidadCompra() {
   const prodId = document.getElementById('compra-producto')?.value;
   const tipoIngreso = document.getElementById('compra-tipo-ingreso')?.value || 'Unidad';
   const cantIngresada = parseInt(document.getElementById('compra-cantidad')?.value, 10) || 0;
   const lblCant = document.getElementById('lbl-compra-cantidad');
   const lblCosto = document.getElementById('lbl-compra-costo');
   const ayuda = document.getElementById('ayuda-unidades-compra');
-  const prod = _cacheProductos.find(p => String(p.id) === String(prodId));
+
+  let prod = null;
+  if (prodId) {
+    const { data } = await db.from('productos').select('*').eq('id', prodId).maybeSingle();
+    prod = data || null;
+  }
 
   const { esCaja, tipoEmpaque, unidadesPorCaja } = _obtenerDatosEmpaqueProducto(prod);
 
@@ -1273,10 +1313,15 @@ function actualizarAyudaCantidadCompra() {
   ayuda.textContent = `${empaqueBdTexto}${retornoInfo}${totalUnidadesPreview}.`;
 }
 
-function alSeleccionarProductoCompra() {
+async function alSeleccionarProductoCompra() {
   const prodId = document.getElementById('compra-producto')?.value;
   const selectTipo = document.getElementById('compra-tipo-ingreso');
-  const prod = _cacheProductos.find(p => String(p.id) === String(prodId));
+
+  let prod = null;
+  if (prodId) {
+    const { data } = await db.from('productos').select('*').eq('id', prodId).maybeSingle();
+    prod = data || null;
+  }
 
   if (prod && selectTipo) {
     const { esCaja } = _obtenerDatosEmpaqueProducto(prod);
@@ -1285,18 +1330,23 @@ function alSeleccionarProductoCompra() {
     selectTipo.value = 'Unidad';
   }
 
-  _cargarPreciosVentaEnCompra(prod || null);
-  autocompletarCostoCompra();
+  _cargarPreciosVentaEnCompra(prod);
+  await autocompletarCostoCompra(prod);
 }
 
-function autocompletarCostoCompra() {
+async function autocompletarCostoCompra(prodPreCargado = null) {
   const prodId = document.getElementById('compra-producto')?.value;
   const tipoIngreso = document.getElementById('compra-tipo-ingreso')?.value || 'Unidad';
-  const prod = _cacheProductos.find(p => String(p.id) === String(prodId));
   const inputCosto = document.getElementById('compra-costo');
   const inputVenc = document.getElementById('compra-vencimiento');
 
-  actualizarAyudaCantidadCompra();
+  let prod = prodPreCargado;
+  if (!prod && prodId) {
+    const { data } = await db.from('productos').select('*').eq('id', prodId).maybeSingle();
+    prod = data || null;
+  }
+
+  await actualizarAyudaCantidadCompra();
 
   if (prod && inputCosto) {
     const costoBaseUnd = Number(prod.costo_usd || 0);
@@ -1313,8 +1363,7 @@ function autocompletarCostoCompra() {
 
 async function abrirModalCompra() {
   const overlay = document.getElementById('modal-compra-overlay');
-  await _cargarBorradorCompraSql();
-  _poblarSelectProductosCompra();
+  await _poblarSelectProductosCompra();
 
   const tasaHoy = typeof obtenerTasaActiva === 'function' ? await obtenerTasaActiva(true) : null;
   const inputFecha = document.getElementById('compra-fecha');
@@ -1329,8 +1378,8 @@ async function abrirModalCompra() {
   if (inputProv) inputProv.value = '';
   if (inputNotas) inputNotas.value = '';
 
-  _limpiarCamposItemCompra();
-  _renderizarItemsCompraBorrador();
+  await _limpiarCamposItemCompra();
+  await _renderizarItemsCompraBorrador();
 
   if (overlay) {
     overlay.style.display = 'flex';
@@ -1343,7 +1392,7 @@ function cerrarModalCompra() {
   if (overlay) overlay.style.display = 'none';
 }
 
-function _limpiarCamposItemCompra() {
+async function _limpiarCamposItemCompra() {
   const selProd = document.getElementById('compra-producto');
   const selTipo = document.getElementById('compra-tipo-ingreso');
   const inpCant = document.getElementById('compra-cantidad');
@@ -1356,14 +1405,24 @@ function _limpiarCamposItemCompra() {
   if (inpCosto) inpCosto.value = '';
   if (inpVenc) inpVenc.value = '';
   _cargarPreciosVentaEnCompra(null);
-  actualizarAyudaCantidadCompra();
+  await actualizarAyudaCantidadCompra();
 }
 
 async function agregarItemCompraBorrador() {
   const prodId = document.getElementById('compra-producto')?.value;
-  const prod = _cacheProductos.find(p => String(p.id) === String(prodId));
-  if (!prod) {
+  if (!prodId) {
     alert('Selecciona un producto para agregar a la compra.');
+    return;
+  }
+
+  const { data: prod, error: errProd } = await db
+    .from('productos')
+    .select('*')
+    .eq('id', prodId)
+    .maybeSingle();
+
+  if (errProd || !prod) {
+    alert('No se pudo obtener el producto desde SQL.');
     return;
   }
 
@@ -1417,31 +1476,32 @@ async function agregarItemCompraBorrador() {
   const guardado = await _guardarItemBorradorSql(nuevoItem);
   if (!guardado) return;
 
-  _limpiarCamposItemCompra();
-  _renderizarItemsCompraBorrador();
+  await _limpiarCamposItemCompra();
+  await _renderizarItemsCompraBorrador();
 }
 
 async function quitarItemCompraBorrador(uid) {
   const quitado = await _quitarItemBorradorSql(uid);
   if (!quitado) return;
-  _renderizarItemsCompraBorrador();
+  await _renderizarItemsCompraBorrador();
 }
 
-function _renderizarItemsCompraBorrador() {
+async function _renderizarItemsCompraBorrador() {
   const tbody = document.getElementById('tabla-items-compra-borrador');
   const resumen = document.getElementById('resumen-totales-compra');
   if (!tbody) return;
 
+  const itemsSql = await _cargarBorradorCompraSql();
   const tasa = parseFloat(document.getElementById('compra-tasa')?.value) || 0;
 
-  if (_itemsCompraBorrador.length === 0) {
+  if (itemsSql.length === 0) {
     tbody.innerHTML = '<tr><td colspan="7">Aún no has agregado SKU a esta compra.</td></tr>';
     if (resumen) resumen.textContent = 'Total Compra: $ 0.00 (Bs. 0,00)';
     return;
   }
 
   let totalUsd = 0;
-  tbody.innerHTML = _itemsCompraBorrador.map(item => {
+  tbody.innerHTML = itemsSql.map(item => {
     totalUsd += Number(item.subtotal_usd || 0);
     const uidEsc = String(item.uid).replace(/'/g, "\\'");
     const etiquetaEmpaque = item.tipo_empaque || 'Caja';
@@ -1475,7 +1535,7 @@ function _renderizarItemsCompraBorrador() {
 
   if (resumen) {
     const totalBs = tasa > 0 ? totalUsd * tasa : 0;
-    resumen.textContent = `Total Compra (${_itemsCompraBorrador.length} SKU): ${_formatoUSD(totalUsd)} (${_formatoBsLocal(totalBs)})`;
+    resumen.textContent = `Total Compra (${itemsSql.length} SKU): ${_formatoUSD(totalUsd)} (${_formatoBsLocal(totalBs)})`;
   }
 }
 
@@ -1484,7 +1544,7 @@ async function registrarCompraProducto(event) {
   const msg = document.getElementById('msg-compra');
   if (msg) msg.textContent = '';
 
-  await _cargarBorradorCompraSql();
+  const itemsBorradorSql = await _cargarBorradorCompraSql();
 
   const tasa = parseFloat(document.getElementById('compra-tasa')?.value) || 0;
   const fecha = document.getElementById('compra-fecha')?.value || obtenerFechaHoyLocal();
@@ -1500,7 +1560,7 @@ async function registrarCompraProducto(event) {
     alert('Ingresa una tasa de cambio válida mayor a 0.');
     return;
   }
-  if (_itemsCompraBorrador.length === 0) {
+  if (itemsBorradorSql.length === 0) {
     alert('Agrega al menos un SKU a la compra antes de guardar.');
     return;
   }
@@ -1518,7 +1578,7 @@ async function registrarCompraProducto(event) {
   const marcaCreacion = `[CREADA por ${usuarioCreador} | ${horaRegistro}]`;
   const notasFinales = notasBase ? `${notasBase} ${marcaCreacion}` : marcaCreacion;
 
-  const totalUsd = _itemsCompraBorrador.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
+  const totalUsd = itemsBorradorSql.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
   const totalBs = totalUsd * tasa;
   const creadoPorId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
 
@@ -1565,7 +1625,7 @@ async function registrarCompraProducto(event) {
     return;
   }
 
-  const itemsInsertar = _itemsCompraBorrador.map(it => ({
+  const itemsInsertar = itemsBorradorSql.map(it => ({
     compra_id: compraCreada.id,
     producto_id: it.producto_id,
     cantidad: it.unidades_reales,
@@ -1584,7 +1644,7 @@ async function registrarCompraProducto(event) {
 
   const acumCasilleros = new Map();
 
-  for (const it of _itemsCompraBorrador) {
+  for (const it of itemsBorradorSql) {
     const { data: prod } = await db
       .from('productos')
       .select('*')
@@ -1641,15 +1701,15 @@ async function registrarCompraProducto(event) {
   }
 
   if (msg) {
-    msg.textContent = `Compra registrada (${_itemsCompraBorrador.length} SKU · ${_formatoUSD(totalUsd)}). Inventario, almacén y casilleros por pagar actualizados.`;
+    msg.textContent = `Compra registrada (${itemsBorradorSql.length} SKU · ${_formatoUSD(totalUsd)}). Inventario, almacén y casilleros por pagar actualizados.`;
   }
 
   await _limpiarBorradorCompraSql();
   cerrarModalCompra();
   await cargarCasilleros();
-  _poblarOpcionesEnvaseRetornable();
+  await _poblarOpcionesEnvaseRetornable();
   await cargarProductos();
-  _poblarSelectProductosCompra();
+  await _poblarSelectProductosCompra();
   await cargarCompras();
 }
 
@@ -2018,9 +2078,9 @@ async function eliminarCompra(id) {
   }
 
   await cargarCasilleros();
-  _poblarOpcionesEnvaseRetornable();
+  await _poblarOpcionesEnvaseRetornable();
   await cargarProductos();
-  _poblarSelectProductosCompra();
+  await _poblarSelectProductosCompra();
   await cargarCompras();
 }
 
@@ -2098,8 +2158,6 @@ async function cargarCompras() {
     const idsConProducto = new Set((itemsMatch || []).map(x => String(x.compra_id)));
     lista = lista.filter(c => idsConProducto.has(String(c.id)));
   }
-
-  _cacheCompras = lista;
 
   if (resumenEl) {
     resumenEl.textContent = hayFiltros
