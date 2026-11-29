@@ -50,31 +50,80 @@ function _obtenerDatosEmpaqueProducto(p) {
   };
 }
 
-function _obtenerUsuarioActualNombre() {
-  if (typeof usuarioActual !== 'undefined' && usuarioActual) {
-    return (
-      usuarioActual.nombre ||
-      usuarioActual.full_name ||
-      usuarioActual.user_metadata?.nombre ||
-      usuarioActual.user_metadata?.full_name ||
-      usuarioActual.email ||
-      'Usuario'
-    );
+function _extraerEtiquetaUsuario(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  const candidatos = [
+    obj.nombre_completo,
+    obj.nombre,
+    obj.full_name,
+    obj.usuario,
+    obj.username,
+    obj.user_metadata?.nombre_completo,
+    obj.user_metadata?.nombre,
+    obj.user_metadata?.full_name,
+    obj.user_metadata?.name,
+    obj.email
+  ];
+  for (const val of candidatos) {
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim();
+    }
   }
-  return 'Usuario';
+  return '';
+}
+
+async function _obtenerUsuarioActualNombre() {
+  const candidatosGlobales = [
+    typeof usuarioActual !== 'undefined' ? usuarioActual : null,
+    typeof window !== 'undefined' ? window.usuarioActual : null,
+    typeof window !== 'undefined' ? window.perfilActual : null,
+    typeof window !== 'undefined' ? window.currentUser : null
+  ];
+
+  for (const g of candidatosGlobales) {
+    const nombre = _extraerEtiquetaUsuario(g);
+    if (nombre) return nombre;
+  }
+
+  try {
+    if (typeof db !== 'undefined' && db.auth && typeof db.auth.getUser === 'function') {
+      const { data } = await db.auth.getUser();
+      const authUser = data?.user || null;
+      if (authUser) {
+        const metaNombre = _extraerEtiquetaUsuario(authUser);
+
+        for (const tabla of ['perfiles', 'usuarios', 'profiles']) {
+          try {
+            let resPerfil = await db.from(tabla).select('*').eq('id', authUser.id).maybeSingle();
+            if (!resPerfil?.data && authUser.email) {
+              resPerfil = await db.from(tabla).select('*').eq('email', authUser.email).maybeSingle();
+            }
+            const nombreTabla = _extraerEtiquetaUsuario(resPerfil?.data);
+            if (nombreTabla) return nombreTabla;
+          } catch (_) {
+            // Continuar con el siguiente candidato
+          }
+        }
+
+        if (metaNombre) return metaNombre;
+      }
+    }
+  } catch (_) {
+    // Fallback abajo
+  }
+
+  return 'Administrador';
 }
 
 function _obtenerFechaHoraActualTexto() {
   const ahora = new Date();
-  const fecha = typeof obtenerFechaHoyLocal === 'function'
-    ? obtenerFechaHoyLocal()
-    : ahora.toISOString().slice(0, 10);
-  const hora = ahora.toLocaleTimeString('es-VE', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  });
-  return `${fecha} ${hora}`;
+  const yyyy = ahora.getFullYear();
+  const mm = String(ahora.getMonth() + 1).padStart(2, '0');
+  const dd = String(ahora.getDate()).padStart(2, '0');
+  const hh = String(ahora.getHours()).padStart(2, '0');
+  const min = String(ahora.getMinutes()).padStart(2, '0');
+  const ss = String(ahora.getSeconds()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`;
 }
 
 function _extraerMetaEliminacion(c) {
@@ -88,9 +137,22 @@ function _extraerMetaEliminacion(c) {
     if (!fechaHora && match[2]) fechaHora = match[2].trim();
   }
 
+  if (!fechaHora && c?.updated_at) {
+    const dt = new Date(c.updated_at);
+    if (!Number.isNaN(dt.getTime())) {
+      const yyyy = dt.getFullYear();
+      const mm = String(dt.getMonth() + 1).padStart(2, '0');
+      const dd = String(dt.getDate()).padStart(2, '0');
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const min = String(dt.getMinutes()).padStart(2, '0');
+      const ss = String(dt.getSeconds()).padStart(2, '0');
+      fechaHora = `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss}`;
+    }
+  }
+
   return {
-    usuario: usuario || 'Usuario no registrado',
-    fechaHora: fechaHora || 'Fecha/hora no registrada'
+    usuario: usuario || 'Administrador',
+    fechaHora: fechaHora || _obtenerFechaHoraActualTexto()
   };
 }
 
@@ -1421,14 +1483,14 @@ function _construirMarcaAguaHtml(meta) {
     ">
       <div style="
         transform:rotate(-26deg);
-        border:4px solid rgba(220, 38, 38, 0.26);
-        color:rgba(220, 38, 38, 0.28);
+        border:4px solid rgba(220, 38, 38, 0.28);
+        color:rgba(220, 38, 38, 0.32);
         padding:16px 32px;
         border-radius:12px;
         text-align:center;
         font-weight:800;
         user-select:none;
-        background:rgba(255, 255, 255, 0.22);
+        background:rgba(255, 255, 255, 0.25);
       ">
         <div style="font-size:32px; letter-spacing:2px;">FACTURA ELIMINADA</div>
         <div style="font-size:14px; margin-top:6px;">Por: ${_escapar(meta.usuario)}</div>
@@ -1501,6 +1563,11 @@ async function verFacturaCompra(compraId) {
     }).join('')
     : '<tr><td colspan="7">No hay ítems detallados registrados para esta compra.</td></tr>';
 
+  const notasLimpias = String(compra.notas || '')
+    .replace(/(?:\s*\[ANULADA\])+/gi, '')
+    .replace(/\s*\[ELIMINADA[^\]]*\]/gi, '')
+    .trim();
+
   contenedor.innerHTML = `
     <div id="area-impresion-factura" style="position:relative; background:#ffffff; color:#111827; padding:14px; border:1px solid #e5e7eb; border-radius:8px; overflow:hidden;">
       ${anulada ? _construirMarcaAguaHtml(metaEliminacion) : ''}
@@ -1527,7 +1594,7 @@ async function verFacturaCompra(compraId) {
       <div style="position:relative; z-index:10; margin-top:12px; display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; background:#f9fafb; padding:10px 12px; border-radius:6px; border:1px solid #e5e7eb;">
         <div><strong>Proveedor:</strong> ${_escapar(compra.proveedor || '—')}</div>
         <div><strong>Total SKU:</strong> ${listaItems.length}</div>
-        <div><strong>Notas:</strong> ${_escapar(compra.notas || 'Sin observaciones')}</div>
+        <div><strong>Notas:</strong> ${_escapar(notasLimpias || 'Sin observaciones')}</div>
       </div>
 
       <table style="position:relative; z-index:10; margin-top:14px;">
@@ -1687,10 +1754,14 @@ async function eliminarCompra(id) {
     }
   }
 
-  const usuarioElimino = _obtenerUsuarioActualNombre();
+  const usuarioElimino = await _obtenerUsuarioActualNombre();
   const fechaHoraElimino = _obtenerFechaHoraActualTexto();
   const marcaNota = `[ELIMINADA por ${usuarioElimino} | ${fechaHoraElimino}]`;
-  const notaActualizada = c.notas ? `${c.notas} ${marcaNota}` : marcaNota;
+  const notasBase = String(c.notas || '')
+    .replace(/(?:\s*\[ANULADA\])+/gi, '')
+    .replace(/\s*\[ELIMINADA[^\]]*\]/gi, '')
+    .trim();
+  const notaActualizada = notasBase ? `${notasBase} ${marcaNota}` : marcaNota;
 
   let { error: errMarcar } = await db
     .from('compras')
