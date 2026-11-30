@@ -127,10 +127,6 @@ function _skuProductoPf(prod) {
   return String(prod?.sku || prod?.codigo || prod?.id || '').trim();
 }
 
-function _envasesPorUnidadProdPf(prod) {
-  return Number(prod?.envases_por_unidad ?? prod?.casilleros_por_unidad ?? prod?.unidades_por_casillero ? 0 : 0);
-}
-
 function _badgeEstadoPedidoPf(estado) {
   const e = String(estado || 'pendiente_facturacion').toLowerCase();
   if (e === 'aprobado_facturado' || e === 'facturado' || e === 'aprobado') {
@@ -157,13 +153,34 @@ function obtenerPlantillaPedidosFacturacion() {
   return `
     <style>
       .pf-shell { border:1px solid #e5e7eb; box-shadow:none; padding:14px 16px; margin-bottom:0; }
-      .pf-top-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
-      .pf-subnav { display:inline-flex; gap:6px; background:#f1f5f9; padding:4px; border-radius:8px; border:1px solid #cbd5e1; }
-      .pf-subbtn {
-        appearance:none; border:none; background:transparent; color:#334155;
-        font-size:12px; font-weight:700; padding:6px 14px; border-radius:6px; cursor:pointer;
+      .pf-subbar-card {
+        background:#ffffff;
+        border:1px solid #e5e7eb;
+        border-radius:10px;
+        padding:12px 14px;
+        margin-bottom:14px;
+        display:flex;
+        justify-content:space-between;
+        align-items:center;
+        gap:10px;
+        flex-wrap:wrap;
       }
-      .pf-subbtn.activo { background:#0f172a; color:#ffffff; }
+      .pf-subnav { display:inline-flex; gap:8px; flex-wrap:wrap; align-items:center; }
+      .pf-subbtn {
+        appearance:none;
+        border:1px solid transparent;
+        background:#475569;
+        color:#ffffff;
+        font-size:13px;
+        font-weight:700;
+        padding:8px 16px;
+        border-radius:8px;
+        cursor:pointer;
+        transition:background 0.15s ease;
+      }
+      .pf-subbtn:hover { background:#334155; }
+      .pf-subbtn.activo { background:#2563eb; color:#ffffff; }
+      .pf-subbtn.activo:hover { background:#1d4ed8; }
       .pf-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:10px; margin-bottom:12px; }
       .pf-kpi { background:#f8fafc; border:1px solid #e2e8f0; border-radius:9px; padding:10px 12px; }
       .pf-kpi-lbl { font-size:11px; color:#64748b; display:block; }
@@ -188,26 +205,19 @@ function obtenerPlantillaPedidosFacturacion() {
     </style>
 
     <div class="card pf-shell">
-      <div class="pf-top-bar">
-        <div>
-          <h4 style="margin:0; font-size:16px;">Pedidos y Facturación</h4>
-          <small style="color:#64748b; font-size:11.5px;">Carga de pedidos por vendedor y revisión / aprobación en facturación hacia SQL</small>
-        </div>
-
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <div class="pf-subnav" role="tablist" aria-label="Submódulos de Pedidos y Facturación">
-            <button type="button" id="pf-tab-pedidos" class="pf-subbtn ${_pfSubpestanaActiva === 'pedidos' ? 'activo' : ''}" onclick="cambiarSubpestanaPedidosFacturacion('pedidos')">
-              Pedidos
-            </button>
-            <button type="button" id="pf-tab-facturacion" class="pf-subbtn ${_pfSubpestanaActiva === 'facturacion' ? 'activo' : ''}" onclick="cambiarSubpestanaPedidosFacturacion('facturacion')">
-              Facturación
-            </button>
-          </div>
-
-          <button type="button" class="btn-accion-admin btn-primary-admin pf-btn-sm" onclick="abrirModalNuevoPedido()">
-            + Nuevo Pedido
+      <div class="pf-subbar-card">
+        <div class="pf-subnav" role="tablist" aria-label="Submódulos de Pedidos y Facturación">
+          <button type="button" id="pf-tab-pedidos" class="pf-subbtn ${_pfSubpestanaActiva === 'pedidos' ? 'activo' : ''}" onclick="cambiarSubpestanaPedidosFacturacion('pedidos')">
+            Pedidos
+          </button>
+          <button type="button" id="pf-tab-facturacion" class="pf-subbtn ${_pfSubpestanaActiva === 'facturacion' ? 'activo' : ''}" onclick="cambiarSubpestanaPedidosFacturacion('facturacion')">
+            Facturación
           </button>
         </div>
+
+        <button type="button" class="btn-accion-admin btn-primary-admin" style="padding:8px 14px; font-size:12.5px;" onclick="abrirModalNuevoPedido()">
+          + Nuevo Pedido
+        </button>
       </div>
 
       <div id="pf-msg" class="ok-msg"></div>
@@ -805,7 +815,6 @@ function alCambiarClientePedidoPf() {
     `;
   }
 
-  // Ajusta precios de ítems ya agregados si el usuario cambia de cliente
   _pfItemsBorradorPedido = _pfItemsBorradorPedido.map(it => {
     const prod = _pfCatalogoProductos.find(p => String(p.id) === String(it.producto_id));
     const nuevoPrecio = prod ? _precioProductoPorTipoPf(prod, tipo) : it.precio_unitario_usd;
@@ -1304,7 +1313,6 @@ async function _emitirFacturaDesdePedidoPf(ped, itemsFinales, descFinal, obsFina
     return;
   }
 
-  // Actualiza saldo pendiente del cliente si la tabla clientes tiene saldo_pendiente_usd
   if (ped.cliente_id && totUsd > 0) {
     try {
       const { data: cliActual } = await db
