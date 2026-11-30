@@ -2558,4 +2558,59 @@ function verDetalleFacturaPf(facturaId) {
   const pendPrev = f.casilleros_pendientes_previos !== undefined && f.casilleros_pendientes_previos !== null
     ? f.casilleros_pendientes_previos
     : _obtenerCasillerosPendientesClientePf(f);
-  const despAct = f.casilleros_despacho !== undefined && f.casilleros_despacho !==
+  const despAct = f.casilleros_despacho !== undefined && f.casilleros_despacho !== null
+    ? f.casilleros_despacho
+    : _calcularCasillerosEnDespachoPf(items);
+  const notaFinal = f.nota_casilleros || _formatearNotaCasillerosPf(pendPrev, despAct);
+
+  document.getElementById('pf-titulo-evaluar').textContent = `Factura ${f.numero_factura || f.id}`;
+  document.getElementById('pf-subtitulo-evaluar').textContent =
+    `Cliente: ${f.cliente_nombre || '—'} (${f.cliente_rif || '—'}) · Aprobado por: ${f.aprobado_por || '—'} · Fecha: ${_fechaHoraPf(f.fecha_emision)}`;
+
+  document.getElementById('pf-cuerpo-evaluar').innerHTML = `
+    <div style="overflow-x:auto;">
+      <table class="pf-table">
+        <thead>
+          <tr>
+            <th>Producto</th>
+            <th style="text-align:right;">Cant.</th>
+            <th style="text-align:right;">Precio Unit.</th>
+            <th style="text-align:right;">Subtotal</th>
+          </tr>
+        </thead>
+        <tbody>${filas}</tbody>
+      </table>
+    </div>
+    <div class="pf-totales-box">
+      <div style="font-size:12px; color:#475569;">
+        <strong>Vendedor:</strong> ${_escaparPf(f.vendedor || '—')} · <strong>Tasa:</strong> ${_bsPf(f.tasa_cambio, 4)}
+      </div>
+      <div style="font-size:15px; font-weight:800; color:#0f172a;">
+        Total: ${_usdPf(f.total_usd)} · ${_bsPf(f.total_bs, 4)}
+      </div>
+    </div>
+    <div style="margin-top:10px; padding:10px 12px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px; font-weight:700; color:#0f172a;">
+      ${_escaparPf(notaFinal)}
+    </div>
+  `;
+
+  document.getElementById('pf-modal-evaluar-overlay').style.display = 'flex';
+}
+
+async function cargarModuloPedidosFacturacion() {
+  _asegurarMontajePedidosFacturacion();
+  await _cargarCatalogosYRegistrosPf();
+
+  _poblarSelectClientesPosPf();
+  renderizarCategoriasPosPf();
+  renderizarCatalogoProductosPosPf();
+  if (_pfProductoSeleccionado) {
+    seleccionarProductoPosPf(_pfProductoSeleccionado.id);
+  }
+  renderizarItemsPedidoPosPf();
+
+  _actualizarKpisPf();
+  renderizarTablaPedidosPf();
+  renderizarColaFacturacionPf();
+  renderizarFacturasEmitidasPf();
+}
