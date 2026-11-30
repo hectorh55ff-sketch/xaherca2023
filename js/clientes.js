@@ -37,6 +37,94 @@ function _obtenerCorreoCliente(c) {
   return String(c?.correo ?? c?.email ?? '').trim();
 }
 
+function _obtenerUsuarioActualCli() {
+  const candidatos = [
+    window.usuarioActual,
+    window.sesionActual?.usuario,
+    window.sesionActual,
+    window.usuarioLogueado,
+    window.currentUser
+  ];
+
+  for (const cand of candidatos) {
+    if (!cand) continue;
+    if (typeof cand === 'string' && cand.trim()) {
+      return cand.trim();
+    }
+    if (typeof cand === 'object') {
+      const nombreObj =
+        cand.nombre ||
+        cand.usuario ||
+        cand.username ||
+        cand.email ||
+        cand.correo;
+      if (nombreObj && String(nombreObj).trim()) {
+        return String(nombreObj).trim();
+      }
+    }
+  }
+
+  try {
+    const rawStorage =
+      localStorage.getItem('usuario_activo') ||
+      localStorage.getItem('sesion_usuario') ||
+      sessionStorage.getItem('usuario_activo') ||
+      sessionStorage.getItem('sesion_usuario');
+    if (rawStorage) {
+      if (rawStorage.trim().startsWith('{')) {
+        const parsed = JSON.parse(rawStorage);
+        const nom = parsed?.nombre || parsed?.usuario || parsed?.username || parsed?.email;
+        if (nom && String(nom).trim()) return String(nom).trim();
+      } else if (rawStorage.trim()) {
+        return rawStorage.trim();
+      }
+    }
+  } catch (_) {}
+
+  const elInfo = document.getElementById('usuario-logueado-info');
+  if (elInfo && elInfo.textContent && elInfo.textContent.trim()) {
+    return elInfo.textContent.trim();
+  }
+
+  return 'Usuario del sistema';
+}
+
+function _formatearFechaHoraCli(valorFecha) {
+  if (!valorFecha) return '';
+  const fecha = valorFecha instanceof Date ? valorFecha : new Date(valorFecha);
+  if (Number.isNaN(fecha.getTime())) {
+    return String(valorFecha);
+  }
+  return fecha.toLocaleString('es-VE', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+}
+
+function _obtenerCreadorCliente(c) {
+  return String(
+    c?.creado_por ??
+    c?.usuario_creador ??
+    c?.registrado_por ??
+    c?.created_by ??
+    ''
+  ).trim();
+}
+
+function _obtenerFechaCreacionCliente(c) {
+  return (
+    c?.fecha_creacion ??
+    c?.creado_en ??
+    c?.fecha_registro ??
+    c?.created_at ??
+    null
+  );
+}
+
 function _normalizarDiasVisitaCli(raw) {
   if (!raw) return [];
   let lista = [];
@@ -156,6 +244,7 @@ function obtenerPlantillaSubpestanaClientes() {
       .cli-dias-wrap { display:flex; gap:3px; flex-wrap:wrap; margin-top:3px; }
       .cli-dia-pill { display:inline-block; font-size:10px; padding:1px 5px; border-radius:5px; background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; font-weight:700; }
       .cli-mini-line { font-size:11px; color:#64748b; display:block; margin-top:1px; }
+      .cli-meta-line { font-size:10.5px; color:#475569; display:block; margin-top:2px; }
       .cli-btn-sm { padding:4px 8px !important; font-size:11px !important; line-height:1.2 !important; white-space:nowrap !important; }
       .cli-row-actions { display:inline-flex; align-items:center; gap:4px; flex-wrap:nowrap; white-space:nowrap; }
       .cli-row-actions .btn-accion-admin {
@@ -205,6 +294,19 @@ function obtenerPlantillaSubpestanaClientes() {
         background:#0f172a;
         color:#ffffff;
         border-color:#0f172a;
+      }
+      .cli-auditoria-bar {
+        margin-top:10px;
+        padding:8px 10px;
+        background:#f8fafc;
+        border:1px dashed #cbd5e1;
+        border-radius:8px;
+        font-size:11.5px;
+        color:#475569;
+        display:flex;
+        justify-content:space-between;
+        gap:8px;
+        flex-wrap:wrap;
       }
     </style>
 
@@ -383,6 +485,8 @@ function obtenerPlantillaSubpestanaClientes() {
             </div>
           </div>
 
+          <div id="cli-info-auditoria-modal" class="cli-auditoria-bar"></div>
+
           <div style="margin-top:16px; display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
             <button type="button" class="btn-accion-admin btn-secundario-admin cli-btn-sm" onclick="cerrarModalCliente()">Cancelar</button>
             <button type="submit" id="btn-guardar-cliente" class="btn-accion-admin btn-activar-usr cli-btn-sm">Guardar Cliente</button>
@@ -410,6 +514,29 @@ function obtenerPlantillaSubpestanaClientes() {
   `;
 }
 
+function _actualizarVistaAuditoriaModalCli(clienteObj = null) {
+  const box = document.getElementById('cli-info-auditoria-modal');
+  if (!box) return;
+
+  const usuarioAct = _obtenerUsuarioActualCli();
+  const ahoraStr = _formatearFechaHoraCli(new Date());
+
+  if (clienteObj) {
+    const creador = _obtenerCreadorCliente(clienteObj) || 'No registrado';
+    const fechaCrea = _obtenerFechaCreacionCliente(clienteObj);
+    const fechaCreaStr = fechaCrea ? _formatearFechaHoraCli(fechaCrea) : 'No registrada';
+    box.innerHTML = `
+      <span><strong>Creado por:</strong> ${_escaparHtmlCli(creador)} · <strong>Fecha/Hora creación:</strong> ${_escaparHtmlCli(fechaCreaStr)}</span>
+      <span><strong>Editará:</strong> ${_escaparHtmlCli(usuarioAct)} · ${_escaparHtmlCli(ahoraStr)}</span>
+    `;
+  } else {
+    box.innerHTML = `
+      <span><strong>Creará el registro:</strong> ${_escaparHtmlCli(usuarioAct)}</span>
+      <span><strong>Fecha y hora:</strong> ${_escaparHtmlCli(ahoraStr)}</span>
+    `;
+  }
+}
+
 function _filtrarListaClientesLocal(lista) {
   const texto = (document.getElementById('filtro-cli-texto')?.value || '').trim().toLowerCase();
   const tipo = (document.getElementById('filtro-cli-tipo')?.value || '').trim().toLowerCase();
@@ -423,6 +550,7 @@ function _filtrarListaClientesLocal(lista) {
     const tel = String(c.telefono || '').toLowerCase();
     const correo = _obtenerCorreoCliente(c).toLowerCase();
     const zona = String(c.zona || '').toLowerCase();
+    const creador = _obtenerCreadorCliente(c).toLowerCase();
     const tipoCli = String(c.tipo_cliente || 'normal').toLowerCase();
     const diasCli = _obtenerDiasVisitaCliente(c);
     const saldo = Number(c.saldo_pendiente_usd ?? c.saldo_usd ?? 0);
@@ -435,7 +563,8 @@ function _filtrarListaClientesLocal(lista) {
       !nom.includes(texto) &&
       !tel.includes(texto) &&
       !correo.includes(texto) &&
-      !zona.includes(texto)
+      !zona.includes(texto) &&
+      !creador.includes(texto)
     ) {
       return false;
     }
@@ -512,9 +641,20 @@ async function aplicarFiltrosClientesLocal() {
     const saldoUsd = Number(c.saldo_pendiente_usd ?? c.saldo_usd ?? 0);
     const envasesCalle = Number(c.envases_en_calle ?? c.casilleros_en_calle ?? 0);
 
+    const creadorTxt = _obtenerCreadorCliente(c);
+    const fechaCreaTxt = _formatearFechaHoraCli(_obtenerFechaCreacionCliente(c));
+    const auditoriaPartes = [
+      creadorTxt ? `Por: ${creadorTxt}` : '',
+      fechaCreaTxt ? fechaCreaTxt : ''
+    ].filter(Boolean);
+
     const diasHtml = diasCli.length > 0
       ? `<div class="cli-dias-wrap">${diasCli.map(d => `<span class="cli-dia-pill">${_escaparHtmlCli(d)}</span>`).join('')}</div>`
       : '<span class="cli-mini-line">Sin días de visita</span>';
+
+    const auditoriaHtml = auditoriaPartes.length > 0
+      ? `<span class="cli-meta-line">${_escaparHtmlCli(auditoriaPartes.join(' · '))}</span>`
+      : '';
 
     return `
       <tr>
@@ -523,6 +663,7 @@ async function aplicarFiltrosClientesLocal() {
           <strong>${_escaparHtmlCli(nombreTxt)}</strong>
           ${diasHtml}
           <span class="cli-mini-line">${_escaparHtmlCli([c.telefono, correoTxt, c.zona].filter(Boolean).join(' · ') || 'Sin contacto/zona')}</span>
+          ${auditoriaHtml}
         </td>
         <td><span class="${claseTipo}">${_escaparHtmlCli(_etiquetaTipoClienteCli(tipoRaw))}</span></td>
         <td>
@@ -602,6 +743,7 @@ async function abrirModalCliente(clienteId = null) {
     document.getElementById('cli-envases-calle').value = Number(c.envases_en_calle ?? c.casilleros_en_calle ?? 0);
     document.getElementById('cli-direccion').value = c.direccion || '';
     _establecerDiasSeleccionadosModalCli(_obtenerDiasVisitaCliente(c));
+    _actualizarVistaAuditoriaModalCli(c);
   } else {
     if (titulo) titulo.textContent = 'Registrar Nuevo Cliente';
     if (btnGuardar) btnGuardar.textContent = 'Guardar Cliente';
@@ -618,6 +760,7 @@ async function abrirModalCliente(clienteId = null) {
     document.getElementById('cli-envases-calle').value = '0';
     document.getElementById('cli-direccion').value = '';
     _establecerDiasSeleccionadosModalCli([]);
+    _actualizarVistaAuditoriaModalCli(null);
   }
 
   if (overlay) {
@@ -641,83 +784,65 @@ async function guardarClienteSql(event) {
   const msg = document.getElementById('msg-cliente');
   if (msg) msg.textContent = '';
 
-  const rifVal = document.getElementById('cli-rif').value.trim();
-  const nombreVal = document.getElementById('cli-nombre').value.trim();
-  const tipoVal = document.getElementById('cli-tipo').value || 'normal';
-  const diasVisitaVal = _obtenerDiasSeleccionadosModalCli();
-  const telVal = document.getElementById('cli-telefono').value.trim() || null;
-  const correoVal = document.getElementById('cli-correo').value.trim() || null;
-  const zonaVal = document.getElementById('cli-zona').value.trim() || null;
-  const limiteCredVal = parseFloat(document.getElementById('cli-limite-credito').value) || 0;
-  const diasCredVal = parseInt(document.getElementById('cli-dias-credito').value, 10) || 0;
-  const envasesCalleVal = parseInt(document.getElementById('cli-envases-calle').value, 10) || 0;
-  const dirVal = document.getElementById('cli-direccion').value.trim() || null;
+  const usuarioAct = _obtenerUsuarioActualCli();
+  const fechaHoraIso = new Date().toISOString();
+  const fechaHoraLegible = _formatearFechaHoraCli(fechaHoraIso);
 
-  const basePayload = {
-    nombre: nombreVal,
-    tipo_cliente: tipoVal,
-    telefono: telVal,
-    zona: zonaVal,
-    limite_credito_usd: limiteCredVal,
-    dias_credito: diasCredVal,
-    direccion: dirVal
+  const payload = {
+    rif: document.getElementById('cli-rif').value.trim(),
+    nombre: document.getElementById('cli-nombre').value.trim(),
+    tipo_cliente: document.getElementById('cli-tipo').value || 'normal',
+    telefono: document.getElementById('cli-telefono').value.trim() || null,
+    correo: document.getElementById('cli-correo').value.trim() || null,
+    zona: document.getElementById('cli-zona').value.trim() || null,
+    limite_credito_usd: parseFloat(document.getElementById('cli-limite-credito').value) || 0,
+    dias_credito: parseInt(document.getElementById('cli-dias-credito').value, 10) || 0,
+    dias_visita: _obtenerDiasSeleccionadosModalCli(),
+    envases_en_calle: parseInt(document.getElementById('cli-envases-calle').value, 10) || 0,
+    direccion: document.getElementById('cli-direccion').value.trim() || null
   };
 
-  const variantesRif = [
-    { rif: rifVal },
-    { cedula: rifVal },
-    { identificacion: rifVal },
-    {}
-  ];
+  const datosInsertar = {
+    ...payload,
+    activo: true,
+    saldo_pendiente_usd: 0,
+    creado_por: usuarioAct,
+    fecha_creacion: fechaHoraIso
+  };
 
-  const variantesEnvases = [
-    { envases_en_calle: envasesCalleVal },
-    { casilleros_en_calle: envasesCalleVal },
-    {}
-  ];
+  const datosActualizar = {
+    ...payload,
+    actualizado_por: usuarioAct,
+    fecha_actualizacion: fechaHoraIso
+  };
 
-  const variantesCorreo = [
-    { correo: correoVal },
-    { email: correoVal },
-    {}
-  ];
+  let res = id
+    ? await db.from('clientes').update(datosActualizar).eq('id', id)
+    : await db.from('clientes').insert(datosInsertar);
 
-  const variantesDias = [
-    { dias_visita: diasVisitaVal },
-    { dias_de_visita: diasVisitaVal },
-    { dias_visita: diasVisitaVal.join(', ') },
-    {}
-  ];
-
-  let errorFinal = null;
-  for (const vr of variantesRif) {
-    for (const ve of variantesEnvases) {
-      for (const vc of variantesCorreo) {
-        for (const vd of variantesDias) {
-          const pay = { ...basePayload, ...vr, ...ve, ...vc, ...vd };
-          const res = id
-            ? await db.from('clientes').update(pay).eq('id', id)
-            : await db.from('clientes').insert({ ...pay, activo: true, saldo_pendiente_usd: 0 });
-
-          if (!res.error) {
-            errorFinal = null;
-            break;
-          }
-          errorFinal = res.error;
-        }
-        if (!errorFinal) break;
-      }
-      if (!errorFinal) break;
-    }
-    if (!errorFinal) break;
+  // Respaldo por si la tabla aún no tiene las columnas de auditoría
+  if (res.error && /column|schema cache/i.test(res.error.message || '')) {
+    res = id
+      ? await db.from('clientes').update(payload).eq('id', id)
+      : await db.from('clientes').insert({ ...payload, activo: true, saldo_pendiente_usd: 0 });
   }
 
-  if (errorFinal) {
-    alert('Error al guardar cliente en SQL: ' + errorFinal.message);
+  if (res.error) {
+    console.error('Error guardarClienteSql:', res.error);
+    alert(
+      'Error al guardar cliente en SQL: ' +
+      res.error.message +
+      (res.error.details ? ' (' + res.error.details + ')' : '')
+    );
     return;
   }
 
-  if (msg) msg.textContent = id ? 'Cliente actualizado en SQL.' : 'Cliente registrado en SQL.';
+  if (msg) {
+    msg.textContent = id
+      ? `Cliente actualizado por ${usuarioAct} (${fechaHoraLegible}).`
+      : `Cliente registrado por ${usuarioAct} el ${fechaHoraLegible}.`;
+  }
+
   cerrarModalCliente();
   await cargarClientes();
 }
@@ -741,21 +866,43 @@ async function alternarEstadoCliente(id) {
 }
 
 async function eliminarCliente(id) {
+  if (id === undefined || id === null || String(id).trim() === '') return;
+
   const { data: c, error: errRead } = await db
     .from('clientes')
-    .select('id, nombre, razon_social, rif')
+    .select('*')
     .eq('id', id)
     .maybeSingle();
 
-  if (errRead || !c) return;
-  const nombre = c.nombre || c.razon_social || c.rif || id;
-  if (!confirm(`¿Eliminar al cliente "${nombre}"?`)) return;
-
-  const { error } = await db.from('clientes').delete().eq('id', c.id);
-  if (error) {
-    alert('Error al eliminar cliente: ' + error.message);
+  if (errRead) {
+    console.error('Error buscando cliente para borrar:', errRead);
+    alert('Error al consultar el cliente: ' + errRead.message);
     return;
   }
+
+  const nombre = c?.nombre || c?.razon_social || c?.rif || id;
+  if (!confirm(`¿Eliminar al cliente "${nombre}"? Esta acción no se puede deshacer.`)) {
+    return;
+  }
+
+  const { error: errDel } = await db
+    .from('clientes')
+    .delete()
+    .eq('id', id);
+
+  if (errDel) {
+    console.error('Error al eliminar cliente en SQL:', errDel);
+    alert(
+      'No se pudo borrar el cliente en SQL: ' +
+      errDel.message +
+      (errDel.details ? ' (' + errDel.details + ')' : '')
+    );
+    return;
+  }
+
+  const msg = document.getElementById('msg-cliente');
+  if (msg) msg.textContent = 'Cliente eliminado de SQL.';
+
   await cargarClientes();
 }
 
@@ -779,8 +926,12 @@ async function verDetalleCliente(clienteId) {
   const nombre = c.nombre || c.razon_social || 'Cliente';
   const correoTxt = _obtenerCorreoCliente(c);
   const diasVisita = _obtenerDiasVisitaCliente(c);
+  const creadorTxt = _obtenerCreadorCliente(c) || 'No registrado';
+  const fechaCreaTxt = _formatearFechaHoraCli(_obtenerFechaCreacionCliente(c)) || 'No registrada';
+
   document.getElementById('titulo-detalle-cliente').textContent = `Estado de Cuenta: ${nombre}`;
-  document.getElementById('subtitulo-detalle-cliente').textContent = `RIF/CI: ${c.rif || c.cedula || '—'} · Lista: ${_etiquetaTipoClienteCli(c.tipo_cliente)} · Correo: ${correoTxt || '—'} · Visitas: ${diasVisita.length ? diasVisita.join(', ') : 'No asignados'}`;
+  document.getElementById('subtitulo-detalle-cliente').textContent =
+    `RIF/CI: ${c.rif || c.cedula || '—'} · Lista: ${_etiquetaTipoClienteCli(c.tipo_cliente)} · Correo: ${correoTxt || '—'} · Visitas: ${diasVisita.length ? diasVisita.join(', ') : 'No asignados'}`;
 
   cont.innerHTML = 'Consultando ventas y saldo en SQL...';
   overlay.style.display = 'flex';
@@ -832,10 +983,11 @@ async function verDetalleCliente(clienteId) {
         <span class="cli-kpi-val">${envases}</span>
       </div>
       <div class="cli-kpi-box">
-        <span class="cli-kpi-lbl">Correo / Visitas / Dirección</span>
+        <span class="cli-kpi-lbl">Registro / Visitas / Dirección</span>
         <span style="font-size:11.5px; color:#334155; display:block; margin-top:4px;">
-          ${correoTxt ? `${_escaparHtmlCli(correoTxt)}<br/>` : ''}
-          <strong>${_escaparHtmlCli(diasVisita.length ? diasVisita.join(', ') : 'Sin días')}</strong><br/>
+          <strong>Creado por:</strong> ${_escaparHtmlCli(creadorTxt)}<br/>
+          <strong>Fecha/Hora:</strong> ${_escaparHtmlCli(fechaCreaTxt)}<br/>
+          <strong>Visitas:</strong> ${_escaparHtmlCli(diasVisita.length ? diasVisita.join(', ') : 'Sin días')}<br/>
           ${_escaparHtmlCli(c.direccion || '—')}
         </span>
       </div>
