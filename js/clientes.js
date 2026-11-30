@@ -979,11 +979,6 @@ async function verDetalleCliente(clienteId) {
   const limiteUsd = Number(c.limite_credito_usd ?? 0);
   const envases = Number(c.envases_en_calle ?? c.casilleros_en_calle ?? 0);
 
-  let totalPagadoUsd = 0;
-  for (const p of pagosCli) {
-    totalPagadoUsd += Number(p.monto_usd ?? p.abono_usd ?? p.total_usd ?? p.monto ?? 0);
-  }
-
   const filasVentas = ventasCli.length === 0
     ? '<tr><td colspan="4">No hay ventas registradas para este cliente en SQL.</td></tr>'
     : ventasCli.map(v => {
@@ -1029,14 +1024,10 @@ async function verDetalleCliente(clienteId) {
     }).join('');
 
   cont.innerHTML = `
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; margin-bottom:12px;">
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:8px; margin-bottom:12px;">
       <div class="cli-kpi-box">
         <span class="cli-kpi-lbl">Saldo Pendiente</span>
         <span class="cli-kpi-val" style="color:${saldoUsd > 0 ? '#b45309' : '#15803d'};">${_formatearUsdCli(saldoUsd)}</span>
-      </div>
-      <div class="cli-kpi-box">
-        <span class="cli-kpi-lbl">Total Pagado</span>
-        <span class="cli-kpi-val" style="color:#15803d;">${_formatearUsdCli(totalPagadoUsd)}</span>
       </div>
       <div class="cli-kpi-box">
         <span class="cli-kpi-lbl">Límite Crédito</span>
