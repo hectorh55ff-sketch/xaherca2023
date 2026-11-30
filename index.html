@@ -370,6 +370,7 @@
   <script src="js/productos-compras.js"></script>
   <script src="js/productos.js"></script>
   <script src="js/clientes.js"></script>
+  <script src="js/pedidos-facturacion.js"></script>
 
   <script>
     function mostrarSeccion(idSeccion) {
@@ -413,6 +414,17 @@
           host.innerHTML = `
             <div style="padding:12px; border:1px solid #fecaca; background:#fef2f2; color:#991b1b; border-radius:6px;">
               No se cargó <strong>js/clientes.js</strong>. Revisa que el archivo exista en <code>js/clientes.js</code> y no tenga errores de sintaxis en la consola (F12).
+            </div>
+          `;
+        }
+      } else if (idSeccion === 'sec-pedidos') {
+        const hostPed = document.getElementById('contenedor-pedidos');
+        if (typeof cargarModuloPedidosFacturacion === 'function') {
+          cargarModuloPedidosFacturacion();
+        } else if (hostPed) {
+          hostPed.innerHTML = `
+            <div style="padding:12px; border:1px solid #fecaca; background:#fef2f2; color:#991b1b; border-radius:6px;">
+              No se cargó <strong>js/pedidos-facturacion.js</strong>. Revisa que el archivo exista en <code>js/pedidos-facturacion.js</code> y no tenga errores en la consola (F12).
             </div>
           `;
         }
