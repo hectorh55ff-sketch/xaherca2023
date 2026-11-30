@@ -216,6 +216,64 @@ function _siglaProductoPf(prod) {
   return (nom.slice(0, 2) || 'PR');
 }
 
+function _obtenerCasillerosPendientesClientePf(ped) {
+  if (ped && ped.casilleros_pendientes_previos !== undefined && ped.casilleros_pendientes_previos !== null) {
+    return Math.max(0, parseInt(ped.casilleros_pendientes_previos, 10) || 0);
+  }
+  const cli =
+    (_pfCatalogoClientes || []).find(c => String(c.id) === String(ped?.cliente_id)) ||
+    (_pfClienteActual && String(_pfClienteActual.id) === String(ped?.cliente_id) ? _pfClienteActual : null);
+
+  return Math.max(
+    0,
+    parseInt(
+      cli?.casilleros_pendientes ??
+      cli?.envases_en_calle ??
+      cli?.casilleros_en_calle ??
+      cli?.vacios_pendientes ??
+      0,
+      10
+    ) || 0
+  );
+}
+
+function _calcularCasillerosEnDespachoPf(items) {
+  const lista = Array.isArray(items) ? items : [];
+  let total = 0;
+
+  for (const it of lista) {
+    const cant = Number(it?.cantidad || 0);
+    if (cant <= 0) continue;
+
+    if (it?.casilleros !== undefined && it?.casilleros !== null && !Number.isNaN(Number(it.casilleros))) {
+      total += Number(it.casilleros);
+      continue;
+    }
+
+    const prod = (_pfCatalogoProductos || []).find(p => String(p.id) === String(it?.producto_id));
+    const factor = Number(
+      it?.casilleros_por_unidad ??
+      prod?.casilleros_por_unidad ??
+      prod?.casilleros ??
+      prod?.envases ??
+      0
+    );
+
+    if (factor > 0) {
+      total += cant * factor;
+    }
+  }
+
+  return Math.max(0, Math.round(total));
+}
+
+function _formatearNotaCasillerosPf(pendientePrevio, enDespacho) {
+  const pend = Math.max(0, parseInt(pendientePrevio, 10) || 0);
+  const desp = Math.max(0, parseInt(enDespacho, 10) || 0);
+  const totalPend = pend + desp;
+  return `Casillero pendiente: ${pend} · Casillero en este despacho: ${desp} = Total casillero pendiente: ${totalPend}`;
+}
+
 function _badgeEstadoPedidoPf(estado) {
   const e = String(estado || 'pendiente_facturacion').toLowerCase();
   if (e === 'aprobado_facturado' || e === 'facturado' || e === 'aprobado') {
@@ -968,7 +1026,7 @@ function renderizarResumenClientePosPf() {
   const diasCred = Number(c.dias_credito ?? 0);
   const escalaTxt = _etiquetaEscalaPf(c.tipo_cliente);
   const rutaTxt = c.zona || c.ruta || 'Sin ruta';
-  const vacios = Number(c.envases_en_calle ?? c.casilleros_en_calle ?? 0);
+  const vacios = Number(c.casilleros_pendientes ?? c.envases_en_calle ?? c.casilleros_en_calle ?? 0);
   const idEsc = String(c.id).replace(/'/g, "\\'");
 
   box.innerHTML = `
@@ -1127,7 +1185,7 @@ function seleccionarProductoPosPf(prodId) {
   const stock = _stockProductoPf(prod);
   const sku = _skuProductoPf(prod);
   const nombre = _nombreProductoPf(prod);
-  const vaciosCli = Number(_pfClienteActual?.envases_en_calle ?? _pfClienteActual?.casilleros_en_calle ?? 0);
+  const vaciosCli = Number(_pfClienteActual?.casilleros_pendientes ?? _pfClienteActual?.envases_en_calle ?? _pfClienteActual?.casilleros_en_calle ?? 0);
 
   box.innerHTML = `
     <div style="font-size:11px; font-weight:800; color:#64748b; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
@@ -1557,16 +1615,30 @@ function abrirEvaluacionPedidoFacturacion(pedidoId) {
   const obsInicial = ped.observaciones || '';
   const yaFacturado = ['aprobado_facturado', 'facturado', 'aprobado'].includes(String(ped.estado || '').toLowerCase());
 
+  const casPendInicial = _obtenerCasillerosPendientesClientePf(ped);
+  const casDespInicial = ped.casilleros_despacho !== undefined && ped.casilleros_despacho !== null
+    ? Math.max(0, parseInt(ped.casilleros_despacho, 10) || 0)
+    : _calcularCasillerosEnDespachoPf(_pfItemsEdicionFacturacion);
+
   cuerpo.innerHTML = `
     <div class="grid" style="margin-bottom:10px;">
       <div>
         <label for="pf-eval-descuento">Ajustar Descuento ($)</label>
         <input id="pf-eval-descuento" type="number" step="0.01" min="0" value="${descInicial}" oninput="recalcularTotalesEvaluacionPf()" />
       </div>
-      <div style="grid-column: span 2;">
-        <label for="pf-eval-obs">Nota de Administración / Facturación</label>
-        <input id="pf-eval-obs" type="text" value="${_escaparPf(obsInicial)}" placeholder="Observaciones de aprobación o modificación..." />
+      <div>
+        <label for="pf-eval-cas-pend">Casillero Pendiente (Previo)</label>
+        <input id="pf-eval-cas-pend" type="number" step="1" min="0" value="${casPendInicial}" oninput="actualizarNotaCasillerosEvaluacionPf()" />
       </div>
+      <div>
+        <label for="pf-eval-cas-desp">Casillero en este Despacho</label>
+        <input id="pf-eval-cas-desp" type="number" step="1" min="0" value="${casDespInicial}" oninput="actualizarNotaCasillerosEvaluacionPf()" />
+      </div>
+    </div>
+
+    <div style="margin-bottom:10px;">
+      <label for="pf-eval-obs">Nota de Administración / Facturación</label>
+      <input id="pf-eval-obs" type="text" value="${_escaparPf(obsInicial)}" placeholder="Observaciones de aprobación o modificación..." />
     </div>
 
     <div style="overflow-x:auto;">
@@ -1598,6 +1670,10 @@ function abrirEvaluacionPedidoFacturacion(pedidoId) {
       </div>
     </div>
 
+    <div id="pf-eval-nota-casilleros" style="margin-top:10px; padding:9px 12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; font-size:12.5px; font-weight:700; color:#1e3a8a;">
+      ${_escaparPf(_formatearNotaCasillerosPf(casPendInicial, casDespInicial))}
+    </div>
+
     <div style="margin-top:14px; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
       <button type="button" class="btn-accion-admin btn-eliminar-usr pf-btn-sm" onclick="rechazarPedidoEvaluacionPf()">
         Rechazar Pedido
@@ -1624,6 +1700,15 @@ function cerrarModalEvaluarPedidoPf() {
   if (overlay) overlay.style.display = 'none';
   _pfPedidoEditandoFacturacion = null;
   _pfItemsEdicionFacturacion = [];
+}
+
+function actualizarNotaCasillerosEvaluacionPf() {
+  const pend = Math.max(0, parseInt(document.getElementById('pf-eval-cas-pend')?.value, 10) || 0);
+  const desp = Math.max(0, parseInt(document.getElementById('pf-eval-cas-desp')?.value, 10) || 0);
+  const elNota = document.getElementById('pf-eval-nota-casilleros');
+  if (elNota) {
+    elNota.textContent = _formatearNotaCasillerosPf(pend, desp);
+  }
 }
 
 function renderizarItemsEvaluacionPf() {
@@ -1770,7 +1855,7 @@ async function rechazarPedidoEvaluacionPf() {
   await cargarModuloPedidosFacturacion();
 }
 
-async function _emitirFacturaDesdePedidoPf(ped, itemsFinales, descFinal, obsFinal) {
+async function _emitirFacturaDesdePedidoPf(ped, itemsFinales, descFinal, obsFinal, casillerosOverride = null) {
   const aprobador = _usuarioActualPf();
   const tasa = Number(ped.tasa_cambio || _obtenerTasaActivaPf());
   const sub = Number((itemsFinales || []).reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0).toFixed(2));
@@ -1779,6 +1864,17 @@ async function _emitirFacturaDesdePedidoPf(ped, itemsFinales, descFinal, obsFina
   const ahoraIso = new Date().toISOString();
 
   await _conciliarStockModificacionPedidoPf(ped.items, itemsFinales);
+
+  const casPendPrevio = casillerosOverride?.pendientes !== undefined
+    ? Math.max(0, parseInt(casillerosOverride.pendientes, 10) || 0)
+    : _obtenerCasillerosPendientesClientePf(ped);
+
+  const casDespacho = casillerosOverride?.despacho !== undefined
+    ? Math.max(0, parseInt(casillerosOverride.despacho, 10) || 0)
+    : _calcularCasillerosEnDespachoPf(itemsFinales);
+
+  const totalCasPend = casPendPrevio + casDespacho;
+  const notaCasilleros = _formatearNotaCasillerosPf(casPendPrevio, casDespacho);
 
   const correlativoFac = String((_pfFacturasCache?.length || 0) + 1).padStart(4, '0');
   const numeroFactura = `FAC-${correlativoFac}`;
@@ -1799,6 +1895,10 @@ async function _emitirFacturaDesdePedidoPf(ped, itemsFinales, descFinal, obsFina
     total_usd: totUsd,
     total_bs: totBs,
     saldo_pendiente_usd: totUsd,
+    casilleros_pendientes_previos: casPendPrevio,
+    casilleros_despacho: casDespacho,
+    total_casilleros_pendientes: totalCasPend,
+    nota_casilleros: notaCasilleros,
     observaciones: obsFinal || ped.observaciones || null,
     items: itemsFinales,
     estado: 'emitida',
@@ -1826,6 +1926,10 @@ async function _emitirFacturaDesdePedidoPf(ped, itemsFinales, descFinal, obsFina
       subtotal_usd: sub,
       total_usd: totUsd,
       total_bs: totBs,
+      casilleros_pendientes_previos: casPendPrevio,
+      casilleros_despacho: casDespacho,
+      total_casilleros_pendientes: totalCasPend,
+      nota_casilleros: notaCasilleros,
       observaciones: obsFinal || ped.observaciones || null,
       factura_id: facCreada?.id ? String(facCreada.id) : numeroFactura,
       aprobado_por: aprobador,
@@ -1838,24 +1942,33 @@ async function _emitirFacturaDesdePedidoPf(ped, itemsFinales, descFinal, obsFina
     return;
   }
 
-  if (ped.cliente_id && totUsd > 0) {
+  if (ped.cliente_id) {
     try {
       const { data: cliActual } = await db
         .from('clientes')
-        .select('id, saldo_pendiente_usd')
+        .select('*')
         .eq('id', ped.cliente_id)
         .maybeSingle();
 
-      if (cliActual && cliActual.saldo_pendiente_usd !== undefined) {
-        const nuevoSaldo = Number((Number(cliActual.saldo_pendiente_usd || 0) + totUsd).toFixed(2));
-        await db.from('clientes').update({ saldo_pendiente_usd: nuevoSaldo }).eq('id', cliActual.id);
+      if (cliActual) {
+        const patchCliente = {};
+        if (totUsd > 0 && cliActual.saldo_pendiente_usd !== undefined) {
+          patchCliente.saldo_pendiente_usd = Number((Number(cliActual.saldo_pendiente_usd || 0) + totUsd).toFixed(2));
+        }
+        if (cliActual.envases_en_calle !== undefined) patchCliente.envases_en_calle = totalCasPend;
+        if (cliActual.casilleros_en_calle !== undefined) patchCliente.casilleros_en_calle = totalCasPend;
+        if (cliActual.casilleros_pendientes !== undefined) patchCliente.casilleros_pendientes = totalCasPend;
+
+        if (Object.keys(patchCliente).length > 0) {
+          await db.from('clientes').update(patchCliente).eq('id', cliActual.id);
+        }
       }
     } catch (_) {}
   }
 
   const msg = document.getElementById('pf-msg');
   if (msg) {
-    msg.textContent = `Pedido ${ped.numero_pedido || ped.id} aprobado por ${aprobador} · Factura ${numeroFactura} emitida.`;
+    msg.textContent = `Pedido ${ped.numero_pedido || ped.id} aprobado · Factura ${numeroFactura} emitida · ${notaCasilleros}`;
   }
 
   cerrarModalEvaluarPedidoPf();
@@ -1871,12 +1984,15 @@ async function aprobarYFacturarEvaluacionPf() {
 
   const desc = Math.max(0, parseFloat(document.getElementById('pf-eval-descuento')?.value) || 0);
   const obs = (document.getElementById('pf-eval-obs')?.value || '').trim() || null;
+  const pendientes = Math.max(0, parseInt(document.getElementById('pf-eval-cas-pend')?.value, 10) || 0);
+  const despacho = Math.max(0, parseInt(document.getElementById('pf-eval-cas-desp')?.value, 10) || 0);
 
   await _emitirFacturaDesdePedidoPf(
     _pfPedidoEditandoFacturacion,
     _pfItemsEdicionFacturacion,
     desc,
-    obs
+    obs,
+    { pendientes, despacho }
   );
 }
 
@@ -1918,6 +2034,14 @@ function verDetalleFacturaPf(facturaId) {
       </tr>
     `).join('');
 
+  const pendPrev = f.casilleros_pendientes_previos !== undefined && f.casilleros_pendientes_previos !== null
+    ? f.casilleros_pendientes_previos
+    : _obtenerCasillerosPendientesClientePf(f);
+  const despAct = f.casilleros_despacho !== undefined && f.casilleros_despacho !== null
+    ? f.casilleros_despacho
+    : _calcularCasillerosEnDespachoPf(items);
+  const notaFinal = f.nota_casilleros || _formatearNotaCasillerosPf(pendPrev, despAct);
+
   document.getElementById('pf-titulo-evaluar').textContent = `Factura ${f.numero_factura || f.id}`;
   document.getElementById('pf-subtitulo-evaluar').textContent =
     `Cliente: ${f.cliente_nombre || '—'} (${f.cliente_rif || '—'}) · Aprobado por: ${f.aprobado_por || '—'} · Fecha: ${_fechaHoraPf(f.fecha_emision)}`;
@@ -1943,6 +2067,9 @@ function verDetalleFacturaPf(facturaId) {
       <div style="font-size:15px; font-weight:800; color:#0f172a;">
         Total: ${_usdPf(f.total_usd)} · ${_bsPf(f.total_bs, 4)}
       </div>
+    </div>
+    <div style="margin-top:10px; padding:10px 12px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px; font-weight:700; color:#0f172a;">
+      Nota de Casilleros: ${_escaparPf(notaFinal)}
     </div>
   `;
 
