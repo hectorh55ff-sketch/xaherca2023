@@ -26,6 +26,12 @@ function _formatearUsdCli(valor) {
   return '$' + num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+function _formatearBsCli(valor) {
+  const num = Number(valor || 0);
+  if (typeof _formatoBs === 'function') return _formatoBs(num);
+  return 'Bs. ' + num.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 function _etiquetaTipoClienteCli(tipo) {
   const t = String(tipo || 'normal').trim().toLowerCase();
   if (t === 'mayorista') return 'Mayorista';
@@ -820,7 +826,6 @@ async function guardarClienteSql(event) {
     ? await db.from('clientes').update(datosActualizar).eq('id', id)
     : await db.from('clientes').insert(datosInsertar);
 
-  // Respaldo por si la tabla aún no tiene las columnas de auditoría
   if (res.error && /column|schema cache/i.test(res.error.message || '')) {
     res = id
       ? await db.from('clientes').update(payload).eq('id', id)
@@ -933,23 +938,51 @@ async function verDetalleCliente(clienteId) {
   document.getElementById('subtitulo-detalle-cliente').textContent =
     `RIF/CI: ${c.rif || c.cedula || '—'} · Lista: ${_etiquetaTipoClienteCli(c.tipo_cliente)} · Correo: ${correoTxt || '—'} · Visitas: ${diasVisita.length ? diasVisita.join(', ') : 'No asignados'}`;
 
-  cont.innerHTML = 'Consultando ventas y saldo en SQL...';
+  cont.innerHTML = 'Consultando ventas, pagos y saldo en SQL...';
   overlay.style.display = 'flex';
+
+  const nomLower = String(nombre).trim().toLowerCase();
+  const rifLower = String(c.rif || c.cedula || '').trim().toLowerCase();
+
+  const _perteneceAlCliente = (reg) => {
+    if (!reg) return false;
+    if (reg.cliente_id != null && String(reg.cliente_id) === String(c.id)) return true;
+    const nomReg = String(reg.cliente_nombre || reg.cliente || reg.razon_social || '').trim().toLowerCase();
+    if (nomLower && nomReg && nomReg === nomLower) return true;
+    const rifReg = String(reg.cliente_rif || reg.rif || '').trim().toLowerCase();
+    if (rifLower && rifReg && rifReg === rifLower) return true;
+    return false;
+  };
 
   let ventasCli = [];
   try {
     const { data: vData } = await db.from('ventas').select('*');
-    ventasCli = (vData || []).filter(v => {
-      if (!v) return false;
-      if (v.cliente_id != null && String(v.cliente_id) === String(c.id)) return true;
-      const nomV = String(v.cliente_nombre || v.cliente || '').trim().toLowerCase();
-      return Boolean(nomV && nomV === String(nombre).trim().toLowerCase());
-    });
+    ventasCli = (vData || []).filter(_perteneceAlCliente);
   } catch (_) {}
+
+  let pagosCli = [];
+  const tablasPagosCandidatas = ['pagos', 'cobranzas', 'abonos'];
+  for (const tablaPago of tablasPagosCandidatas) {
+    try {
+      const { data: pData, error: pErr } = await db.from(tablaPago).select('*');
+      if (!pErr && Array.isArray(pData)) {
+        const encontrados = pData.filter(_perteneceAlCliente);
+        if (encontrados.length > 0 || tablaPago === 'pagos') {
+          pagosCli = encontrados;
+          if (encontrados.length > 0) break;
+        }
+      }
+    } catch (_) {}
+  }
 
   const saldoUsd = Number(c.saldo_pendiente_usd ?? c.saldo_usd ?? 0);
   const limiteUsd = Number(c.limite_credito_usd ?? 0);
   const envases = Number(c.envases_en_calle ?? c.casilleros_en_calle ?? 0);
+
+  let totalPagadoUsd = 0;
+  for (const p of pagosCli) {
+    totalPagadoUsd += Number(p.monto_usd ?? p.abono_usd ?? p.total_usd ?? p.monto ?? 0);
+  }
 
   const filasVentas = ventasCli.length === 0
     ? '<tr><td colspan="4">No hay ventas registradas para este cliente en SQL.</td></tr>'
@@ -968,11 +1001,42 @@ async function verDetalleCliente(clienteId) {
       `;
     }).join('');
 
+  const filasPagos = pagosCli.length === 0
+    ? '<tr><td colspan="5">No hay pagos registrados para este cliente en SQL.</td></tr>'
+    : pagosCli.map(p => {
+      const fecRaw = p.fecha_pago || p.fecha || p.created_at || '—';
+      const fecTxt = String(fecRaw).length > 10 ? _formatearFechaHoraCli(fecRaw) : String(fecRaw);
+      const metodo = p.metodo_pago || p.metodo || p.forma_pago || p.tipo_pago || '—';
+      const ref = p.referencia || p.nro_referencia || p.comprobante || p.documento || '—';
+      const obs = p.observacion || p.nota || p.registrado_por || p.usuario || '';
+      const montoUsd = Number(p.monto_usd ?? p.abono_usd ?? p.total_usd ?? p.monto ?? 0);
+      const montoBs = Number(p.monto_bs ?? p.total_bs ?? 0);
+
+      return `
+        <tr>
+          <td>${_escaparHtmlCli(fecTxt)}</td>
+          <td>
+            <strong>${_escaparHtmlCli(metodo)}</strong>
+            ${obs ? `<span class="cli-mini-line">${_escaparHtmlCli(obs)}</span>` : ''}
+          </td>
+          <td>${_escaparHtmlCli(ref)}</td>
+          <td style="text-align:right; color:#64748b;">
+            ${montoBs > 0 ? _escaparHtmlCli(_formatearBsCli(montoBs)) : '—'}
+          </td>
+          <td style="text-align:right; font-weight:700; color:#15803d;">${_formatearUsdCli(montoUsd)}</td>
+        </tr>
+      `;
+    }).join('');
+
   cont.innerHTML = `
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:8px; margin-bottom:12px;">
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px; margin-bottom:12px;">
       <div class="cli-kpi-box">
         <span class="cli-kpi-lbl">Saldo Pendiente</span>
         <span class="cli-kpi-val" style="color:${saldoUsd > 0 ? '#b45309' : '#15803d'};">${_formatearUsdCli(saldoUsd)}</span>
+      </div>
+      <div class="cli-kpi-box">
+        <span class="cli-kpi-lbl">Total Pagado</span>
+        <span class="cli-kpi-val" style="color:#15803d;">${_formatearUsdCli(totalPagadoUsd)}</span>
       </div>
       <div class="cli-kpi-box">
         <span class="cli-kpi-lbl">Límite Crédito</span>
@@ -991,6 +1055,22 @@ async function verDetalleCliente(clienteId) {
           ${_escaparHtmlCli(c.direccion || '—')}
         </span>
       </div>
+    </div>
+
+    <div style="font-weight:700; margin-bottom:6px; color:#0f172a;">Historial de Pagos Registrados</div>
+    <div style="overflow-x:auto; margin-bottom:14px;">
+      <table class="cli-table">
+        <thead>
+          <tr>
+            <th>Fecha / Hora</th>
+            <th>Método / Detalle</th>
+            <th>Referencia</th>
+            <th style="text-align:right;">Monto Bs.</th>
+            <th style="text-align:right;">Monto USD</th>
+          </tr>
+        </thead>
+        <tbody>${filasPagos}</tbody>
+      </table>
     </div>
 
     <div style="font-weight:700; margin-bottom:6px; color:#0f172a;">Facturas / Ventas Asociadas</div>
