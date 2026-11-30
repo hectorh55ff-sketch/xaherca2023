@@ -5,7 +5,12 @@ let _pfCatalogoClientes = [];
 let _pfCatalogoProductos = [];
 let _pfPedidosCache = [];
 let _pfFacturasCache = [];
-let _pfItemsBorradorPedido = [];
+
+let _pfClienteActual = null;
+let _pfProductoSeleccionado = null;
+let _pfCategoriaFiltro = 'Todo';
+let _pfItemsPedido = [];
+
 let _pfPedidoEditandoFacturacion = null;
 let _pfItemsEdicionFacturacion = [];
 
@@ -25,8 +30,11 @@ function _usdPf(num) {
   return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function _bsPf(num) {
+function _bsPf(num, decimales = 2) {
   const v = Number(num || 0);
+  if (decimales === 4) {
+    return 'Bs. ' + v.toLocaleString('es-VE', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  }
   if (typeof _formatoBs === 'function') return _formatoBs(v);
   return 'Bs. ' + v.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -98,7 +106,14 @@ function _obtenerTasaActivaPf() {
   return 1;
 }
 
-function _precioProductoPorTipoPf(prod, tipoCliente) {
+function _etiquetaEscalaPf(tipo) {
+  const t = String(tipo || 'normal').trim().toLowerCase();
+  if (t === 'mayorista') return 'Mayorista';
+  if (t === 'distribuidor') return 'Distribuidor';
+  return 'Normal';
+}
+
+function _precioProductoPorEscalaPf(prod, tipoCliente) {
   const tipo = String(tipoCliente || 'normal').trim().toLowerCase();
   const base = Number(
     prod?.precio_usd ??
@@ -127,6 +142,26 @@ function _skuProductoPf(prod) {
   return String(prod?.sku || prod?.codigo || prod?.id || '').trim();
 }
 
+function _categoriaProductoPf(prod) {
+  const raw = String(prod?.categoria || prod?.marca || prod?.grupo || '').trim();
+  return raw || 'Sin Categoría';
+}
+
+function _stockProductoPf(prod) {
+  return Number(prod?.stock ?? prod?.existencia ?? prod?.cantidad ?? prod?.stock_actual ?? 0);
+}
+
+function _loteFefoProductoPf(prod) {
+  return String(prod?.lote_fefo || prod?.fefo || prod?.lote || _stockProductoPf(prod) || '—').trim();
+}
+
+function _siglaProductoPf(prod) {
+  const sku = _skuProductoPf(prod).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  if (sku.length >= 2) return sku.slice(0, 3);
+  const nom = _nombreProductoPf(prod).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  return (nom.slice(0, 2) || 'PR');
+}
+
 function _badgeEstadoPedidoPf(estado) {
   const e = String(estado || 'pendiente_facturacion').toLowerCase();
   if (e === 'aprobado_facturado' || e === 'facturado' || e === 'aprobado') {
@@ -152,12 +187,12 @@ function _badgeEstadoFacturaPf(estado) {
 function obtenerPlantillaPedidosFacturacion() {
   return `
     <style>
-      .pf-shell { border:1px solid #e5e7eb; box-shadow:none; padding:14px 16px; margin-bottom:0; }
+      .pf-shell { border:1px solid #e5e7eb; box-shadow:none; padding:16px 18px; margin-bottom:0; background:#ffffff; border-radius:10px; }
       .pf-subbar-card {
-        background:#ffffff;
-        border:1px solid #e5e7eb;
+        background:#f8fafc;
+        border:1px solid #e2e8f0;
         border-radius:10px;
-        padding:12px 14px;
+        padding:10px 14px;
         margin-bottom:14px;
         display:flex;
         justify-content:space-between;
@@ -181,6 +216,173 @@ function obtenerPlantillaPedidosFacturacion() {
       .pf-subbtn:hover { background:#334155; }
       .pf-subbtn.activo { background:#2563eb; color:#ffffff; }
       .pf-subbtn.activo:hover { background:#1d4ed8; }
+
+      .pf-pos-header {
+        display:flex;
+        justify-content:space-between;
+        align-items:flex-start;
+        gap:12px;
+        flex-wrap:wrap;
+        margin-bottom:14px;
+      }
+      .pf-pos-grid {
+        display:grid;
+        grid-template-columns:minmax(310px, 1.05fr) minmax(340px, 1fr);
+        gap:16px;
+        align-items:start;
+      }
+      @media (max-width: 960px) {
+        .pf-pos-grid { grid-template-columns:1fr; }
+      }
+      .pf-panel {
+        background:#ffffff;
+        border:1px solid #e2e8f0;
+        border-radius:10px;
+        padding:14px;
+      }
+      .pf-deuda-card {
+        background:#fff1f2;
+        border:1px solid #fecdd3;
+        border-radius:10px;
+        padding:12px 14px;
+        margin-top:12px;
+      }
+      .pf-deuda-top {
+        display:flex;
+        justify-content:space-between;
+        align-items:center;
+        gap:8px;
+        flex-wrap:wrap;
+      }
+      .pf-vigente-pill {
+        display:inline-block;
+        background:#dcfce7;
+        color:#166534;
+        border:1px solid #86efac;
+        border-radius:8px;
+        padding:4px 9px;
+        font-size:11.5px;
+        font-weight:700;
+        margin-top:8px;
+      }
+      .pf-cat-pills {
+        display:flex;
+        gap:6px;
+        flex-wrap:wrap;
+        margin-top:14px;
+        margin-bottom:10px;
+      }
+      .pf-cat-btn {
+        appearance:none;
+        border:1px solid #e2e8f0;
+        background:#f1f5f9;
+        color:#334155;
+        font-size:12px;
+        font-weight:700;
+        padding:6px 12px;
+        border-radius:999px;
+        cursor:pointer;
+      }
+      .pf-cat-btn.activo {
+        background:#d946ef;
+        border-color:#d946ef;
+        color:#ffffff;
+      }
+      .pf-sec-label {
+        font-size:11px;
+        font-weight:800;
+        letter-spacing:0.04em;
+        color:#64748b;
+        text-transform:uppercase;
+        margin:12px 0 8px;
+      }
+      .pf-prod-grid {
+        display:grid;
+        grid-template-columns:repeat(auto-fill, minmax(150px, 1fr));
+        gap:10px;
+      }
+      .pf-prod-card {
+        border:1px solid #e2e8f0;
+        border-radius:10px;
+        padding:8px;
+        background:#ffffff;
+        cursor:pointer;
+        transition:border-color 0.14s ease, box-shadow 0.14s ease, transform 0.12s ease;
+        display:flex;
+        flex-direction:column;
+        justify-content:space-between;
+      }
+      .pf-prod-card:hover {
+        border-color:#93c5fd;
+        box-shadow:0 4px 10px rgba(37,99,235,0.08);
+      }
+      .pf-prod-card.seleccionado {
+        border:2px solid #2563eb;
+        box-shadow:0 6px 14px rgba(37,99,235,0.14);
+      }
+      .pf-prod-meta {
+        display:flex;
+        justify-content:space-between;
+        font-size:10.5px;
+        color:#64748b;
+        margin-bottom:5px;
+      }
+      .pf-prod-banner {
+        height:44px;
+        border-radius:7px;
+        background:linear-gradient(135deg, #ede9fe 0%, #e0e7ff 100%);
+        color:#4338ca;
+        font-weight:800;
+        font-size:14px;
+        display:flex;
+        align-items:center;
+        justify-content:center;
+        margin-bottom:7px;
+      }
+      .pf-prod-nombre {
+        font-size:12px;
+        font-weight:700;
+        color:#0f172a;
+        line-height:1.25;
+        margin-bottom:6px;
+      }
+      .pf-prod-precio {
+        font-size:13px;
+        font-weight:800;
+        color:#2563eb;
+        text-align:center;
+        padding-top:4px;
+        border-top:1px solid #f1f5f9;
+      }
+      .pf-sel-box {
+        background:#f8fafc;
+        border:1px solid #e2e8f0;
+        border-radius:10px;
+        padding:12px;
+        margin-bottom:10px;
+      }
+      .pf-total-panel {
+        background:#f8fafc;
+        border:1px solid #e2e8f0;
+        border-radius:10px;
+        padding:12px 14px;
+        margin-top:12px;
+      }
+      .pf-btn-emitir {
+        appearance:none;
+        border:none;
+        border-radius:8px;
+        background:#15803d;
+        color:#ffffff;
+        font-size:14px;
+        font-weight:700;
+        padding:11px 16px;
+        width:100%;
+        cursor:pointer;
+        margin-top:10px;
+      }
+      .pf-btn-emitir:hover { background:#166534; }
+
       .pf-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:10px; margin-bottom:12px; }
       .pf-kpi { background:#f8fafc; border:1px solid #e2e8f0; border-radius:9px; padding:10px 12px; }
       .pf-kpi-lbl { font-size:11px; color:#64748b; display:block; }
@@ -200,7 +402,6 @@ function obtenerPlantillaPedidosFacturacion() {
       }
       .pf-badge-pendiente { display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; border-radius:999px; font-weight:700; padding:2px 7px; font-size:10.5px; }
       .pf-badge-emitida { display:inline-block; background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; border-radius:999px; font-weight:700; padding:2px 7px; font-size:10.5px; }
-      .pf-box-cliente { background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:9px 12px; margin-bottom:12px; font-size:12px; color:#334155; }
       .pf-totales-box { background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; margin-top:10px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
     </style>
 
@@ -215,77 +416,181 @@ function obtenerPlantillaPedidosFacturacion() {
           </button>
         </div>
 
-        <button type="button" class="btn-accion-admin btn-primary-admin" style="padding:8px 14px; font-size:12.5px;" onclick="abrirModalNuevoPedido()">
-          + Nuevo Pedido
-        </button>
+        <div style="font-size:12px; color:#475569;">
+          <strong>Vendedor / Usuario:</strong> ${_escaparPf(_usuarioActualPf())} ·
+          <strong>Tasa:</strong> ${_bsPf(_obtenerTasaActivaPf(), 4)}
+        </div>
       </div>
 
       <div id="pf-msg" class="ok-msg"></div>
 
-      <!-- SUBMENÚ 1: PEDIDOS -->
+      <!-- SUBMENÚ 1: PEDIDOS (VENTANA INTERACTIVA DE CARGA + LISTADO DE PEDIDOS) -->
       <div id="pf-vista-pedidos" style="display:${_pfSubpestanaActiva === 'pedidos' ? 'block' : 'none'};">
-        <div class="pf-kpis">
-          <div class="pf-kpi">
-            <span class="pf-kpi-lbl">Pedidos Registrados</span>
-            <span id="pf-kpi-ped-total" class="pf-kpi-val">0</span>
-          </div>
-          <div class="pf-kpi">
-            <span class="pf-kpi-lbl">Pendientes por Facturar</span>
-            <span id="pf-kpi-ped-pend" class="pf-kpi-val" style="color:#b45309;">0</span>
-          </div>
-          <div class="pf-kpi">
-            <span class="pf-kpi-lbl">Monto Pendiente (USD)</span>
-            <span id="pf-kpi-ped-monto" class="pf-kpi-val">$0.00</span>
-          </div>
-          <div class="pf-kpi">
-            <span class="pf-kpi-lbl">Aprobados a Factura</span>
-            <span id="pf-kpi-ped-aprob" class="pf-kpi-val" style="color:#15803d;">0</span>
-          </div>
-        </div>
-
-        <div class="pf-filtros">
-          <div style="flex:1 1 180px; min-width:140px;">
-            <label for="pf-filtro-ped-texto">Buscar N° Pedido / Cliente / Vendedor</label>
-            <input id="pf-filtro-ped-texto" type="text" placeholder="Ej: PED-001, Bodegón, vendedor..." oninput="renderizarTablaPedidosPf()" />
-          </div>
-          <div style="flex:0 0 175px; min-width:140px;">
-            <label for="pf-filtro-ped-estado">Estado del Pedido</label>
-            <select id="pf-filtro-ped-estado" onchange="renderizarTablaPedidosPf()">
-              <option value="">Todos</option>
-              <option value="pendiente_facturacion">Pendiente Facturación</option>
-              <option value="aprobado_facturado">Aprobado / Facturado</option>
-              <option value="rechazado">Rechazado</option>
-            </select>
-          </div>
+        <div class="pf-pos-header">
           <div>
-            <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" style="height:31px;" onclick="limpiarFiltrosPedidosPf()">
-              Limpiar
+            <h4 style="margin:0; font-size:17px; color:#0f172a;">Carga Interactiva de Pedido · Vendedor a Facturación</h4>
+            <small style="color:#64748b; font-size:12px;">
+              Usuario tomando pedido: <strong>${_escaparPf(_usuarioActualPf())}</strong> · Toca un producto para seleccionarlo y sumarlo rápido al pedido.
+            </small>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn-accion-admin btn-primary-admin" style="padding:7px 12px;" onclick="irACrearClienteDesdePedidoPf()">
+              + Agregar Nuevo Cliente
+            </button>
+            <button type="button" class="btn-accion-admin" style="background:#c2410c; color:#ffffff; padding:7px 12px;" onclick="cambiarSubpestanaPedidosFacturacion('facturacion')">
+              Ir a Facturación
             </button>
           </div>
         </div>
 
-        <div style="overflow-x:auto;">
-          <table class="pf-table">
-            <thead>
-              <tr>
-                <th>N° Pedido / Fecha</th>
-                <th>Cliente / Lista</th>
-                <th>Vendedor</th>
-                <th>Ítems</th>
-                <th style="text-align:right;">Total USD</th>
-                <th style="text-align:right;">Total Bs.</th>
-                <th>Estado</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody id="pf-tabla-pedidos">
-              <tr><td colspan="8">Cargando pedidos desde SQL...</td></tr>
-            </tbody>
-          </table>
+        <div class="pf-pos-grid">
+          <!-- COLUMNA IZQUIERDA: CLIENTE, CONDICIÓN, DEUDA/VACÍOS Y CATÁLOGO TÁCTIL -->
+          <div class="pf-panel">
+            <div>
+              <label for="pf-pos-cliente">Cliente</label>
+              <select id="pf-pos-cliente" onchange="seleccionarClientePosPf()">
+                <option value="">Selecciona un cliente...</option>
+              </select>
+            </div>
+
+            <div>
+              <label for="pf-pos-condicion">Condición</label>
+              <select id="pf-pos-condicion" onchange="renderizarResumenClientePosPf()">
+                <option value="Crédito">Crédito</option>
+                <option value="Contado">Contado</option>
+              </select>
+            </div>
+
+            <div id="pf-pos-tarjeta-cliente" class="pf-deuda-card">
+              Selecciona un cliente para consultar su deuda pendiente, crédito y envases en calle.
+            </div>
+
+            <div id="pf-pos-categorias" class="pf-cat-pills"></div>
+
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input id="pf-pos-buscar" type="text" placeholder="Buscar productos por nombre o SKU..." oninput="renderizarCatalogoProductosPosPf()" />
+              <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" style="height:34px;" onclick="limpiarBusquedaPosPf()">
+                Limpiar
+              </button>
+            </div>
+
+            <div class="pf-sec-label">RECIENTES</div>
+            <div id="pf-pos-recientes" class="pf-prod-grid"></div>
+
+            <div id="pf-pos-titulo-todos" class="pf-sec-label">PRODUCTOS</div>
+            <div id="pf-pos-todos" class="pf-prod-grid"></div>
+          </div>
+
+          <!-- COLUMNA DERECHA: PRODUCTO SELECCIONADO, CARRITO DEL PEDIDO Y ENVÍO A FACTURACIÓN -->
+          <div class="pf-panel">
+            <div id="pf-pos-sel-box" class="pf-sel-box">
+              <div style="font-size:11px; font-weight:800; color:#64748b; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
+              <div style="font-size:13px; color:#64748b; margin-top:6px;">Toca un cuadrito de producto para cargarlo aquí.</div>
+            </div>
+
+            <div id="pf-pos-envase-hint" style="font-size:11.5px; color:#64748b; margin-bottom:8px;"></div>
+
+            <div style="overflow-x:auto;">
+              <table class="pf-table">
+                <thead>
+                  <tr>
+                    <th>SKU</th>
+                    <th>FEFO</th>
+                    <th>CANT.</th>
+                    <th>PRECIO</th>
+                    <th>SUBTOTAL</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="pf-pos-items-tbody">
+                  <tr><td colspan="6">Aún no hay productos añadidos al pedido.</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div style="margin-top:10px;">
+              <label for="pf-pos-obs">Observaciones del Vendedor</label>
+              <input id="pf-pos-obs" type="text" placeholder="Ej: Revisar envases en calle, entregar temprano..." />
+            </div>
+
+            <div class="pf-total-panel">
+              <div style="font-size:11.5px; font-weight:800; color:#64748b; text-transform:uppercase;">TOTAL PEDIDO</div>
+              <div id="pf-pos-total-display" style="font-size:20px; font-weight:800; color:#0f172a; margin-top:4px;">
+                $ 0.00 · Bs. 0,0000
+              </div>
+            </div>
+
+            <button type="button" class="pf-btn-emitir" onclick="enviarPedidoPosAFacturacion()">
+              Enviar Pedido a Facturación
+            </button>
+          </div>
+        </div>
+
+        <!-- LISTADO DE PEDIDOS CARGADOS -->
+        <div style="margin-top:22px; padding-top:16px; border-top:1px solid #e2e8f0;">
+          <div class="pf-kpis">
+            <div class="pf-kpi">
+              <span class="pf-kpi-lbl">Pedidos Registrados</span>
+              <span id="pf-kpi-ped-total" class="pf-kpi-val">0</span>
+            </div>
+            <div class="pf-kpi">
+              <span class="pf-kpi-lbl">Pendientes por Facturar</span>
+              <span id="pf-kpi-ped-pend" class="pf-kpi-val" style="color:#b45309;">0</span>
+            </div>
+            <div class="pf-kpi">
+              <span class="pf-kpi-lbl">Monto Pendiente (USD)</span>
+              <span id="pf-kpi-ped-monto" class="pf-kpi-val">$0.00</span>
+            </div>
+            <div class="pf-kpi">
+              <span class="pf-kpi-lbl">Aprobados a Factura</span>
+              <span id="pf-kpi-ped-aprob" class="pf-kpi-val" style="color:#15803d;">0</span>
+            </div>
+          </div>
+
+          <div class="pf-filtros">
+            <div style="flex:1 1 180px; min-width:140px;">
+              <label for="pf-filtro-ped-texto">Buscar N° Pedido / Cliente / Vendedor</label>
+              <input id="pf-filtro-ped-texto" type="text" placeholder="Ej: PED-0001, Bodegón, vendedor..." oninput="renderizarTablaPedidosPf()" />
+            </div>
+            <div style="flex:0 0 175px; min-width:140px;">
+              <label for="pf-filtro-ped-estado">Estado del Pedido</label>
+              <select id="pf-filtro-ped-estado" onchange="renderizarTablaPedidosPf()">
+                <option value="">Todos</option>
+                <option value="pendiente_facturacion">Pendiente Facturación</option>
+                <option value="aprobado_facturado">Aprobado / Facturado</option>
+                <option value="rechazado">Rechazado</option>
+              </select>
+            </div>
+            <div>
+              <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" style="height:31px;" onclick="limpiarFiltrosPedidosPf()">
+                Limpiar
+              </button>
+            </div>
+          </div>
+
+          <div style="overflow-x:auto;">
+            <table class="pf-table">
+              <thead>
+                <tr>
+                  <th>N° Pedido / Fecha</th>
+                  <th>Cliente / Lista</th>
+                  <th>Vendedor</th>
+                  <th>Ítems</th>
+                  <th style="text-align:right;">Total USD</th>
+                  <th style="text-align:right;">Total Bs.</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="pf-tabla-pedidos">
+                <tr><td colspan="8">Cargando pedidos desde SQL...</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
-      <!-- SUBMENÚ 2: FACTURACIÓN -->
+      <!-- SUBMENÚ 2: FACTURACIÓN (EVALUACIÓN / MODIFICACIÓN / APROBACIÓN POR ADMINISTRACIÓN) -->
       <div id="pf-vista-facturacion" style="display:${_pfSubpestanaActiva === 'facturacion' ? 'block' : 'none'};">
         <div class="pf-kpis">
           <div class="pf-kpi">
@@ -307,7 +612,7 @@ function obtenerPlantillaPedidosFacturacion() {
         </div>
 
         <div style="font-weight:700; margin-bottom:6px; color:#0f172a; font-size:13px;">
-          Pedidos Enviados por Vendedores (Pendientes de Evaluación / Aprobación en Administración)
+          Pedidos Enviados por Vendedores (Evaluar, Modificar o Aprobar en Administración)
         </div>
         <div style="overflow-x:auto; margin-bottom:16px;">
           <table class="pf-table">
@@ -353,106 +658,6 @@ function obtenerPlantillaPedidosFacturacion() {
       </div>
     </div>
 
-    <!-- MODAL CARGA DE PEDIDO (VENDEDOR) -->
-    <div id="pf-modal-pedido-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
-      <div class="card" style="width:100%; max-width:860px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:10px;">
-          <div>
-            <h4 style="margin:0; font-size:17px;">Cargar Nuevo Pedido (Vendedor)</h4>
-            <p style="margin:3px 0 0; font-size:12px; color:#64748b;">Selecciona el cliente, agrega los productos y envía el pedido a Facturación para revisión y aprobación.</p>
-          </div>
-          <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" onclick="cerrarModalNuevoPedido()">Cerrar</button>
-        </div>
-
-        <form onsubmit="guardarPedidoSql(event)" style="margin-top:12px;">
-          <div class="grid">
-            <div>
-              <label for="pf-ped-cliente">Cliente *</label>
-              <select id="pf-ped-cliente" required onchange="alCambiarClientePedidoPf()">
-                <option value="">Selecciona un cliente...</option>
-              </select>
-            </div>
-            <div>
-              <label for="pf-ped-vendedor">Vendedor *</label>
-              <input id="pf-ped-vendedor" type="text" required />
-            </div>
-            <div>
-              <label for="pf-ped-descuento">Descuento General ($)</label>
-              <input id="pf-ped-descuento" type="number" step="0.01" min="0" value="0" oninput="recalcularTotalesBorradorPedidoPf()" />
-            </div>
-          </div>
-
-          <div id="pf-info-cliente-sel" class="pf-box-cliente">
-            Selecciona un cliente para ver su RIF, lista de precios, días de visita y crédito.
-          </div>
-
-          <div class="grid" style="align-items:end; background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:10px;">
-            <div style="grid-column: span 2;">
-              <label for="pf-sel-producto">Producto *</label>
-              <select id="pf-sel-producto" onchange="autocompletarPrecioProductoPedidoPf()">
-                <option value="">Selecciona un producto...</option>
-              </select>
-            </div>
-            <div>
-              <label for="pf-cant-producto">Cantidad *</label>
-              <input id="pf-cant-producto" type="number" step="1" min="1" value="1" />
-            </div>
-            <div>
-              <label for="pf-precio-producto">Precio Unit. ($)</label>
-              <input id="pf-precio-producto" type="number" step="0.01" min="0" value="0" />
-            </div>
-            <div>
-              <button type="button" class="btn-accion-admin btn-primary-admin pf-btn-sm" style="width:100%; height:34px;" onclick="agregarItemBorradorPedidoPf()">
-                + Agregar Ítem
-              </button>
-            </div>
-          </div>
-
-          <div style="overflow-x:auto;">
-            <table class="pf-table">
-              <thead>
-                <tr>
-                  <th>SKU / Producto</th>
-                  <th style="text-align:right;">Cant.</th>
-                  <th style="text-align:right;">Precio Unit.</th>
-                  <th style="text-align:right;">Subtotal</th>
-                  <th>Quitar</th>
-                </tr>
-              </thead>
-              <tbody id="pf-tabla-items-pedido">
-                <tr><td colspan="5">Agrega al menos un producto al pedido.</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div style="margin-top:10px;">
-            <label for="pf-ped-obs">Observaciones del Vendedor</label>
-            <input id="pf-ped-obs" type="text" placeholder="Ej: Entregar en horario de la mañana, revisar envases..." />
-          </div>
-
-          <div class="pf-totales-box">
-            <div style="font-size:12px; color:#475569;">
-              <strong>Tasa activa:</strong> <span id="pf-ped-tasa-lbl">--</span> ·
-              <strong>Ítems:</strong> <span id="pf-ped-items-lbl">0</span>
-            </div>
-            <div style="text-align:right;">
-              <div style="font-size:12px; color:#475569;">
-                Subtotal: <strong id="pf-ped-subtotal-lbl">$0.00</strong> · Desc.: <strong id="pf-ped-desc-lbl">$0.00</strong>
-              </div>
-              <div style="font-size:15px; font-weight:800; color:#0f172a; margin-top:2px;">
-                Total USD: <span id="pf-ped-total-usd-lbl">$0.00</span> · <span id="pf-ped-total-bs-lbl">Bs. 0,00</span>
-              </div>
-            </div>
-          </div>
-
-          <div style="margin-top:14px; display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" onclick="cerrarModalNuevoPedido()">Cancelar</button>
-            <button type="submit" class="btn-accion-admin btn-activar-usr pf-btn-sm">Enviar Pedido a Facturación</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
     <!-- MODAL EVALUACIÓN / MODIFICACIÓN / APROBACIÓN EN FACTURACIÓN -->
     <div id="pf-modal-evaluar-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
       <div class="card" style="width:100%; max-width:860px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
@@ -473,7 +678,7 @@ function obtenerPlantillaPedidosFacturacion() {
 function _asegurarMontajePedidosFacturacion() {
   const host = document.getElementById('contenedor-pedidos');
   if (!host) return false;
-  if (!document.getElementById('pf-tabla-pedidos') || !host.contains(document.getElementById('pf-tabla-pedidos'))) {
+  if (!document.getElementById('pf-pos-cliente') || !host.contains(document.getElementById('pf-pos-cliente'))) {
     host.innerHTML = obtenerPlantillaPedidosFacturacion();
   }
   return true;
@@ -498,6 +703,15 @@ function cambiarSubpestanaPedidosFacturacion(sub) {
     renderizarFacturasEmitidasPf();
   } else {
     renderizarTablaPedidosPf();
+  }
+}
+
+async function irACrearClienteDesdePedidoPf() {
+  if (typeof mostrarSeccion === 'function') {
+    mostrarSeccion('sec-clientes');
+    setTimeout(() => {
+      if (typeof abrirModalCliente === 'function') abrirModalCliente();
+    }, 120);
   }
 }
 
@@ -535,6 +749,394 @@ async function _cargarCatalogosYRegistrosPf() {
   } catch (_) {
     _pfFacturasCache = [];
   }
+}
+
+function _poblarSelectClientesPosPf() {
+  const sel = document.getElementById('pf-pos-cliente');
+  if (!sel) return;
+
+  const prevId = _pfClienteActual?.id ?? sel.value;
+
+  sel.innerHTML = '<option value="">Selecciona un cliente...</option>' +
+    _pfCatalogoClientes.map(c => {
+      const nom = c.nombre || c.razon_social || `Cliente ${c.id}`;
+      const rif = c.rif || c.cedula || '';
+      const escala = _etiquetaEscalaPf(c.tipo_cliente);
+      return `<option value="${_escaparPf(c.id)}">${_escaparPf(nom)}${rif ? ` (${_escaparPf(rif)}` : ''}${escala ? ` · ${_escaparPf(escala)}` : ''}${rif ? ')' : ''}</option>`;
+    }).join('');
+
+  if (prevId && _pfCatalogoClientes.some(c => String(c.id) === String(prevId))) {
+    sel.value = String(prevId);
+    _pfClienteActual = _pfCatalogoClientes.find(c => String(c.id) === String(prevId)) || null;
+  } else if (_pfCatalogoClientes.length > 0 && !_pfClienteActual) {
+    sel.value = String(_pfCatalogoClientes[0].id);
+    _pfClienteActual = _pfCatalogoClientes[0];
+  }
+
+  renderizarResumenClientePosPf();
+}
+
+function seleccionarClientePosPf() {
+  const sel = document.getElementById('pf-pos-cliente');
+  const idVal = sel?.value || '';
+  _pfClienteActual = _pfCatalogoClientes.find(c => String(c.id) === String(idVal)) || null;
+
+  const escala = _pfClienteActual?.tipo_cliente || 'normal';
+  _pfItemsPedido = _pfItemsPedido.map(it => {
+    const prod = _pfCatalogoProductos.find(p => String(p.id) === String(it.producto_id));
+    const precio = prod ? _precioProductoPorEscalaPf(prod, escala) : it.precio_unitario_usd;
+    return {
+      ...it,
+      precio_unitario_usd: Number(precio.toFixed(2)),
+      subtotal_usd: Number((Number(it.cantidad || 1) * precio).toFixed(2))
+    };
+  });
+
+  if (_pfProductoSeleccionado) {
+    seleccionarProductoPosPf(_pfProductoSeleccionado.id);
+  }
+
+  renderizarResumenClientePosPf();
+  renderizarCatalogoProductosPosPf();
+  renderizarItemsPedidoPosPf();
+}
+
+function renderizarResumenClientePosPf() {
+  const box = document.getElementById('pf-pos-tarjeta-cliente');
+  if (!box) return;
+
+  if (!_pfClienteActual) {
+    box.innerHTML = 'Selecciona un cliente para consultar su deuda pendiente, crédito y envases en calle.';
+    return;
+  }
+
+  const c = _pfClienteActual;
+  const tasa = _obtenerTasaActivaPf();
+  const deudaUsd = Number(c.saldo_pendiente_usd ?? c.saldo_usd ?? 0);
+  const deudaBs = deudaUsd * tasa;
+  const diasCred = Number(c.dias_credito ?? 0);
+  const escalaTxt = _etiquetaEscalaPf(c.tipo_cliente);
+  const rutaTxt = c.zona || c.ruta || 'Sin ruta';
+  const vacios = Number(c.envases_en_calle ?? c.casilleros_en_calle ?? 0);
+  const idEsc = String(c.id).replace(/'/g, "\\'");
+
+  box.innerHTML = `
+    <div class="pf-deuda-top">
+      <div>
+        <strong style="color:#881337; font-size:13px;">
+          Tiene deuda pendiente: ${_usdPf(deudaUsd)}
+        </strong>
+        <span style="font-size:11.5px; color:#9f1239;">(${_bsPf(deudaBs, 4)})</span>
+      </div>
+      <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" style="background:#ffffff; border-color:#cbd5e1;" onclick="abrirHistorialClientePosPf('${idEsc}')">
+        Historial de Facturas y Pagos
+      </button>
+    </div>
+
+    <div class="pf-vigente-pill">
+      ${diasCred > 0 ? `Vigente · Plazo crédito: ${diasCred} día(s)` : 'Contado / Sin plazo de crédito'}
+    </div>
+
+    <div style="font-size:11.5px; color:#334155; margin-top:8px; line-height:1.4;">
+      <strong>Escala:</strong> ${_escaparPf(escalaTxt)} ·
+      <strong>Ruta:</strong> ${_escaparPf(rutaTxt)} ·
+      <strong>Vacíos en calle:</strong> <strong>${vacios}</strong>
+    </div>
+  `;
+}
+
+async function abrirHistorialClientePosPf(clienteId) {
+  if (typeof verDetalleCliente === 'function') {
+    await verDetalleCliente(clienteId);
+  }
+}
+
+function renderizarCategoriasPosPf() {
+  const cont = document.getElementById('pf-pos-categorias');
+  if (!cont) return;
+
+  const setCats = new Set(['Todo']);
+  for (const p of _pfCatalogoProductos) {
+    setCats.add(_categoriaProductoPf(p));
+  }
+
+  const categorias = Array.from(setCats);
+  if (!_pfCategoriaFiltro || !categorias.includes(_pfCategoriaFiltro)) {
+    _pfCategoriaFiltro = 'Todo';
+  }
+
+  cont.innerHTML = categorias.map(cat => {
+    const activo = cat === _pfCategoriaFiltro;
+    const catEsc = String(cat).replace(/'/g, "\\'");
+    return `
+      <button type="button" class="pf-cat-btn ${activo ? 'activo' : ''}" onclick="filtrarCategoriaPosPf('${catEsc}')">
+        ${_escaparPf(cat)}
+      </button>
+    `;
+  }).join('');
+}
+
+function filtrarCategoriaPosPf(cat) {
+  _pfCategoriaFiltro = cat || 'Todo';
+  renderizarCategoriasPosPf();
+  renderizarCatalogoProductosPosPf();
+}
+
+function limpiarBusquedaPosPf() {
+  const inp = document.getElementById('pf-pos-buscar');
+  if (inp) inp.value = '';
+  _pfCategoriaFiltro = 'Todo';
+  renderizarCategoriasPosPf();
+  renderizarCatalogoProductosPosPf();
+}
+
+function _tarjetaProductoPosHtml(prod) {
+  const idEsc = String(prod.id).replace(/'/g, "\\'");
+  const stock = _stockProductoPf(prod);
+  const sku = _skuProductoPf(prod);
+  const sigla = _siglaProductoPf(prod);
+  const nombre = _nombreProductoPf(prod);
+  const precio = _precioProductoPorEscalaPf(prod, _pfClienteActual?.tipo_cliente || 'normal');
+  const sel = _pfProductoSeleccionado && String(_pfProductoSeleccionado.id) === String(prod.id);
+
+  return `
+    <div class="pf-prod-card ${sel ? 'seleccionado' : ''}" onclick="seleccionarProductoPosPf('${idEsc}')">
+      <div class="pf-prod-meta">
+        <span>${stock} Und.</span>
+        <span>${_escaparPf(sku)}</span>
+      </div>
+      <div class="pf-prod-banner">${_escaparPf(sigla)}</div>
+      <div class="pf-prod-nombre">${_escaparPf(nombre)}</div>
+      <div class="pf-prod-precio">${_usdPf(precio)}</div>
+    </div>
+  `;
+}
+
+function renderizarCatalogoProductosPosPf() {
+  const contRec = document.getElementById('pf-pos-recientes');
+  const contTod = document.getElementById('pf-pos-todos');
+  const lblTod = document.getElementById('pf-pos-titulo-todos');
+  if (!contRec || !contTod) return;
+
+  const q = (document.getElementById('pf-pos-buscar')?.value || '').trim().toLowerCase();
+
+  const filtrados = _pfCatalogoProductos.filter(p => {
+    const cat = _categoriaProductoPf(p);
+    if (_pfCategoriaFiltro !== 'Todo' && cat !== _pfCategoriaFiltro) return false;
+    if (q) {
+      const nom = _nombreProductoPf(p).toLowerCase();
+      const sku = _skuProductoPf(p).toLowerCase();
+      if (!nom.includes(q) && !sku.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const recientes = filtrados.slice(0, 6);
+  contRec.innerHTML = recientes.length > 0
+    ? recientes.map(_tarjetaProductoPosHtml).join('')
+    : '<div style="font-size:12px; color:#64748b;">Sin productos recientes.</div>';
+
+  if (lblTod) lblTod.textContent = `PRODUCTOS (${filtrados.length})`;
+  contTod.innerHTML = filtrados.length > 0
+    ? filtrados.map(_tarjetaProductoPosHtml).join('')
+    : '<div style="font-size:12px; color:#64748b;">No hay productos que coincidan con el filtro.</div>';
+}
+
+function seleccionarProductoPosPf(prodId) {
+  const prod = _pfCatalogoProductos.find(p => String(p.id) === String(prodId));
+  if (!prod) return;
+
+  _pfProductoSeleccionado = prod;
+  renderizarCatalogoProductosPosPf();
+
+  const box = document.getElementById('pf-pos-sel-box');
+  const hint = document.getElementById('pf-pos-envase-hint');
+  if (!box) return;
+
+  const escalaTxt = _etiquetaEscalaPf(_pfClienteActual?.tipo_cliente || 'normal');
+  const precio = _precioProductoPorEscalaPf(prod, _pfClienteActual?.tipo_cliente || 'normal');
+  const stock = _stockProductoPf(prod);
+  const sku = _skuProductoPf(prod);
+  const nombre = _nombreProductoPf(prod);
+  const vaciosCli = Number(_pfClienteActual?.envases_en_calle ?? _pfClienteActual?.casilleros_en_calle ?? 0);
+
+  box.innerHTML = `
+    <div style="font-size:11px; font-weight:800; color:#64748b; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
+    <div style="font-size:14px; font-weight:800; color:#0f172a; margin-top:4px;">
+      ${_escaparPf(sku)} — ${_escaparPf(nombre)}
+    </div>
+    <div style="font-size:12px; color:#475569; margin-top:2px;">
+      Precio (${_escaparPf(escalaTxt)}): <strong>${_usdPf(precio)}</strong> · Stock: <strong>${stock} und.</strong>
+    </div>
+
+    <label for="pf-pos-cant-agregar" style="margin-top:10px;">Cantidad a Agregar</label>
+    <input id="pf-pos-cant-agregar" type="number" step="1" min="1" value="1" />
+
+    <button type="button" class="btn-accion-admin btn-primary-admin" style="width:100%; margin-top:10px; padding:9px 14px; font-size:13px;" onclick="anadirProductoSeleccionadoPosPf()">
+      + Añadir al Pedido
+    </button>
+  `;
+
+  if (hint) {
+    hint.innerHTML = `Producto seleccionado: <strong>${_escaparPf(sku)}</strong> · Vacíos en calle del cliente: <strong>${vaciosCli}</strong>`;
+  }
+}
+
+function anadirProductoSeleccionadoPosPf() {
+  if (!_pfProductoSeleccionado) {
+    alert('Primero selecciona un producto.');
+    return;
+  }
+
+  const cant = Math.max(1, parseInt(document.getElementById('pf-pos-cant-agregar')?.value, 10) || 1);
+  const prod = _pfProductoSeleccionado;
+  const precio = _precioProductoPorEscalaPf(prod, _pfClienteActual?.tipo_cliente || 'normal');
+  const sku = _skuProductoPf(prod);
+  const nombre = _nombreProductoPf(prod);
+  const fefo = _loteFefoProductoPf(prod);
+
+  const idx = _pfItemsPedido.findIndex(x => String(x.producto_id) === String(prod.id));
+  if (idx >= 0) {
+    const nuevaCant = Number(_pfItemsPedido[idx].cantidad || 0) + cant;
+    _pfItemsPedido[idx].cantidad = nuevaCant;
+    _pfItemsPedido[idx].precio_unitario_usd = Number(precio.toFixed(2));
+    _pfItemsPedido[idx].subtotal_usd = Number((nuevaCant * precio).toFixed(2));
+  } else {
+    _pfItemsPedido.push({
+      producto_id: prod.id,
+      sku,
+      fefo,
+      nombre,
+      cantidad: cant,
+      precio_unitario_usd: Number(precio.toFixed(2)),
+      subtotal_usd: Number((cant * precio).toFixed(2))
+    });
+  }
+
+  renderizarItemsPedidoPosPf();
+}
+
+function actualizarCantidadItemPosPf(idx, nuevaCantRaw) {
+  const it = _pfItemsPedido[idx];
+  if (!it) return;
+  const cant = Math.max(1, parseInt(nuevaCantRaw, 10) || 1);
+  it.cantidad = cant;
+  it.subtotal_usd = Number((cant * Number(it.precio_unitario_usd || 0)).toFixed(2));
+  renderizarItemsPedidoPosPf();
+}
+
+function quitarItemPedidoPosPf(idx) {
+  _pfItemsPedido.splice(idx, 1);
+  renderizarItemsPedidoPosPf();
+}
+
+function renderizarItemsPedidoPosPf() {
+  const tbody = document.getElementById('pf-pos-items-tbody');
+  const totEl = document.getElementById('pf-pos-total-display');
+  const tasa = _obtenerTasaActivaPf();
+
+  if (!tbody) return;
+
+  if (_pfItemsPedido.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6">Aún no hay productos añadidos al pedido.</td></tr>';
+    if (totEl) totEl.textContent = `${_usdPf(0)} · ${_bsPf(0, 4)}`;
+    return;
+  }
+
+  let totalUsd = 0;
+
+  tbody.innerHTML = _pfItemsPedido.map((it, i) => {
+    const subUsd = Number(it.subtotal_usd || 0);
+    const subBs = subUsd * tasa;
+    totalUsd += subUsd;
+
+    return `
+      <tr>
+        <td><strong>${_escaparPf(it.sku)}</strong></td>
+        <td>${_escaparPf(it.fefo || '—')}</td>
+        <td>
+          <input type="number" min="1" step="1" value="${Number(it.cantidad || 1)}" style="width:62px; padding:4px 6px; font-size:12px;" onchange="actualizarCantidadItemPosPf(${i}, this.value)" />
+        </td>
+        <td>${_usdPf(it.precio_unitario_usd)}</td>
+        <td>
+          <strong>${_usdPf(subUsd)}</strong>
+          <span class="pf-mini">(${_bsPf(subBs, 4)})</span>
+        </td>
+        <td>
+          <button type="button" class="btn-accion-admin btn-eliminar-usr pf-btn-sm" onclick="quitarItemPedidoPosPf(${i})">Quitar</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  const totalBs = totalUsd * tasa;
+  if (totEl) {
+    totEl.textContent = `${_usdPf(totalUsd)} · ${_bsPf(totalBs, 4)}`;
+  }
+}
+
+async function enviarPedidoPosAFacturacion() {
+  if (!_pfClienteActual) {
+    alert('Selecciona un cliente para cargar el pedido.');
+    return;
+  }
+  if (_pfItemsPedido.length === 0) {
+    alert('Añade al menos un producto al pedido.');
+    return;
+  }
+
+  const vendedor = _usuarioActualPf();
+  const tasa = _obtenerTasaActivaPf();
+  const condicion = document.getElementById('pf-pos-condicion')?.value || 'Crédito';
+  const obsRaw = (document.getElementById('pf-pos-obs')?.value || '').trim();
+  const obsFinal = [`Condición: ${condicion}`, obsRaw].filter(Boolean).join(' · ') || null;
+
+  const subtotal = Number(_pfItemsPedido.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0).toFixed(2));
+  const totalBs = Number((subtotal * tasa).toFixed(2));
+  const correlativo = String((_pfPedidosCache?.length || 0) + 1).padStart(4, '0');
+  const numeroPedido = `PED-${correlativo}`;
+  const ahoraIso = new Date().toISOString();
+
+  const payload = {
+    numero_pedido: numeroPedido,
+    cliente_id: String(_pfClienteActual.id),
+    cliente_rif: _pfClienteActual.rif || _pfClienteActual.cedula || null,
+    cliente_nombre: _pfClienteActual.nombre || _pfClienteActual.razon_social || 'Cliente',
+    tipo_cliente: String(_pfClienteActual.tipo_cliente || 'normal').toLowerCase(),
+    vendedor,
+    fecha_pedido: ahoraIso,
+    tasa_cambio: tasa,
+    subtotal_usd: subtotal,
+    descuento_usd: 0,
+    total_usd: subtotal,
+    total_bs: totalBs,
+    observaciones: obsFinal,
+    items: _pfItemsPedido,
+    estado: 'pendiente_facturacion',
+    creado_por: vendedor,
+    fecha_creacion: ahoraIso
+  };
+
+  const { error } = await db.from('pedidos').insert(payload);
+  if (error) {
+    console.error('Error guardando pedido:', error);
+    alert('Error al enviar pedido a facturación: ' + error.message);
+    return;
+  }
+
+  _pfItemsPedido = [];
+  if (document.getElementById('pf-pos-obs')) document.getElementById('pf-pos-obs').value = '';
+  renderizarItemsPedidoPosPf();
+
+  const msg = document.getElementById('pf-msg');
+  if (msg) {
+    msg.textContent = `Pedido ${numeroPedido} enviado a Facturación para revisión y aprobación de Administración.`;
+  }
+
+  await _cargarCatalogosYRegistrosPf();
+  _actualizarKpisPf();
+  renderizarTablaPedidosPf();
+  renderizarColaFacturacionPf();
 }
 
 function _actualizarKpisPf() {
@@ -599,7 +1201,7 @@ function renderizarTablaPedidosPf() {
   });
 
   if (lista.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8">No hay pedidos registrados. Haz clic en "+ Nuevo Pedido".</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8">No hay pedidos registrados todavía.</td></tr>';
     return;
   }
 
@@ -611,7 +1213,6 @@ function renderizarTablaPedidosPf() {
     const totalBs = Number(p.total_bs ?? (totalUsd * Number(p.tasa_cambio || tasa)));
     const nroPed = p.numero_pedido || `PED-${p.id}`;
     const fechaTxt = _fechaHoraPf(p.fecha_pedido || p.fecha_creacion);
-    const vendTxt = p.vendedor || p.creado_por || '—';
 
     return `
       <tr>
@@ -623,7 +1224,7 @@ function renderizarTablaPedidosPf() {
           <strong>${_escaparPf(p.cliente_nombre || 'Cliente')}</strong>
           <span class="pf-mini">${_escaparPf([p.cliente_rif, p.tipo_cliente ? `Lista: ${p.tipo_cliente}` : ''].filter(Boolean).join(' · ') || '—')}</span>
         </td>
-        <td>${_escaparPf(vendTxt)}</td>
+        <td>${_escaparPf(p.vendedor || p.creado_por || '—')}</td>
         <td><strong>${cantItems}</strong> <span class="pf-mini">${items.length} renglón(es)</span></td>
         <td style="text-align:right; font-weight:700;">${_usdPf(totalUsd)}</td>
         <td style="text-align:right; color:#475569;">${_bsPf(totalBs)}</td>
@@ -657,7 +1258,7 @@ function renderizarColaFacturacionPf() {
   const tasa = _obtenerTasaActivaPf();
 
   if (pendientes.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7">No hay pedidos pendientes por aprobar en Facturación.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7">No hay pedidos pendientes por evaluar o aprobar en Facturación.</td></tr>';
     return;
   }
 
@@ -735,272 +1336,6 @@ function renderizarFacturasEmitidasPf() {
   }).join('');
 }
 
-async function abrirModalNuevoPedido() {
-  _asegurarMontajePedidosFacturacion();
-  await _cargarCatalogosYRegistrosPf();
-
-  const selCli = document.getElementById('pf-ped-cliente');
-  const selProd = document.getElementById('pf-sel-producto');
-  const inpVend = document.getElementById('pf-ped-vendedor');
-  const inpDesc = document.getElementById('pf-ped-descuento');
-  const inpObs = document.getElementById('pf-ped-obs');
-
-  if (selCli) {
-    selCli.innerHTML = '<option value="">Selecciona un cliente...</option>' +
-      _pfCatalogoClientes.map(c => {
-        const nom = c.nombre || c.razon_social || `Cliente ${c.id}`;
-        const rif = c.rif || c.cedula || '';
-        const tipo = c.tipo_cliente || 'normal';
-        return `<option value="${_escaparPf(c.id)}">${_escaparPf(nom)}${rif ? ` (${_escaparPf(rif)})` : ''} · Lista: ${_escaparPf(tipo)}</option>`;
-      }).join('');
-  }
-
-  if (selProd) {
-    selProd.innerHTML = '<option value="">Selecciona un producto...</option>' +
-      _pfCatalogoProductos.map(p => {
-        const sku = _skuProductoPf(p);
-        const nom = _nombreProductoPf(p);
-        const pNorm = _precioProductoPorTipoPf(p, 'normal');
-        return `<option value="${_escaparPf(p.id)}">${sku ? `[${_escaparPf(sku)}] ` : ''}${_escaparPf(nom)} — Base: ${_usdPf(pNorm)}</option>`;
-      }).join('');
-  }
-
-  if (inpVend) inpVend.value = _usuarioActualPf();
-  if (inpDesc) inpDesc.value = '0';
-  if (inpObs) inpObs.value = '';
-  document.getElementById('pf-cant-producto').value = '1';
-  document.getElementById('pf-precio-producto').value = '0';
-
-  _pfItemsBorradorPedido = [];
-  alCambiarClientePedidoPf();
-  renderizarItemsBorradorPedidoPf();
-
-  const overlay = document.getElementById('pf-modal-pedido-overlay');
-  if (overlay) overlay.style.display = 'flex';
-}
-
-function cerrarModalNuevoPedido() {
-  const overlay = document.getElementById('pf-modal-pedido-overlay');
-  if (overlay) overlay.style.display = 'none';
-}
-
-function _obtenerClienteSeleccionadoPedidoPf() {
-  const cliId = document.getElementById('pf-ped-cliente')?.value || '';
-  return _pfCatalogoClientes.find(c => String(c.id) === String(cliId)) || null;
-}
-
-function alCambiarClientePedidoPf() {
-  const cli = _obtenerClienteSeleccionadoPedidoPf();
-  const box = document.getElementById('pf-info-cliente-sel');
-
-  if (!cli) {
-    if (box) box.textContent = 'Selecciona un cliente para ver su RIF, lista de precios, días de visita y crédito.';
-    autocompletarPrecioProductoPedidoPf();
-    return;
-  }
-
-  const tipo = String(cli.tipo_cliente || 'normal').toLowerCase();
-  const saldo = Number(cli.saldo_pendiente_usd ?? cli.saldo_usd ?? 0);
-  const limite = Number(cli.limite_credito_usd ?? 0);
-  const diasCred = Number(cli.dias_credito ?? 0);
-  const diasVisita = Array.isArray(cli.dias_visita) ? cli.dias_visita.join(', ') : (cli.dias_visita || '—');
-
-  if (box) {
-    box.innerHTML = `
-      <strong>RIF/CI:</strong> ${_escaparPf(cli.rif || cli.cedula || '—')} ·
-      <strong>Lista de Precios:</strong> <strong style="color:#0f172a;">${_escaparPf(tipo.toUpperCase())}</strong> ·
-      <strong>Crédito:</strong> ${_usdPf(limite)} (${diasCred} días) ·
-      <strong>Saldo actual:</strong> <strong style="color:${saldo > 0 ? '#b45309' : '#15803d'};">${_usdPf(saldo)}</strong> ·
-      <strong>Visitas:</strong> ${_escaparPf(diasVisita || '—')}
-    `;
-  }
-
-  _pfItemsBorradorPedido = _pfItemsBorradorPedido.map(it => {
-    const prod = _pfCatalogoProductos.find(p => String(p.id) === String(it.producto_id));
-    const nuevoPrecio = prod ? _precioProductoPorTipoPf(prod, tipo) : it.precio_unitario_usd;
-    const subtotal = Number((Number(it.cantidad || 0) * nuevoPrecio).toFixed(2));
-    return { ...it, precio_unitario_usd: nuevoPrecio, subtotal_usd: subtotal };
-  });
-
-  autocompletarPrecioProductoPedidoPf();
-  renderizarItemsBorradorPedidoPf();
-}
-
-function autocompletarPrecioProductoPedidoPf() {
-  const prodId = document.getElementById('pf-sel-producto')?.value || '';
-  const inpPrecio = document.getElementById('pf-precio-producto');
-  if (!inpPrecio) return;
-
-  if (!prodId) {
-    inpPrecio.value = '0';
-    return;
-  }
-
-  const prod = _pfCatalogoProductos.find(p => String(p.id) === String(prodId));
-  const cli = _obtenerClienteSeleccionadoPedidoPf();
-  const tipoCliente = cli?.tipo_cliente || 'normal';
-  const precio = prod ? _precioProductoPorTipoPf(prod, tipoCliente) : 0;
-  inpPrecio.value = Number(precio || 0).toFixed(2);
-}
-
-function agregarItemBorradorPedidoPf() {
-  const prodId = document.getElementById('pf-sel-producto')?.value || '';
-  const cant = parseInt(document.getElementById('pf-cant-producto')?.value, 10) || 0;
-  const precio = parseFloat(document.getElementById('pf-precio-producto')?.value) || 0;
-
-  if (!prodId) {
-    alert('Selecciona un producto para agregar.');
-    return;
-  }
-  if (cant <= 0) {
-    alert('La cantidad debe ser mayor a 0.');
-    return;
-  }
-
-  const prod = _pfCatalogoProductos.find(p => String(p.id) === String(prodId));
-  if (!prod) return;
-
-  const sku = _skuProductoPf(prod);
-  const nombre = _nombreProductoPf(prod);
-  const idxExistente = _pfItemsBorradorPedido.findIndex(x => String(x.producto_id) === String(prod.id));
-
-  if (idxExistente >= 0) {
-    const nuevaCant = Number(_pfItemsBorradorPedido[idxExistente].cantidad || 0) + cant;
-    _pfItemsBorradorPedido[idxExistente].cantidad = nuevaCant;
-    _pfItemsBorradorPedido[idxExistente].precio_unitario_usd = Number(precio.toFixed(2));
-    _pfItemsBorradorPedido[idxExistente].subtotal_usd = Number((nuevaCant * precio).toFixed(2));
-  } else {
-    _pfItemsBorradorPedido.push({
-      producto_id: prod.id,
-      sku,
-      nombre,
-      cantidad: cant,
-      precio_unitario_usd: Number(precio.toFixed(2)),
-      subtotal_usd: Number((cant * precio).toFixed(2))
-    });
-  }
-
-  renderizarItemsBorradorPedidoPf();
-}
-
-function quitarItemBorradorPedidoPf(index) {
-  _pfItemsBorradorPedido.splice(index, 1);
-  renderizarItemsBorradorPedidoPf();
-}
-
-function recalcularTotalesBorradorPedidoPf() {
-  const tasa = _obtenerTasaActivaPf();
-  const desc = Math.max(0, parseFloat(document.getElementById('pf-ped-descuento')?.value) || 0);
-  const subtotal = _pfItemsBorradorPedido.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
-  const totalUsd = Math.max(0, Number((subtotal - desc).toFixed(2)));
-  const totalBs = Number((totalUsd * tasa).toFixed(2));
-  const cantUnd = _pfItemsBorradorPedido.reduce((acc, it) => acc + Number(it.cantidad || 0), 0);
-
-  const elTasa = document.getElementById('pf-ped-tasa-lbl');
-  const elItems = document.getElementById('pf-ped-items-lbl');
-  const elSub = document.getElementById('pf-ped-subtotal-lbl');
-  const elDesc = document.getElementById('pf-ped-desc-lbl');
-  const elUsd = document.getElementById('pf-ped-total-usd-lbl');
-  const elBs = document.getElementById('pf-ped-total-bs-lbl');
-
-  if (elTasa) elTasa.textContent = _bsPf(tasa);
-  if (elItems) elItems.textContent = `${_pfItemsBorradorPedido.length} (${cantUnd} und.)`;
-  if (elSub) elSub.textContent = _usdPf(subtotal);
-  if (elDesc) elDesc.textContent = _usdPf(desc);
-  if (elUsd) elUsd.textContent = _usdPf(totalUsd);
-  if (elBs) elBs.textContent = _bsPf(totalBs);
-}
-
-function renderizarItemsBorradorPedidoPf() {
-  const tbody = document.getElementById('pf-tabla-items-pedido');
-  if (!tbody) return;
-
-  if (_pfItemsBorradorPedido.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5">Agrega al menos un producto al pedido.</td></tr>';
-    recalcularTotalesBorradorPedidoPf();
-    return;
-  }
-
-  tbody.innerHTML = _pfItemsBorradorPedido.map((it, i) => `
-    <tr>
-      <td>
-        <strong>${_escaparPf(it.nombre)}</strong>
-        ${it.sku ? `<span class="pf-mini">SKU: ${_escaparPf(it.sku)}</span>` : ''}
-      </td>
-      <td style="text-align:right;">${Number(it.cantidad)}</td>
-      <td style="text-align:right;">${_usdPf(it.precio_unitario_usd)}</td>
-      <td style="text-align:right; font-weight:700;">${_usdPf(it.subtotal_usd)}</td>
-      <td>
-        <button type="button" class="btn-accion-admin btn-eliminar-usr pf-btn-sm" onclick="quitarItemBorradorPedidoPf(${i})">X</button>
-      </td>
-    </tr>
-  `).join('');
-
-  recalcularTotalesBorradorPedidoPf();
-}
-
-async function guardarPedidoSql(event) {
-  event.preventDefault();
-
-  const cli = _obtenerClienteSeleccionadoPedidoPf();
-  if (!cli) {
-    alert('Selecciona un cliente.');
-    return;
-  }
-  if (_pfItemsBorradorPedido.length === 0) {
-    alert('Agrega al menos un producto al pedido.');
-    return;
-  }
-
-  const vendedor = (document.getElementById('pf-ped-vendedor')?.value || '').trim() || _usuarioActualPf();
-  const usuarioAct = _usuarioActualPf();
-  const tasa = _obtenerTasaActivaPf();
-  const desc = Math.max(0, parseFloat(document.getElementById('pf-ped-descuento')?.value) || 0);
-  const subtotal = Number(_pfItemsBorradorPedido.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0).toFixed(2));
-  const totalUsd = Math.max(0, Number((subtotal - desc).toFixed(2)));
-  const totalBs = Number((totalUsd * tasa).toFixed(2));
-  const obs = (document.getElementById('pf-ped-obs')?.value || '').trim() || null;
-
-  const correlativo = String((_pfPedidosCache?.length || 0) + 1).padStart(4, '0');
-  const numeroPedido = `PED-${correlativo}`;
-  const ahoraIso = new Date().toISOString();
-
-  const payload = {
-    numero_pedido: numeroPedido,
-    cliente_id: String(cli.id),
-    cliente_rif: cli.rif || cli.cedula || null,
-    cliente_nombre: cli.nombre || cli.razon_social || 'Cliente',
-    tipo_cliente: String(cli.tipo_cliente || 'normal').toLowerCase(),
-    vendedor,
-    fecha_pedido: ahoraIso,
-    tasa_cambio: tasa,
-    subtotal_usd: subtotal,
-    descuento_usd: desc,
-    total_usd: totalUsd,
-    total_bs: totalBs,
-    observaciones: obs,
-    items: _pfItemsBorradorPedido,
-    estado: 'pendiente_facturacion',
-    creado_por: usuarioAct,
-    fecha_creacion: ahoraIso
-  };
-
-  const { error } = await db.from('pedidos').insert(payload);
-  if (error) {
-    console.error('Error guardando pedido en SQL:', error);
-    alert('Error al guardar pedido en SQL: ' + error.message);
-    return;
-  }
-
-  const msg = document.getElementById('pf-msg');
-  if (msg) {
-    msg.textContent = `Pedido ${numeroPedido} registrado para ${payload.cliente_nombre} y enviado a Facturación.`;
-  }
-
-  cerrarModalNuevoPedido();
-  await cargarModuloPedidosFacturacion();
-}
-
 async function eliminarPedidoPf(pedidoId) {
   if (!pedidoId) return;
   if (!confirm('¿Eliminar este pedido de SQL?')) return;
@@ -1028,6 +1363,7 @@ function abrirEvaluacionPedidoFacturacion(pedidoId) {
   _pfItemsEdicionFacturacion = (Array.isArray(ped.items) ? ped.items : []).map(it => ({
     producto_id: it.producto_id ?? null,
     sku: it.sku || '',
+    fefo: it.fefo || '—',
     nombre: it.nombre || 'Producto',
     cantidad: Number(it.cantidad || 1),
     precio_unitario_usd: Number(it.precio_unitario_usd || 0),
@@ -1037,7 +1373,7 @@ function abrirEvaluacionPedidoFacturacion(pedidoId) {
   document.getElementById('pf-titulo-evaluar').textContent =
     `Evaluación en Facturación · ${ped.numero_pedido || `PED-${ped.id}`}`;
   document.getElementById('pf-subtitulo-evaluar').textContent =
-    `Cliente: ${ped.cliente_nombre || '—'} (${ped.cliente_rif || '—'}) · Vendedor: ${ped.vendedor || '—'} · Estado actual: ${ped.estado || 'pendiente_facturacion'}`;
+    `Cliente: ${ped.cliente_nombre || '—'} (${ped.cliente_rif || '—'}) · Vendedor: ${ped.vendedor || '—'} · Estado: ${ped.estado || 'pendiente_facturacion'}`;
 
   const cuerpo = document.getElementById('pf-cuerpo-evaluar');
   const descInicial = Number(ped.descuento_usd || 0);
@@ -1073,14 +1409,14 @@ function abrirEvaluacionPedidoFacturacion(pedidoId) {
 
     <div class="pf-totales-box">
       <div style="font-size:12px; color:#475569;">
-        <strong>Tasa del pedido:</strong> ${_bsPf(ped.tasa_cambio || _obtenerTasaActivaPf())}
+        <strong>Tasa del pedido:</strong> ${_bsPf(ped.tasa_cambio || _obtenerTasaActivaPf(), 4)}
       </div>
       <div style="text-align:right;">
         <div style="font-size:12px; color:#475569;">
           Subtotal: <strong id="pf-eval-sub-lbl">$0.00</strong> · Desc.: <strong id="pf-eval-desc-lbl">$0.00</strong>
         </div>
         <div style="font-size:15px; font-weight:800; color:#0f172a; margin-top:2px;">
-          Total: <span id="pf-eval-usd-lbl">$0.00</span> · <span id="pf-eval-bs-lbl">Bs. 0,00</span>
+          Total: <span id="pf-eval-usd-lbl">$0.00</span> · <span id="pf-eval-bs-lbl">Bs. 0,0000</span>
         </div>
       </div>
     </div>
@@ -1178,7 +1514,7 @@ function recalcularTotalesEvaluacionPf() {
   if (elSub) elSub.textContent = _usdPf(sub);
   if (elDesc) elDesc.textContent = _usdPf(desc);
   if (elUsd) elUsd.textContent = _usdPf(totUsd);
-  if (elBs) elBs.textContent = _bsPf(totBs);
+  if (elBs) elBs.textContent = _bsPf(totBs, 4);
 }
 
 async function guardarModificacionPedidoPf() {
@@ -1413,10 +1749,10 @@ function verDetalleFacturaPf(facturaId) {
     </div>
     <div class="pf-totales-box">
       <div style="font-size:12px; color:#475569;">
-        <strong>Vendedor:</strong> ${_escaparPf(f.vendedor || '—')} · <strong>Tasa:</strong> ${_bsPf(f.tasa_cambio)}
+        <strong>Vendedor:</strong> ${_escaparPf(f.vendedor || '—')} · <strong>Tasa:</strong> ${_bsPf(f.tasa_cambio, 4)}
       </div>
       <div style="font-size:15px; font-weight:800; color:#0f172a;">
-        Total: ${_usdPf(f.total_usd)} · ${_bsPf(f.total_bs)}
+        Total: ${_usdPf(f.total_usd)} · ${_bsPf(f.total_bs, 4)}
       </div>
     </div>
   `;
@@ -1427,6 +1763,15 @@ function verDetalleFacturaPf(facturaId) {
 async function cargarModuloPedidosFacturacion() {
   _asegurarMontajePedidosFacturacion();
   await _cargarCatalogosYRegistrosPf();
+
+  _poblarSelectClientesPosPf();
+  renderizarCategoriasPosPf();
+  renderizarCatalogoProductosPosPf();
+  if (_pfProductoSeleccionado) {
+    seleccionarProductoPosPf(_pfProductoSeleccionado.id);
+  }
+  renderizarItemsPedidoPosPf();
+
   _actualizarKpisPf();
   renderizarTablaPedidosPf();
   renderizarColaFacturacionPf();
