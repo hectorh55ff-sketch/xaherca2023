@@ -2184,67 +2184,109 @@ async function rechazarPedidoEvaluacionPf() {
 }
 
 async function _sincronizarModuloCasillerosPf(clienteId, totalCasPend, casDespacho = 0, referenciaDoc = '', casilleroId = null) {
-  const saldoCliente = Math.max(0, Number(totalCasPend || 0));
-  const despNum = Math.max(0, Number(casDespacho || 0));
+  const saldoCliente = Math.max(0, parseInt(totalCasPend, 10) || 0);
+  const despNum = Math.max(0, parseInt(casDespacho, 10) || 0);
 
   if (despNum > 0) {
-    const idObjetivo = casilleroId ?? Object.keys(_pfMapaCasilleros || {})[0] ?? null;
-    if (idObjetivo !== null && idObjetivo !== undefined) {
-      let casActual = null;
-      try {
-        const { data } = await db
-          .from('casilleros_catalogo')
-          .select('*')
-          .eq('id', idObjetivo)
-          .maybeSingle();
-        casActual = data;
-      } catch (_) {}
+    const cliObj =
+      (_pfCatalogoClientes || []).find(c => String(c.id) === String(clienteId)) ||
+      (_pfClienteActual && String(_pfClienteActual.id) === String(clienteId) ? _pfClienteActual : null);
+    const clienteNombre = cliObj?.nombre || cliObj?.razon_social || `Cliente #${clienteId}`;
 
-      if (!casActual && _pfMapaCasilleros[String(idObjetivo)]) {
-        casActual = _pfMapaCasilleros[String(idObjetivo)];
+    let casCatalogo = null;
+    try {
+      const { data: filasCat } = await db.from('casilleros_catalogo').select('*').order('id', { ascending: true });
+      if (Array.isArray(filasCat) && filasCat.length > 0) {
+        casCatalogo =
+          (casilleroId !== null && casilleroId !== undefined
+            ? filasCat.find(x => String(x.id) === String(casilleroId))
+            : null) || filasCat[0];
       }
+    } catch (_) {}
 
-      if (casActual) {
-        const patchCas = {};
-        const campoEnClientes = [
-          'en_clientes',
-          'clientes_prestamos',
-          'prestamos_clientes',
-          'en_calle',
-          'casilleros_en_clientes'
-        ].find(k => casActual[k] !== undefined);
+    let casTabla = null;
+    try {
+      const { data: filasCas } = await db.from('casilleros').select('*').order('id', { ascending: true });
+      if (Array.isArray(filasCas) && filasCas.length > 0) {
+        casTabla =
+          (casilleroId !== null && casilleroId !== undefined
+            ? filasCas.find(x => String(x.id) === String(casilleroId))
+            : null) ||
+          (casCatalogo?.codigo
+            ? filasCas.find(x => String(x.codigo || '').trim().toLowerCase() === String(casCatalogo.codigo).trim().toLowerCase())
+            : null) ||
+          filasCas[0];
+      }
+    } catch (_) {}
 
-        if (campoEnClientes) {
-          patchCas[campoEnClientes] = Math.max(0, Number(casActual[campoEnClientes] || 0) + despNum);
-        }
+    const idMovCasillero = casTabla?.id ?? casCatalogo?.id ?? casilleroId ?? 1;
+    const montoUnitBs = Number(casTabla?.monto_bs ?? casCatalogo?.valor_reposicion ?? 0);
 
-        const campoStockCas = ['stock_disponible', 'en_almacen', 'stock'].find(k => casActual[k] !== undefined);
-        if (campoStockCas) {
-          patchCas[campoStockCas] = Math.max(0, Number(casActual[campoStockCas] || 0) - despNum);
-        }
+    try {
+      const { error: errMov } = await db
+        .from('casilleros_movimientos_clientes')
+        .insert({
+          cliente_id: clienteId ?? null,
+          cliente_nombre: clienteNombre,
+          casillero_id: idMovCasillero,
+          tipo_movimiento: 'entrega',
+          cantidad: despNum,
+          monto_unitario_bs: montoUnitBs,
+          fecha_movimiento: new Date().toISOString().slice(0, 10),
+          referencia: referenciaDoc || null
+        });
 
-        if (Object.keys(patchCas).length > 0) {
-          const { data: casAct, error: errCas } = await db
-            .from('casilleros_catalogo')
-            .update(patchCas)
-            .eq('id', casActual.id)
-            .select()
-            .maybeSingle();
+      if (errMov) {
+        console.error('Error insertando en casilleros_movimientos_clientes:', errMov);
+      }
+    } catch (err) {
+      console.error('Excepción insertando en casilleros_movimientos_clientes:', err);
+    }
 
-          if (errCas) {
-            console.error('Error actualizando casilleros_catalogo al facturar:', errCas);
-          } else if (casAct) {
-            _pfMapaCasilleros[String(casAct.id)] = { ..._pfMapaCasilleros[String(casAct.id)], ...casAct };
-          }
+    if (casTabla) {
+      const patchTabla = {};
+      if (casTabla.en_clientes !== undefined) {
+        patchTabla.en_clientes = Math.max(0, (parseInt(casTabla.en_clientes, 10) || 0) + despNum);
+      }
+      if (casTabla.stock_almacen !== undefined) {
+        patchTabla.stock_almacen = Math.max(0, (parseInt(casTabla.stock_almacen, 10) || 0) - despNum);
+      }
+      if (Object.keys(patchTabla).length > 0) {
+        const { error: errUpdCas } = await db.from('casilleros').update(patchTabla).eq('id', casTabla.id);
+        if (errUpdCas) console.error('Error actualizando casilleros:', errUpdCas);
+      }
+    }
+
+    if (casCatalogo) {
+      const patchCat = {};
+      if (casCatalogo.en_clientes !== undefined) {
+        patchCat.en_clientes = Math.max(0, (parseInt(casCatalogo.en_clientes, 10) || 0) + despNum);
+      }
+      if (casCatalogo.stock_disponible !== undefined) {
+        patchCat.stock_disponible = Math.max(0, (parseInt(casCatalogo.stock_disponible, 10) || 0) - despNum);
+      }
+      if (Object.keys(patchCat).length > 0) {
+        const { data: casAct, error: errUpdCat } = await db
+          .from('casilleros_catalogo')
+          .update(patchCat)
+          .eq('id', casCatalogo.id)
+          .select()
+          .maybeSingle();
+
+        if (errUpdCat) {
+          console.error('Error actualizando casilleros_catalogo al facturar:', errUpdCat);
+        } else if (casAct) {
+          _pfMapaCasilleros[String(casAct.id)] = { ..._pfMapaCasilleros[String(casAct.id)], ...casAct };
         }
       }
     }
   }
 
   for (const fnName of [
+    'cargarCasilleros',
+    'cargarReporteCasillerosSql',
     'cargarModuloCasilleros',
     'renderizarModuloCasilleros',
-    'cargarCasilleros',
     'renderizarCasilleros',
     'actualizarModuloCasilleros'
   ]) {
@@ -2275,13 +2317,14 @@ async function _actualizarCuentaClienteFacturacionPf(clienteId, totUsd, totalCas
 
   const patchCliente = {};
 
-  if (totUsd > 0) {
+  if (Number(totUsd || 0) > 0) {
     const campoSaldo = ['saldo_pendiente_usd', 'saldo_usd', 'deuda_usd'].find(k => cliActual[k] !== undefined);
     if (campoSaldo) {
-      patchCliente[campoSaldo] = Number((Number(cliActual[campoSaldo] || 0) + totUsd).toFixed(2));
+      patchCliente[campoSaldo] = Number((Number(cliActual[campoSaldo] || 0) + Number(totUsd || 0)).toFixed(2));
     }
   }
 
+  const saldoCasObjetivo = Math.max(0, parseInt(totalCasPend, 10) || 0);
   const camposVacios = [
     'casilleros_pendientes',
     'envases_en_calle',
@@ -2299,13 +2342,13 @@ async function _actualizarCuentaClienteFacturacionPf(clienteId, totUsd, totalCas
   let encontroColumnaVacios = false;
   for (const campoV of camposVacios) {
     if (cliActual[campoV] !== undefined) {
-      patchCliente[campoV] = Number(totalCasPend || 0);
+      patchCliente[campoV] = saldoCasObjetivo;
       encontroColumnaVacios = true;
     }
   }
 
   if (!encontroColumnaVacios) {
-    patchCliente.casilleros_pendientes = Number(totalCasPend || 0);
+    patchCliente.casilleros_pendientes = saldoCasObjetivo;
   }
 
   if (Object.keys(patchCliente).length > 0) {
@@ -2329,7 +2372,7 @@ async function _actualizarCuentaClienteFacturacionPf(clienteId, totUsd, totalCas
 
   await _sincronizarModuloCasillerosPf(
     cliActual.id,
-    Number(totalCasPend || 0),
+    saldoCasObjetivo,
     casDespacho,
     referenciaDoc,
     casilleroId
@@ -2445,7 +2488,13 @@ async function _emitirFacturaDesdePedidoPf(ped, itemsFinales, descFinal, obsFina
   }
 
   const primerCasId = (itemsFinales || [])
-    .map(it => it.casillero_id)
+    .map(it => {
+      if (it?.casillero_id !== null && it?.casillero_id !== undefined && it?.casillero_id !== '') {
+        return it.casillero_id;
+      }
+      const prod = (_pfCatalogoProductos || []).find(p => String(p.id) === String(it?.producto_id));
+      return _casilleroIdDeObjetoPf(prod);
+    })
     .find(id => id !== null && id !== undefined && id !== '') ?? null;
 
   await _actualizarCuentaClienteFacturacionPf(
