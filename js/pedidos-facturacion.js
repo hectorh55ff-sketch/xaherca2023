@@ -132,7 +132,7 @@ function _facturaPerteneceAUsuarioPf(fac) {
     .map(v => String(v).trim().toLowerCase());
 
   if (campos.length === 0) return false;
-  return campos.some(c => ids.includes(c));
+  return campos.some(c => ids.some(id => c === id || c.includes(`(${id})`) || id.includes(c)));
 }
 
 function _fechaLocalIsoHoyPf() {
