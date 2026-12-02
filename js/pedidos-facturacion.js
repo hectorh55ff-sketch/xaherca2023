@@ -83,6 +83,78 @@ function _usuarioActualPf() {
   return 'Usuario del sistema';
 }
 
+function _identificadoresUsuarioPf() {
+  const set = new Set();
+  const agregar = (val) => {
+    if (val == null) return;
+    const s = String(val).trim().toLowerCase();
+    if (s) set.add(s);
+  };
+
+  const fuentes = [
+    _usuarioActualPf(),
+    window.usuarioActual,
+    window.sesionActual,
+    window.usuarioLogueado,
+    window.currentUser
+  ];
+
+  for (const f of fuentes) {
+    if (!f) continue;
+    if (typeof f === 'string') {
+      agregar(f);
+    } else if (typeof f === 'object') {
+      for (const k of ['id', 'usuario', 'username', 'user', 'nombre_usuario', 'email', 'correo', 'nombre']) {
+        agregar(f[k]);
+      }
+    }
+  }
+
+  return Array.from(set);
+}
+
+function _facturaPerteneceAUsuarioPf(fac) {
+  const ids = _identificadoresUsuarioPf();
+  if (ids.length === 0) return true;
+
+  const campos = [
+    fac?.creado_por,
+    fac?.usuario,
+    fac?.usuario_nombre,
+    fac?.vendedor,
+    fac?.vendedor_nombre,
+    fac?.aprobado_por,
+    fac?.created_by,
+    fac?.user_id,
+    fac?.usuario_id
+  ]
+    .filter(v => v != null && String(v).trim() !== '')
+    .map(v => String(v).trim().toLowerCase());
+
+  if (campos.length === 0) return false;
+  return campos.some(c => ids.includes(c));
+}
+
+function _fechaLocalIsoHoyPf() {
+  const ahora = new Date();
+  const y = ahora.getFullYear();
+  const m = String(ahora.getMonth() + 1).padStart(2, '0');
+  const d = String(ahora.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function _extraerFechaIsoPf(raw) {
+  if (!raw) return '';
+  const dt = raw instanceof Date ? raw : new Date(raw);
+  if (!Number.isNaN(dt.getTime())) {
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const d = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return String(raw).slice(0, 10);
+}
+
 function _fechaHoraPf(isoOrDate) {
   if (!isoOrDate) return '—';
   const f = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
@@ -415,6 +487,7 @@ function _badgeEstadoFacturaPf(estado) {
 }
 
 function obtenerPlantillaPedidosFacturacion() {
+  const hoyIso = _fechaLocalIsoHoyPf();
   return `
     <style>
       .pf-shell { border:1px solid #e5e7eb; box-shadow:none; padding:16px 18px; margin-bottom:0; background:#ffffff; border-radius:10px; }
@@ -618,11 +691,11 @@ function obtenerPlantillaPedidosFacturacion() {
       .pf-kpi-lbl { font-size:11px; color:#64748b; display:block; }
       .pf-kpi-val { font-size:16px; font-weight:800; color:#0f172a; margin-top:2px; display:block; }
       .pf-filtros { display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap; padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:12px; }
-      .pf-filtros label { font-size:11px; margin-bottom:2px; color:#475569; }
+      .pf-filtros label { font-size:11px; margin-bottom:2px; color:#475569; display:block; }
       .pf-filtros input, .pf-filtros select { padding:5px 8px; font-size:12px; height:31px; }
-      .pf-table { font-size:12px; }
-      .pf-table th { font-size:11.5px; padding:7px 8px; white-space:nowrap; }
-      .pf-table td { padding:6px 8px; line-height:1.28; vertical-align:middle; }
+      .pf-table { font-size:12px; width:100%; border-collapse:collapse; }
+      .pf-table th { font-size:11.5px; padding:7px 8px; white-space:nowrap; text-align:left; border-bottom:1px solid #e2e8f0; }
+      .pf-table td { padding:6px 8px; line-height:1.28; vertical-align:middle; border-bottom:1px solid #f1f5f9; }
       .pf-mini { font-size:10.5px; color:#64748b; display:block; margin-top:2px; }
       .pf-btn-sm { padding:4px 8px !important; font-size:11px !important; line-height:1.2 !important; white-space:nowrap !important; }
       .pf-actions { display:inline-flex; gap:4px; flex-wrap:nowrap; white-space:nowrap; }
@@ -682,7 +755,7 @@ function obtenerPlantillaPedidosFacturacion() {
               </select>
             </div>
 
-            <div>
+            <div style="margin-top:8px;">
               <label for="pf-pos-condicion">Condición</label>
               <select id="pf-pos-condicion" onchange="renderizarResumenClientePosPf()">
                 <option value="Crédito">Crédito</option>
@@ -867,6 +940,35 @@ function obtenerPlantillaPedidosFacturacion() {
         <div style="font-weight:700; margin-bottom:6px; color:#0f172a; font-size:13px;">
           Facturas Generadas en SQL
         </div>
+
+        <!-- FILTROS DE FACTURAS: HOY POR DEFECTO, USUARIO LOGUEADO Y RANGO DESDE / HASTA -->
+        <div class="pf-filtros">
+          <div style="flex:1 1 170px; min-width:140px;">
+            <label for="pf-filtro-fac-texto">Buscar N° Factura / Cliente</label>
+            <input id="pf-filtro-fac-texto" type="text" placeholder="Ej: FAC-0020, hector2..." oninput="renderizarTablaFacturasPf()" />
+          </div>
+          <div style="flex:0 0 140px; min-width:125px;">
+            <label for="pf-filtro-fac-desde">Desde</label>
+            <input id="pf-filtro-fac-desde" type="date" value="${hoyIso}" onchange="renderizarTablaFacturasPf()" />
+          </div>
+          <div style="flex:0 0 140px; min-width:125px;">
+            <label for="pf-filtro-fac-hasta">Hasta</label>
+            <input id="pf-filtro-fac-hasta" type="date" value="${hoyIso}" onchange="renderizarTablaFacturasPf()" />
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; height:31px; padding:0 4px;">
+            <input id="pf-filtro-fac-solo-mio" type="checkbox" checked onchange="renderizarTablaFacturasPf()" />
+            <label for="pf-filtro-fac-solo-mio" style="font-size:12px; color:#0f172a; margin:0; cursor:pointer;">Solo mi usuario</label>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" style="height:31px;" onclick="filtrarFacturasHoyPf()">
+              Hoy
+            </button>
+            <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" style="height:31px;" onclick="verTodasFechasFacturasPf()">
+              Todas las fechas
+            </button>
+          </div>
+        </div>
+
         <div style="overflow-x:auto;">
           <table class="pf-table">
             <thead>
@@ -900,870 +1002,432 @@ function obtenerPlantillaPedidosFacturacion() {
           <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" onclick="cerrarModalEvaluarPedidoPf()">Cerrar</button>
         </div>
 
-        <div id="pf-cuerpo-evaluar" style="margin-top:12px;"></div>
+        <div id="pf-eval-info-cliente" style="margin-top:10px; font-size:12px; color:#334155;"></div>
+
+        <div style="overflow-x:auto; margin-top:10px;">
+          <table class="pf-table">
+            <thead>
+              <tr>
+                <th>SKU / Producto</th>
+                <th style="text-align:right;">Cant.</th>
+                <th style="text-align:right;">Precio USD</th>
+                <th style="text-align:right;">Subtotal USD</th>
+                <th style="text-align:right;">Casilleros</th>
+              </tr>
+            </thead>
+            <tbody id="pf-eval-items-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="pf-totales-box">
+          <div id="pf-eval-casilleros-nota" style="font-size:12px; font-weight:700; color:#1e3a8a;"></div>
+          <div id="pf-eval-totales-monto" style="font-size:15px; font-weight:800; color:#0f172a;"></div>
+        </div>
+
+        <div style="margin-top:12px; display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn-accion-admin btn-eliminar-usr pf-btn-sm" onclick="rechazarPedidoEvaluacionPf()">Rechazar Pedido</button>
+          <button type="button" class="btn-accion-admin btn-activar-usr pf-btn-sm" onclick="aprobarYFacturarPedidoPf()">Aprobar y Emitir Factura</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL DETALLE DE FACTURA -->
+    <div id="pf-modal-factura-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
+      <div class="card" style="width:100%; max-width:780px; max-height:90vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:10px;">
+          <div>
+            <h4 id="pf-titulo-factura-det" style="margin:0; font-size:17px;">Detalle de Factura</h4>
+            <p id="pf-subtitulo-factura-det" style="margin:3px 0 0; font-size:12px; color:#64748b;"></p>
+          </div>
+          <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" onclick="cerrarModalDetalleFacturaPf()">Cerrar</button>
+        </div>
+        <div id="pf-cuerpo-factura-det" style="margin-top:12px; font-size:12.5px;"></div>
       </div>
     </div>
   `;
 }
 
-function _asegurarMontajePedidosFacturacion() {
-  const host = document.getElementById('contenedor-pedidos');
-  if (!host) return false;
-  if (!document.getElementById('pf-pos-cliente') || !host.contains(document.getElementById('pf-pos-cliente'))) {
-    host.innerHTML = obtenerPlantillaPedidosFacturacion();
-  }
-  return true;
-}
-
 function cambiarSubpestanaPedidosFacturacion(sub) {
   _pfSubpestanaActiva = sub === 'facturacion' ? 'facturacion' : 'pedidos';
-  _asegurarMontajePedidosFacturacion();
-
-  const btnPed = document.getElementById('pf-tab-pedidos');
-  const btnFac = document.getElementById('pf-tab-facturacion');
+  const tabPed = document.getElementById('pf-tab-pedidos');
+  const tabFac = document.getElementById('pf-tab-facturacion');
   const visPed = document.getElementById('pf-vista-pedidos');
   const visFac = document.getElementById('pf-vista-facturacion');
 
-  if (btnPed) btnPed.classList.toggle('activo', _pfSubpestanaActiva === 'pedidos');
-  if (btnFac) btnFac.classList.toggle('activo', _pfSubpestanaActiva === 'facturacion');
+  if (tabPed) tabPed.classList.toggle('activo', _pfSubpestanaActiva === 'pedidos');
+  if (tabFac) tabFac.classList.toggle('activo', _pfSubpestanaActiva === 'facturacion');
   if (visPed) visPed.style.display = _pfSubpestanaActiva === 'pedidos' ? 'block' : 'none';
   if (visFac) visFac.style.display = _pfSubpestanaActiva === 'facturacion' ? 'block' : 'none';
 
   if (_pfSubpestanaActiva === 'facturacion') {
+    const elDesde = document.getElementById('pf-filtro-fac-desde');
+    const elHasta = document.getElementById('pf-filtro-fac-hasta');
+    const hoy = _fechaLocalIsoHoyPf();
+    if (elDesde && elHasta && !elDesde.dataset.initHoy && !elHasta.dataset.initHoy) {
+      elDesde.value = hoy;
+      elHasta.value = hoy;
+      elDesde.dataset.initHoy = '1';
+      elHasta.dataset.initHoy = '1';
+    }
     renderizarColaFacturacionPf();
-    renderizarFacturasEmitidasPf();
+    renderizarTablaFacturasPf();
   } else {
     renderizarTablaPedidosPf();
   }
 }
 
-async function irACrearClienteDesdePedidoPf() {
-  if (typeof mostrarSeccion === 'function') {
-    mostrarSeccion('sec-clientes');
-    setTimeout(() => {
-      if (typeof abrirModalCliente === 'function') abrirModalCliente();
-    }, 120);
+function irACrearClienteDesdePedidoPf() {
+  if (typeof cambiarPestana === 'function') {
+    cambiarPestana('clientes');
   }
-}
-
-async function _cargarCatalogosYRegistrosPf() {
-  _pfMapaCategorias = {};
-  _pfMapaCasilleros = {};
-
-  try {
-    const { data: catData, error: catErr } = await db
-      .from('categorias')
-      .select('*')
-      .order('id', { ascending: true });
-
-    if (!catErr && Array.isArray(catData)) {
-      for (const cat of catData) {
-        if (cat.activo === false) continue;
-        const nombreCat = _normalizarTextoCatPf(
-          cat.nombre || cat.titulo || cat.descripcion || cat.categoria || ''
-        );
-        if (cat.id !== undefined && cat.id !== null && nombreCat) {
-          _pfMapaCategorias[String(cat.id)] = nombreCat;
-        }
-      }
-    }
-  } catch (_) {}
-
-  for (const tablaCas of ['casilleros_catalogo', 'casilleros']) {
-    try {
-      const { data: casData, error: casErr } = await db
-        .from(tablaCas)
-        .select('*')
-        .order('id', { ascending: true });
-
-      if (!casErr && Array.isArray(casData)) {
-        for (const cas of casData) {
-          if (cas.id !== undefined && cas.id !== null) {
-            _pfMapaCasilleros[String(cas.id)] = cas;
-          }
-        }
-        break;
-      }
-    } catch (_) {}
-  }
-
-  try {
-    const { data: cliData } = await db.from('clientes').select('*').order('id', { ascending: true });
-    _pfCatalogoClientes = (cliData || []).filter(c => c.activo !== false);
-  } catch (_) {
-    _pfCatalogoClientes = [];
-  }
-
-  try {
-    const { data: prodData } = await db.from('productos').select('*').order('id', { ascending: true });
-    _pfCatalogoProductos = (prodData || []).filter(p => p.activo !== false);
-  } catch (_) {
-    _pfCatalogoProductos = [];
-  }
-
-  try {
-    const { data: pedData, error: pedErr } = await db
-      .from('pedidos')
-      .select('*')
-      .order('id', { ascending: false });
-    _pfPedidosCache = pedErr ? [] : (pedData || []);
-  } catch (_) {
-    _pfPedidosCache = [];
-  }
-
-  try {
-    const { data: facData, error: facErr } = await db
-      .from('facturas')
-      .select('*')
-      .order('id', { ascending: false });
-    _pfFacturasCache = facErr ? [] : (facData || []);
-  } catch (_) {
-    _pfFacturasCache = [];
-  }
-}
-
-async function _ajustarStockProductoEnSqlPf(productoId, deltaUnidades) {
-  const delta = Number(deltaUnidades || 0);
-  if (!productoId || delta === 0) return { ok: true };
-
-  let prod = _pfCatalogoProductos.find(p => String(p.id) === String(productoId));
-
-  try {
-    const { data: fresco } = await db
-      .from('productos')
-      .select('*')
-      .eq('id', productoId)
-      .maybeSingle();
-    if (fresco) prod = fresco;
-  } catch (_) {}
-
-  if (!prod) return { ok: false, error: 'Producto no encontrado' };
-
-  const campo = _campoStockProductoPf(prod);
-  const actual = Number(prod[campo] ?? 0);
-  const nuevoStock = Math.max(0, Number((actual + delta).toFixed(4)));
-
-  const { error } = await db
-    .from('productos')
-    .update({ [campo]: nuevoStock })
-    .eq('id', prod.id);
-
-  if (error) {
-    console.error('Error actualizando stock del SKU en productos:', error);
-  }
-
-  for (const tablaAlm of ['almacen', 'inventario']) {
-    try {
-      const skuVal = _skuProductoPf(prod);
-      const { data: filasAlm } = await db
-        .from(tablaAlm)
-        .select('*')
-        .or(`producto_id.eq.${prod.id},codigo_sku.eq.${skuVal},sku.eq.${skuVal}`);
-      if (Array.isArray(filasAlm) && filasAlm.length > 0) {
-        const fila = filasAlm[0];
-        const campoAlm = ['stock', 'existencia', 'cantidad', 'stock_actual', 'disponible'].find(
-          k => fila[k] !== undefined && fila[k] !== null && !Number.isNaN(Number(fila[k]))
-        );
-        if (campoAlm) {
-          const nuevoAlm = Math.max(0, Number((Number(fila[campoAlm] || 0) + delta).toFixed(4)));
-          await db.from(tablaAlm).update({ [campoAlm]: nuevoAlm }).eq('id', fila.id);
-        }
-      }
-    } catch (_) {}
-  }
-
-  const idxCache = _pfCatalogoProductos.findIndex(p => String(p.id) === String(prod.id));
-  if (idxCache >= 0) {
-    _pfCatalogoProductos[idxCache] = { ..._pfCatalogoProductos[idxCache], [campo]: nuevoStock };
-  }
-  if (_pfProductoSeleccionado && String(_pfProductoSeleccionado.id) === String(prod.id)) {
-    _pfProductoSeleccionado = { ..._pfProductoSeleccionado, [campo]: nuevoStock };
-  }
-
-  return { ok: true, nuevoStock };
-}
-
-async function _aplicarMovimientoStockItemsPf(items, signo = -1) {
-  const lista = Array.isArray(items) ? items : [];
-  for (const it of lista) {
-    if (!it?.producto_id) continue;
-    const cant = Number(it.cantidad || 0);
-    if (cant > 0) {
-      await _ajustarStockProductoEnSqlPf(it.producto_id, signo * cant);
-    }
-  }
-}
-
-async function _conciliarStockModificacionPedidoPf(itemsAnteriores, itemsNuevos) {
-  const mapaAnt = new Map();
-  for (const it of (itemsAnteriores || [])) {
-    if (!it?.producto_id) continue;
-    const k = String(it.producto_id);
-    mapaAnt.set(k, (mapaAnt.get(k) || 0) + Number(it.cantidad || 0));
-  }
-
-  const mapaNue = new Map();
-  for (const it of (itemsNuevos || [])) {
-    if (!it?.producto_id) continue;
-    const k = String(it.producto_id);
-    mapaNue.set(k, (mapaNue.get(k) || 0) + Number(it.cantidad || 0));
-  }
-
-  const todosIds = new Set([...mapaAnt.keys(), ...mapaNue.keys()]);
-  for (const prodId of todosIds) {
-    const cantAnt = mapaAnt.get(prodId) || 0;
-    const cantNue = mapaNue.get(prodId) || 0;
-    const diff = cantNue - cantAnt;
-    if (diff !== 0) {
-      await _ajustarStockProductoEnSqlPf(prodId, -diff);
-    }
-  }
-}
-
-function _poblarSelectClientesPosPf() {
-  const sel = document.getElementById('pf-pos-cliente');
-  if (!sel) return;
-
-  const prevId = _pfClienteActual?.id ?? sel.value;
-
-  sel.innerHTML = '<option value="">Selecciona un cliente...</option>' +
-    _pfCatalogoClientes.map(c => {
-      const nom = c.nombre || c.razon_social || `Cliente ${c.id}`;
-      const rif = _rifClientePf(c) || '';
-      const escala = _etiquetaEscalaPf(c.tipo_cliente);
-      return `<option value="${_escaparPf(c.id)}">${_escaparPf(nom)}${rif ? ` (${_escaparPf(rif)}` : ''}${escala ? ` · ${_escaparPf(escala)}` : ''}${rif ? ')' : ''}</option>`;
-    }).join('');
-
-  if (prevId && _pfCatalogoClientes.some(c => String(c.id) === String(prevId))) {
-    sel.value = String(prevId);
-    _pfClienteActual = _pfCatalogoClientes.find(c => String(c.id) === String(prevId)) || null;
-  } else if (_pfCatalogoClientes.length > 0 && !_pfClienteActual) {
-    sel.value = String(_pfCatalogoClientes[0].id);
-    _pfClienteActual = _pfCatalogoClientes[0];
-  }
-
-  renderizarResumenClientePosPf();
 }
 
 function seleccionarClientePosPf() {
   const sel = document.getElementById('pf-pos-cliente');
   const idVal = sel?.value || '';
   _pfClienteActual = _pfCatalogoClientes.find(c => String(c.id) === String(idVal)) || null;
-
-  const escala = _pfClienteActual?.tipo_cliente || 'normal';
-  _pfItemsPedido = _pfItemsPedido.map(it => {
-    const prod = _pfCatalogoProductos.find(p => String(p.id) === String(it.producto_id));
-    const precio = prod ? _precioProductoPorEscalaPf(prod, escala) : it.precio_unitario_usd;
-    const casId = _casilleroIdDeObjetoPf(prod) ?? _casilleroIdDeObjetoPf(it);
-    const factorCas = _casillerosPorUnidadDeObjetoPf(prod) || _casillerosPorUnidadDeObjetoPf(it);
-    const cant = Number(it.cantidad || 1);
-    return {
-      ...it,
-      casillero_id: casId,
-      casilleros_por_unidad: factorCas,
-      casilleros_total: Math.round(cant * factorCas),
-      precio_unitario_usd: Number(precio.toFixed(2)),
-      subtotal_usd: Number((cant * precio).toFixed(2))
-    };
-  });
-
-  if (_pfProductoSeleccionado) {
-    seleccionarProductoPosPf(_pfProductoSeleccionado.id);
-  }
-
   renderizarResumenClientePosPf();
   renderizarCatalogoProductosPosPf();
   renderizarItemsPedidoPosPf();
 }
 
 function renderizarResumenClientePosPf() {
-  const box = document.getElementById('pf-pos-tarjeta-cliente');
-  if (!box) return;
-
+  const card = document.getElementById('pf-pos-tarjeta-cliente');
+  if (!card) return;
   if (!_pfClienteActual) {
-    box.innerHTML = 'Selecciona un cliente para consultar su deuda pendiente, crédito y envases en calle.';
+    card.innerHTML = 'Selecciona un cliente para consultar su deuda pendiente, crédito y envases en calle.';
     return;
   }
 
-  const c = _pfClienteActual;
-  const tasa = _obtenerTasaActivaPf();
-  const deudaUsd = Number(c.saldo_pendiente_usd ?? c.saldo_usd ?? 0);
-  const deudaBs = deudaUsd * tasa;
-  const diasCred = Number(c.dias_credito ?? 0);
-  const escalaTxt = _etiquetaEscalaPf(c.tipo_cliente);
-  const rutaTxt = c.zona || c.ruta || 'Sin ruta';
-  const vacios = _obtenerCasillerosPendientesClientePf({ cliente_id: c.id });
-  const idEsc = String(c.id).replace(/'/g, "\\'");
+  const escala = _etiquetaEscalaPf(_pfClienteActual.tipo_cliente || _pfClienteActual.lista_precio || 'normal');
+  const deudaUsd = Number(_pfClienteActual.saldo_pendiente_usd ?? _pfClienteActual.deuda_usd ?? 0);
+  const envasesCalle = _obtenerCasillerosPendientesClientePf({ cliente_id: _pfClienteActual.id });
+  const cond = document.getElementById('pf-pos-condicion')?.value || 'Crédito';
 
-  box.innerHTML = `
+  card.innerHTML = `
     <div class="pf-deuda-top">
       <div>
-        <strong style="color:#881337; font-size:13px;">
-          Tiene deuda pendiente: ${_usdPf(deudaUsd)}
-        </strong>
-        <span style="font-size:11.5px; color:#9f1239;">(${_bsPf(deudaBs, 4)})</span>
+        <strong>${_escaparPf(_pfClienteActual.nombre || _pfClienteActual.razon_social || 'Cliente')}</strong>
+        <span class="pf-mini">RIF: ${_escaparPf(_rifClientePf(_pfClienteActual) || '—')} · Lista: <strong>${_escaparPf(escala)}</strong></span>
       </div>
-      <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" style="background:#ffffff; border-color:#cbd5e1;" onclick="abrirHistorialClientePosPf('${idEsc}')">
-        Historial de Facturas y Pagos
-      </button>
+      <div style="text-align:right;">
+        <div style="font-size:13px; font-weight:800; color:#be123c;">Deuda: ${_usdPf(deudaUsd)}</div>
+        <div class="pf-mini">Casilleros en calle: <strong>${envasesCalle}</strong></div>
+      </div>
     </div>
-
-    <div class="pf-vigente-pill">
-      ${diasCred > 0 ? `Vigente · Plazo crédito: ${diasCred} día(s)` : 'Contado / Sin plazo de crédito'}
-    </div>
-
-    <div style="font-size:11.5px; color:#334155; margin-top:8px; line-height:1.4;">
-      <strong>Escala:</strong> ${_escaparPf(escalaTxt)} ·
-      <strong>Ruta:</strong> ${_escaparPf(rutaTxt)} ·
-      <strong>Vacíos en calle:</strong> <strong>${vacios}</strong>
-    </div>
+    <div class="pf-vigente-pill">Condición seleccionada: ${_escaparPf(cond)}</div>
   `;
-}
-
-async function abrirHistorialClientePosPf(clienteId) {
-  if (typeof verDetalleCliente === 'function') {
-    await verDetalleCliente(clienteId);
-  }
-}
-
-function renderizarCategoriasPosPf() {
-  const cont = document.getElementById('pf-pos-categorias');
-  if (!cont) return;
-
-  const mapaUnico = new Map();
-  mapaUnico.set('todo', 'Todo');
-
-  let tieneSinCategoria = false;
-
-  for (const p of _pfCatalogoProductos) {
-    const cat = _categoriaProductoPf(p);
-    if (cat === 'Sin Categoría') {
-      tieneSinCategoria = true;
-    } else {
-      const clave = cat.toLowerCase();
-      if (!mapaUnico.has(clave)) {
-        mapaUnico.set(clave, cat);
-      }
-    }
-  }
-
-  if (tieneSinCategoria || mapaUnico.size === 1) {
-    mapaUnico.set('sin categoría', 'Sin Categoría');
-  }
-
-  const categorias = Array.from(mapaUnico.values());
-  if (!_pfCategoriaFiltro || !categorias.some(c => c.toLowerCase() === _pfCategoriaFiltro.toLowerCase())) {
-    _pfCategoriaFiltro = 'Todo';
-  }
-
-  cont.innerHTML = categorias.map(cat => {
-    const activo = cat.toLowerCase() === _pfCategoriaFiltro.toLowerCase();
-    const catEsc = String(cat).replace(/'/g, "\\'");
-    return `
-      <button type="button" class="pf-cat-btn ${activo ? 'activo' : ''}" onclick="filtrarCategoriaPosPf('${catEsc}')">
-        ${_escaparPf(cat)}
-      </button>
-    `;
-  }).join('');
-}
-
-function filtrarCategoriaPosPf(cat) {
-  _pfCategoriaFiltro = cat || 'Todo';
-  renderizarCategoriasPosPf();
-  renderizarCatalogoProductosPosPf();
 }
 
 function limpiarBusquedaPosPf() {
   const inp = document.getElementById('pf-pos-buscar');
   if (inp) inp.value = '';
   _pfCategoriaFiltro = 'Todo';
-  renderizarCategoriasPosPf();
   renderizarCatalogoProductosPosPf();
-}
-
-function _tarjetaProductoPosHtml(prod) {
-  const idEsc = String(prod.id).replace(/'/g, "\\'");
-  const stock = _stockProductoPf(prod);
-  const sku = _skuProductoPf(prod);
-  const sigla = _siglaProductoPf(prod);
-  const nombre = _nombreProductoPf(prod);
-  const precio = _precioProductoPorEscalaPf(prod, _pfClienteActual?.tipo_cliente || 'normal');
-  const factorCas = _casillerosPorUnidadDeObjetoPf(prod);
-  const sel = _pfProductoSeleccionado && String(_pfProductoSeleccionado.id) === String(prod.id);
-
-  return `
-    <div class="pf-prod-card ${sel ? 'seleccionado' : ''}" onclick="seleccionarProductoPosPf('${idEsc}')">
-      <div class="pf-prod-meta">
-        <span>${stock} Und.</span>
-        <span>${_escaparPf(sku)}</span>
-      </div>
-      <div class="pf-prod-banner">${_escaparPf(sigla)}</div>
-      <div class="pf-prod-nombre">${_escaparPf(nombre)}${factorCas > 0 ? ` <span style="color:#0369a1; font-size:10.5px;">(+${factorCas} cas.)</span>` : ''}</div>
-      <div class="pf-prod-precio">${_usdPf(precio)}</div>
-    </div>
-  `;
 }
 
 function renderizarCatalogoProductosPosPf() {
-  const contRec = document.getElementById('pf-pos-recientes');
-  const contTod = document.getElementById('pf-pos-todos');
-  const lblTod = document.getElementById('pf-pos-titulo-todos');
-  if (!contRec || !contTod) return;
+  const catWrap = document.getElementById('pf-pos-categorias');
+  const recWrap = document.getElementById('pf-pos-recientes');
+  const todWrap = document.getElementById('pf-pos-todos');
+  if (!recWrap || !todWrap) return;
+
+  const categoriasSet = new Set(['Todo']);
+  for (const p of _pfCatalogoProductos) {
+    categoriasSet.add(_categoriaProductoPf(p));
+  }
+  const cats = Array.from(categoriasSet);
+
+  if (catWrap) {
+    catWrap.innerHTML = cats.map(c => `
+      <button type="button" class="pf-cat-btn ${_pfCategoriaFiltro === c ? 'activo' : ''}" onclick="_pfCategoriaFiltro='${_escaparPf(c).replace(/'/g, "\\'")}'; renderizarCatalogoProductosPosPf();">
+        ${_escaparPf(c)}
+      </button>
+    `).join('');
+  }
 
   const q = (document.getElementById('pf-pos-buscar')?.value || '').trim().toLowerCase();
+  const tipoCli = _pfClienteActual?.tipo_cliente || _pfClienteActual?.lista_precio || 'normal';
 
   const filtrados = _pfCatalogoProductos.filter(p => {
-    const cat = _categoriaProductoPf(p);
-    if (_pfCategoriaFiltro.toLowerCase() !== 'todo' && cat.toLowerCase() !== _pfCategoriaFiltro.toLowerCase()) {
-      return false;
-    }
-    if (q) {
-      const nom = _nombreProductoPf(p).toLowerCase();
-      const sku = _skuProductoPf(p).toLowerCase();
-      if (!nom.includes(q) && !sku.includes(q)) return false;
-    }
-    return true;
+    if (p.activo === false) return false;
+    const catOk = _pfCategoriaFiltro === 'Todo' || _categoriaProductoPf(p) === _pfCategoriaFiltro;
+    if (!catOk) return false;
+    if (!q) return true;
+    return _nombreProductoPf(p).toLowerCase().includes(q) || _skuProductoPf(p).toLowerCase().includes(q);
   });
 
-  const recientes = filtrados.slice(0, 6);
-  contRec.innerHTML = recientes.length > 0
-    ? recientes.map(_tarjetaProductoPosHtml).join('')
-    : '<div style="font-size:12px; color:#64748b;">Sin productos recientes.</div>';
+  const pintarTarjeta = (p) => {
+    const sel = _pfProductoSeleccionado && String(_pfProductoSeleccionado.id) === String(p.id);
+    const precio = _precioProductoPorEscalaPf(p, tipoCli);
+    const stock = _stockProductoPf(p);
+    const idEsc = String(p.id).replace(/'/g, "\\'");
+    return `
+      <div class="pf-prod-card ${sel ? 'seleccionado' : ''}" onclick="seleccionarProductoPosPf('${idEsc}')">
+        <div class="pf-prod-meta">
+          <span>${_escaparPf(_skuProductoPf(p))}</span>
+          <span>Stock: ${stock}</span>
+        </div>
+        <div class="pf-prod-banner">${_escaparPf(_siglaProductoPf(p))}</div>
+        <div class="pf-prod-nombre">${_escaparPf(_nombreProductoPf(p))}</div>
+        <div class="pf-prod-precio">${_usdPf(precio)}</div>
+      </div>
+    `;
+  };
 
-  if (lblTod) lblTod.textContent = `PRODUCTOS (${filtrados.length})`;
-  contTod.innerHTML = filtrados.length > 0
-    ? filtrados.map(_tarjetaProductoPosHtml).join('')
-    : '<div style="font-size:12px; color:#64748b;">No hay productos que coincidan con el filtro.</div>';
+  recWrap.innerHTML = filtrados.slice(0, 4).map(pintarTarjeta).join('') || '<span class="pf-mini">Sin productos recientes.</span>';
+  todWrap.innerHTML = filtrados.map(pintarTarjeta).join('') || '<span class="pf-mini">No hay productos que coincidan.</span>';
 }
 
-function seleccionarProductoPosPf(prodId) {
-  const prod = _pfCatalogoProductos.find(p => String(p.id) === String(prodId));
+function seleccionarProductoPosPf(productoId) {
+  const prod = _pfCatalogoProductos.find(p => String(p.id) === String(productoId));
   if (!prod) return;
-
   _pfProductoSeleccionado = prod;
   renderizarCatalogoProductosPosPf();
-
-  const box = document.getElementById('pf-pos-sel-box');
-  const hint = document.getElementById('pf-pos-envase-hint');
-  if (!box) return;
-
-  const escalaTxt = _etiquetaEscalaPf(_pfClienteActual?.tipo_cliente || 'normal');
-  const precio = _precioProductoPorEscalaPf(prod, _pfClienteActual?.tipo_cliente || 'normal');
-  const stock = _stockProductoPf(prod);
-  const sku = _skuProductoPf(prod);
-  const nombre = _nombreProductoPf(prod);
-  const factorCas = _casillerosPorUnidadDeObjetoPf(prod);
-  const vaciosCli = _obtenerCasillerosPendientesClientePf({ cliente_id: _pfClienteActual?.id });
-
-  box.innerHTML = `
-    <div style="font-size:11px; font-weight:800; color:#64748b; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
-    <div style="font-size:14px; font-weight:800; color:#0f172a; margin-top:4px;">
-      ${_escaparPf(sku)} — ${_escaparPf(nombre)}
-    </div>
-    <div style="font-size:12px; color:#475569; margin-top:2px;">
-      Precio (${_escaparPf(escalaTxt)}): <strong>${_usdPf(precio)}</strong> · Stock: <strong>${stock} und.</strong>${factorCas > 0 ? ` · Casilleros/und: <strong>${factorCas}</strong>` : ''}
-    </div>
-
-    <label for="pf-pos-cant-agregar" style="margin-top:10px;">Cantidad a Agregar</label>
-    <input id="pf-pos-cant-agregar" type="number" step="1" min="1" value="1" />
-
-    <button type="button" class="btn-accion-admin btn-primary-admin" style="width:100%; margin-top:10px; padding:9px 14px; font-size:13px;" onclick="anadirProductoSeleccionadoPosPf()">
-      + Añadir al Pedido
-    </button>
-  `;
-
-  if (hint) {
-    hint.innerHTML = `Producto seleccionado: <strong>${_escaparPf(sku)}</strong> · Vacíos en calle del cliente: <strong>${vaciosCli}</strong>`;
-  }
+  renderizarCajaSeleccionadoPosPf();
 }
 
-function anadirProductoSeleccionadoPosPf() {
+function renderizarCajaSeleccionadoPosPf() {
+  const box = document.getElementById('pf-pos-sel-box');
+  if (!box) return;
   if (!_pfProductoSeleccionado) {
-    alert('Primero selecciona un producto.');
+    box.innerHTML = `
+      <div style="font-size:11px; font-weight:800; color:#64748b; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
+      <div style="font-size:13px; color:#64748b; margin-top:6px;">Toca un cuadrito de producto para cargarlo aquí.</div>
+    `;
     return;
   }
 
-  const cant = Math.max(1, parseInt(document.getElementById('pf-pos-cant-agregar')?.value, 10) || 1);
-  const prod = _pfProductoSeleccionado;
-  const precio = _precioProductoPorEscalaPf(prod, _pfClienteActual?.tipo_cliente || 'normal');
-  const sku = _skuProductoPf(prod);
-  const nombre = _nombreProductoPf(prod);
-  const fefo = _loteFefoProductoPf(prod);
-  const casId = _casilleroIdDeObjetoPf(prod);
-  const factorCas = _casillerosPorUnidadDeObjetoPf(prod);
+  const tipoCli = _pfClienteActual?.tipo_cliente || _pfClienteActual?.lista_precio || 'normal';
+  const precio = _precioProductoPorEscalaPf(_pfProductoSeleccionado, tipoCli);
+  const stock = _stockProductoPf(_pfProductoSeleccionado);
 
-  const idx = _pfItemsPedido.findIndex(x => String(x.producto_id) === String(prod.id));
-  if (idx >= 0) {
-    const nuevaCant = Number(_pfItemsPedido[idx].cantidad || 0) + cant;
-    _pfItemsPedido[idx].cantidad = nuevaCant;
-    _pfItemsPedido[idx].casillero_id = casId;
-    _pfItemsPedido[idx].casilleros_por_unidad = factorCas;
-    _pfItemsPedido[idx].casilleros_total = Math.round(nuevaCant * factorCas);
-    _pfItemsPedido[idx].precio_unitario_usd = Number(precio.toFixed(2));
-    _pfItemsPedido[idx].subtotal_usd = Number((nuevaCant * precio).toFixed(2));
+  box.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+      <div>
+        <div style="font-size:11px; font-weight:800; color:#2563eb; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
+        <div style="font-size:14px; font-weight:700; color:#0f172a; margin-top:2px;">${_escaparPf(_nombreProductoPf(_pfProductoSeleccionado))}</div>
+        <div class="pf-mini">SKU: ${_escaparPf(_skuProductoPf(_pfProductoSeleccionado))} · Stock: ${stock} · Precio: ${_usdPf(precio)}</div>
+      </div>
+      <div style="display:flex; align-items:center; gap:6px;">
+        <input id="pf-pos-cant-input" type="number" min="1" step="1" value="1" style="width:72px; padding:5px 8px; font-size:13px;" />
+        <button type="button" class="btn-accion-admin btn-primary-admin pf-btn-sm" style="height:32px;" onclick="agregarProductoSeleccionadoAlPedidoPf()">
+          + Agregar
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function agregarProductoSeleccionadoAlPedidoPf() {
+  if (!_pfProductoSeleccionado) return;
+  const cant = Math.max(1, parseInt(document.getElementById('pf-pos-cant-input')?.value, 10) || 1);
+  const tipoCli = _pfClienteActual?.tipo_cliente || _pfClienteActual?.lista_precio || 'normal';
+  const precioUnit = _precioProductoPorEscalaPf(_pfProductoSeleccionado, tipoCli);
+  const pid = _pfProductoSeleccionado.id;
+
+  const existente = _pfItemsPedido.find(i => String(i.producto_id) === String(pid));
+  if (existente) {
+    existente.cantidad = Number(existente.cantidad || 0) + cant;
+    existente.precio_unitario_usd = precioUnit;
+    existente.subtotal_usd = Number((existente.cantidad * precioUnit).toFixed(4));
   } else {
     _pfItemsPedido.push({
-      producto_id: prod.id,
-      sku,
-      fefo,
-      nombre,
+      producto_id: pid,
+      sku: _skuProductoPf(_pfProductoSeleccionado),
+      nombre: _nombreProductoPf(_pfProductoSeleccionado),
+      fefo: _loteFefoProductoPf(_pfProductoSeleccionado),
       cantidad: cant,
-      casillero_id: casId,
-      casilleros_por_unidad: factorCas,
-      casilleros_total: Math.round(cant * factorCas),
-      precio_unitario_usd: Number(precio.toFixed(2)),
-      subtotal_usd: Number((cant * precio).toFixed(2))
+      precio_unitario_usd: precioUnit,
+      subtotal_usd: Number((cant * precioUnit).toFixed(4))
     });
   }
 
   renderizarItemsPedidoPosPf();
 }
 
-function actualizarCantidadItemPosPf(idx, nuevaCantRaw) {
-  const it = _pfItemsPedido[idx];
-  if (!it) return;
-  const cant = Math.max(1, parseInt(nuevaCantRaw, 10) || 1);
-  const prod = _pfCatalogoProductos.find(p => String(p.id) === String(it.producto_id));
-  const casId = _casilleroIdDeObjetoPf(prod) ?? _casilleroIdDeObjetoPf(it);
-  const factorCas = _casillerosPorUnidadDeObjetoPf(prod) || _casillerosPorUnidadDeObjetoPf(it);
-  it.cantidad = cant;
-  it.casillero_id = casId;
-  it.casilleros_por_unidad = factorCas;
-  it.casilleros_total = Math.round(cant * factorCas);
-  it.subtotal_usd = Number((cant * Number(it.precio_unitario_usd || 0)).toFixed(2));
-  renderizarItemsPedidoPosPf();
-}
-
-function quitarItemPedidoPosPf(idx) {
-  _pfItemsPedido.splice(idx, 1);
+function quitarItemPedidoPosPf(index) {
+  _pfItemsPedido.splice(index, 1);
   renderizarItemsPedidoPosPf();
 }
 
 function renderizarItemsPedidoPosPf() {
   const tbody = document.getElementById('pf-pos-items-tbody');
-  const totEl = document.getElementById('pf-pos-total-display');
+  const totalEl = document.getElementById('pf-pos-total-display');
   const casEl = document.getElementById('pf-pos-resumen-casilleros');
-  const tasa = _obtenerTasaActivaPf();
-
-  const pendPrev = _obtenerCasillerosPendientesClientePf({ cliente_id: _pfClienteActual?.id });
-  const enDesp = _calcularCasillerosEnDespachoPf(_pfItemsPedido);
-  if (casEl) {
-    casEl.textContent = _formatearNotaCasillerosPf(pendPrev, enDesp);
-  }
-
   if (!tbody) return;
 
   if (_pfItemsPedido.length === 0) {
     tbody.innerHTML = '<tr><td colspan="6">Aún no hay productos añadidos al pedido.</td></tr>';
-    if (totEl) totEl.textContent = `${_usdPf(0)} · ${_bsPf(0, 4)}`;
-    return;
+  } else {
+    tbody.innerHTML = _pfItemsPedido.map((it, idx) => {
+      const sub = Number(it.cantidad || 0) * Number(it.precio_unitario_usd || 0);
+      return `
+        <tr>
+          <td><strong>${_escaparPf(it.sku)}</strong></td>
+          <td>${_escaparPf(it.fefo || '—')}</td>
+          <td>${Number(it.cantidad || 0)}</td>
+          <td>${_usdPf(it.precio_unitario_usd)}</td>
+          <td><strong>${_usdPf(sub)}</strong></td>
+          <td><button type="button" class="btn-accion-admin btn-eliminar-usr pf-btn-sm" onclick="quitarItemPedidoPosPf(${idx})">✕</button></td>
+        </tr>
+      `;
+    }).join('');
   }
 
-  let totalUsd = 0;
-
-  tbody.innerHTML = _pfItemsPedido.map((it, i) => {
-    const subUsd = Number(it.subtotal_usd || 0);
-    const subBs = subUsd * tasa;
-    const casIt = _calcularCasillerosItemPf(it);
-    totalUsd += subUsd;
-
-    return `
-      <tr>
-        <td>
-          <strong>${_escaparPf(it.sku)}</strong>
-          ${casIt > 0 ? `<span class="pf-mini" style="color:#0369a1; font-weight:700;">+${casIt} casillero(s)</span>` : ''}
-        </td>
-        <td>${_escaparPf(it.fefo || '—')}</td>
-        <td>
-          <input type="number" min="1" step="1" value="${Number(it.cantidad || 1)}" style="width:62px; padding:4px 6px; font-size:12px;" onchange="actualizarCantidadItemPosPf(${i}, this.value)" />
-        </td>
-        <td>${_usdPf(it.precio_unitario_usd)}</td>
-        <td>
-          <strong>${_usdPf(subUsd)}</strong>
-          <span class="pf-mini">(${_bsPf(subBs, 4)})</span>
-        </td>
-        <td>
-          <button type="button" class="btn-accion-admin btn-eliminar-usr pf-btn-sm" onclick="quitarItemPedidoPosPf(${i})">Quitar</button>
-        </td>
-      </tr>
-    `;
-  }).join('');
-
+  const totalUsd = _pfItemsPedido.reduce((acc, it) => acc + Number(it.cantidad || 0) * Number(it.precio_unitario_usd || 0), 0);
+  const tasa = _obtenerTasaActivaPf();
   const totalBs = totalUsd * tasa;
-  if (totEl) {
-    totEl.textContent = `${_usdPf(totalUsd)} · ${_bsPf(totalBs, 4)}`;
-  }
-}
+  if (totalEl) totalEl.textContent = `${_usdPf(totalUsd)} · ${_bsPf(totalBs, 4)}`;
 
-function _construirTextoCorreoPf({ tipo, numero, clienteNombre, vendedor, aprobadoPor, items, totalUsd, totalBs, notaCasilleros, observaciones }) {
-  const lineasItems = (Array.isArray(items) ? items : [])
-    .map(it => `- ${it.sku ? `[${it.sku}] ` : ''}${it.nombre || 'Producto'} | Cant: ${Number(it.cantidad || 0)} | P.Unit: ${_usdPf(it.precio_unitario_usd)} | Subt: ${_usdPf(it.subtotal_usd)}`)
-    .join('\n');
-
-  return [
-    tipo === 'factura' ? `FACTURA EMITIDA: ${numero}` : `NUEVO PEDIDO REGISTRADO: ${numero}`,
-    `Cliente: ${clienteNombre || 'Cliente'}`,
-    vendedor ? `Vendedor: ${vendedor}` : '',
-    aprobadoPor ? `Aprobado por: ${aprobadoPor}` : '',
-    '',
-    'Detalle de ítems:',
-    lineasItems || '- Sin ítems',
-    '',
-    `Total: ${_usdPf(totalUsd)} · ${_bsPf(totalBs, 4)}`,
-    notaCasilleros ? `${notaCasilleros}` : '',
-    observaciones ? `Observaciones: ${observaciones}` : ''
-  ].filter(Boolean).join('\n');
-}
-
-async function _enviarCorreoDocumentoPf(payloadCorreo) {
-  const destino = String(payloadCorreo?.para || '').trim();
-  if (!destino || !destino.includes('@')) {
-    return { enviado: false, motivo: 'El cliente no tiene correo registrado.' };
-  }
-
-  if (typeof window.enviarCorreoSistemaPf === 'function') {
-    try {
-      await window.enviarCorreoSistemaPf(payloadCorreo);
-      return { enviado: true };
-    } catch (err) {
-      return { enviado: false, motivo: err?.message || 'Error en función de correo' };
-    }
-  }
-
-  if (!window.PF_EMAIL_ENDPOINT) {
-    return { enviado: false, motivo: 'Endpoint de correo no configurado (PF_EMAIL_ENDPOINT).' };
-  }
-
-  try {
-    const resp = await fetch(window.PF_EMAIL_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payloadCorreo)
-    });
-    if (!resp.ok) {
-      const txt = await resp.text().catch(() => '');
-      return { enviado: false, motivo: txt || `HTTP ${resp.status}` };
-    }
-    return { enviado: true };
-  } catch (err) {
-    return { enviado: false, motivo: err?.message || 'Error de red al enviar correo' };
-  }
+  const pendPrev = _obtenerCasillerosPendientesClientePf({ cliente_id: _pfClienteActual?.id });
+  const despAct = _calcularCasillerosEnDespachoPf(_pfItemsPedido);
+  if (casEl) casEl.textContent = _formatearNotaCasillerosPf(pendPrev, despAct);
 }
 
 async function enviarPedidoPosAFacturacion() {
   if (!_pfClienteActual) {
-    alert('Selecciona un cliente para cargar el pedido.');
+    alert('Selecciona un cliente antes de enviar el pedido.');
     return;
   }
-  if (_pfItemsPedido.length === 0) {
-    alert('Añade al menos un producto al pedido.');
+  if (!Array.isArray(_pfItemsPedido) || _pfItemsPedido.length === 0) {
+    alert('Agrega al menos un producto al pedido.');
     return;
   }
 
-  const vendedor = _usuarioActualPf();
+  const totalUsd = Number(
+    _pfItemsPedido.reduce((acc, it) => acc + Number(it.cantidad || 0) * Number(it.precio_unitario_usd || 0), 0).toFixed(4)
+  );
   const tasa = _obtenerTasaActivaPf();
+  const totalBs = Number((totalUsd * tasa).toFixed(4));
+  const usuario = _usuarioActualPf();
   const condicion = document.getElementById('pf-pos-condicion')?.value || 'Crédito';
-  const obsRaw = (document.getElementById('pf-pos-obs')?.value || '').trim();
-  const obsFinal = [`Condición: ${condicion}`, obsRaw].filter(Boolean).join(' · ') || null;
+  const obs = (document.getElementById('pf-pos-obs')?.value || '').trim() || null;
+  const listaPrecio = _pfClienteActual.tipo_cliente || _pfClienteActual.lista_precio || 'normal';
 
-  const subtotal = Number(_pfItemsPedido.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0).toFixed(2));
-  const totalBs = Number((subtotal * tasa).toFixed(2));
-  const correlativo = String((_pfPedidosCache?.length || 0) + 1).padStart(4, '0');
-  const numeroPedido = `PED-${correlativo}`;
-  const ahoraIso = new Date().toISOString();
+  const numeroPedido = `PED-${String((_pfPedidosCache.length || 0) + 1).padStart(4, '0')}`;
 
-  const itemsSnapshot = _pfItemsPedido.map(it => {
-    const prod = _pfCatalogoProductos.find(p => String(p.id) === String(it.producto_id));
-    const casId = _casilleroIdDeObjetoPf(prod) ?? _casilleroIdDeObjetoPf(it);
-    const factorCas = _casillerosPorUnidadDeObjetoPf(prod) || _casillerosPorUnidadDeObjetoPf(it);
-    const cant = Number(it.cantidad || 1);
-    return {
-      ...it,
-      casillero_id: casId,
-      casilleros_por_unidad: factorCas,
-      casilleros_total: Math.round(cant * factorCas)
-    };
+  const { error } = await db.from('pedidos').insert({
+    numero_pedido: numeroPedido,
+    cliente_id: _pfClienteActual.id,
+    cliente_nombre: _pfClienteActual.nombre || _pfClienteActual.razon_social || 'Cliente',
+    lista_precio: listaPrecio,
+    condicion_pago: condicion,
+    vendedor: usuario,
+    creado_por: usuario,
+    items: _pfItemsPedido,
+    total_usd: totalUsd,
+    total_bs: totalBs,
+    observaciones: obs,
+    estado: 'pendiente_facturacion'
   });
 
-  const casPendPrevio = _obtenerCasillerosPendientesClientePf({ cliente_id: _pfClienteActual.id });
-  const casDespacho = _calcularCasillerosEnDespachoPf(itemsSnapshot);
-  const totalCasPend = casPendPrevio + casDespacho;
-  const notaCasilleros = _formatearNotaCasillerosPf(casPendPrevio, casDespacho);
-  const nombreCli = _pfClienteActual.nombre || _pfClienteActual.razon_social || 'Cliente';
-
-  const payload = {
-    numero_pedido: numeroPedido,
-    cliente_id: String(_pfClienteActual.id),
-    cliente_rif: _rifClientePf(_pfClienteActual),
-    cliente_nombre: nombreCli,
-    tipo_cliente: String(_pfClienteActual.tipo_cliente || 'normal').toLowerCase(),
-    vendedor,
-    fecha_pedido: ahoraIso,
-    tasa_cambio: tasa,
-    subtotal_usd: subtotal,
-    descuento_usd: 0,
-    total_usd: subtotal,
-    total_bs: totalBs,
-    casilleros_pendientes_previos: casPendPrevio,
-    casilleros_despacho: casDespacho,
-    total_casilleros_pendientes: totalCasPend,
-    nota_casilleros: notaCasilleros,
-    observaciones: obsFinal,
-    items: itemsSnapshot,
-    estado: 'pendiente_facturacion',
-    creado_por: vendedor,
-    fecha_creacion: ahoraIso
-  };
-
-  let resInsert = await db.from('pedidos').insert(payload);
-  if (resInsert.error) {
-    const payloadBase = { ...payload };
-    delete payloadBase.casilleros_pendientes_previos;
-    delete payloadBase.casilleros_despacho;
-    delete payloadBase.total_casilleros_pendientes;
-    delete payloadBase.nota_casilleros;
-    resInsert = await db.from('pedidos').insert(payloadBase);
-  }
-
-  if (resInsert.error) {
-    console.error('Error guardando pedido:', resInsert.error);
-    alert('Error al enviar pedido a facturación: ' + resInsert.error.message);
+  if (error) {
+    alert('Error guardando pedido en SQL: ' + error.message);
     return;
   }
-
-  await _aplicarMovimientoStockItemsPf(itemsSnapshot, -1);
-
-  const correoCli = _correoClientePf(_pfClienteActual);
-  await _enviarCorreoDocumentoPf({
-    tipo: 'pedido',
-    para: correoCli,
-    asunto: `Confirmación de Pedido ${numeroPedido} · ${nombreCli}`,
-    numero: numeroPedido,
-    clienteNombre: nombreCli,
-    vendedor,
-    items: itemsSnapshot,
-    totalUsd: subtotal,
-    totalBs,
-    notaCasilleros,
-    observaciones: obsFinal,
-    texto: _construirTextoCorreoPf({
-      tipo: 'pedido',
-      numero: numeroPedido,
-      clienteNombre: nombreCli,
-      vendedor,
-      items: itemsSnapshot,
-      totalUsd: subtotal,
-      totalBs,
-      notaCasilleros,
-      observaciones: obsFinal
-    })
-  });
 
   _pfItemsPedido = [];
-  if (document.getElementById('pf-pos-obs')) document.getElementById('pf-pos-obs').value = '';
+  const obsEl = document.getElementById('pf-pos-obs');
+  if (obsEl) obsEl.value = '';
   renderizarItemsPedidoPosPf();
 
   const msg = document.getElementById('pf-msg');
-  if (msg) {
-    msg.textContent = `Pedido ${numeroPedido} registrado, stock del SKU descontado y enviado a Facturación.`;
-  }
+  if (msg) msg.textContent = `Pedido ${numeroPedido} enviado a Facturación.`;
 
-  await cargarModuloPedidosFacturacion();
+  await cargarPedidosFacturacion();
 }
 
-function _actualizarKpisPf() {
-  const pedidos = _pfPedidosCache || [];
-  const facturas = _pfFacturasCache || [];
+function limpiarFiltrosPedidosPf() {
+  const txt = document.getElementById('pf-filtro-ped-texto');
+  const est = document.getElementById('pf-filtro-ped-estado');
+  if (txt) txt.value = '';
+  if (est) est.value = '';
+  renderizarTablaPedidosPf();
+}
 
-  const pendientes = pedidos.filter(p => String(p.estado || 'pendiente_facturacion').toLowerCase() === 'pendiente_facturacion');
-  const aprobados = pedidos.filter(p => ['aprobado_facturado', 'facturado', 'aprobado'].includes(String(p.estado || '').toLowerCase()));
-
-  let montoPendUsd = 0;
-  for (const p of pendientes) {
-    montoPendUsd += Number(p.total_usd ?? p.subtotal_usd ?? 0);
+function _itemsDesdePedidoPf(ped) {
+  if (Array.isArray(ped?.items)) return ped.items;
+  if (typeof ped?.items === 'string') {
+    try {
+      const parsed = JSON.parse(ped.items);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
   }
-
-  const facValidas = facturas.filter(f => String(f.estado || 'emitida').toLowerCase() !== 'anulada');
-  let totalFacUsd = 0;
-  let totalFacBs = 0;
-  for (const f of facValidas) {
-    totalFacUsd += Number(f.total_usd ?? 0);
-    totalFacBs += Number(f.total_bs ?? 0);
-  }
-
-  const elPedTot = document.getElementById('pf-kpi-ped-total');
-  const elPedPend = document.getElementById('pf-kpi-ped-pend');
-  const elPedMnt = document.getElementById('pf-kpi-ped-monto');
-  const elPedApr = document.getElementById('pf-kpi-ped-aprob');
-
-  if (elPedTot) elPedTot.textContent = String(pedidos.length);
-  if (elPedPend) elPedPend.textContent = String(pendientes.length);
-  if (elPedMnt) elPedMnt.textContent = _usdPf(montoPendUsd);
-  if (elPedApr) elPedApr.textContent = String(aprobados.length);
-
-  const elFacCola = document.getElementById('pf-kpi-fac-cola');
-  const elFacEmi = document.getElementById('pf-kpi-fac-emitidas');
-  const elFacUsd = document.getElementById('pf-kpi-fac-usd');
-  const elFacBs = document.getElementById('pf-kpi-fac-bs');
-
-  if (elFacCola) elFacCola.textContent = String(pendientes.length);
-  if (elFacEmi) elFacEmi.textContent = String(facValidas.length);
-  if (elFacUsd) elFacUsd.textContent = _usdPf(totalFacUsd);
-  if (elFacBs) elFacBs.textContent = _bsPf(totalFacBs);
+  return [];
 }
 
 function renderizarTablaPedidosPf() {
   const tbody = document.getElementById('pf-tabla-pedidos');
   if (!tbody) return;
 
-  const txt = (document.getElementById('pf-filtro-ped-texto')?.value || '').trim().toLowerCase();
-  const estFiltro = (document.getElementById('pf-filtro-ped-estado')?.value || '').trim().toLowerCase();
-  const tasa = _obtenerTasaActivaPf();
+  const q = (document.getElementById('pf-filtro-ped-texto')?.value || '').trim().toLowerCase();
+  const est = (document.getElementById('pf-filtro-ped-estado')?.value || '').trim().toLowerCase();
 
-  const lista = (_pfPedidosCache || []).filter(p => {
-    const estado = String(p.estado || 'pendiente_facturacion').toLowerCase();
-    if (estFiltro && estado !== estFiltro) return false;
-    if (txt) {
-      const num = String(p.numero_pedido || p.id || '').toLowerCase();
-      const cli = String(p.cliente_nombre || '').toLowerCase();
-      const vend = String(p.vendedor || p.creado_por || '').toLowerCase();
-      if (!num.includes(txt) && !cli.includes(txt) && !vend.includes(txt)) return false;
+  let pendCnt = 0;
+  let pendMonto = 0;
+  let aprobCnt = 0;
+
+  for (const p of _pfPedidosCache) {
+    const e = String(p.estado || 'pendiente_facturacion').toLowerCase();
+    const m = Number(p.total_usd || 0);
+    if (e === 'pendiente_facturacion' || e === 'pendiente') {
+      pendCnt++;
+      pendMonto += m;
+    } else if (e === 'aprobado_facturado' || e === 'facturado' || e === 'aprobado') {
+      aprobCnt++;
     }
-    return true;
+  }
+
+  const elTot = document.getElementById('pf-kpi-ped-total');
+  const elPend = document.getElementById('pf-kpi-ped-pend');
+  const elMonto = document.getElementById('pf-kpi-ped-monto');
+  const elAprob = document.getElementById('pf-kpi-ped-aprob');
+  if (elTot) elTot.textContent = String(_pfPedidosCache.length);
+  if (elPend) elPend.textContent = String(pendCnt);
+  if (elMonto) elMonto.textContent = _usdPf(pendMonto);
+  if (elAprob) elAprob.textContent = String(aprobCnt);
+
+  const filtrados = _pfPedidosCache.filter(p => {
+    const e = String(p.estado || 'pendiente_facturacion').toLowerCase();
+    if (est && e !== est) return false;
+    if (!q) return true;
+    const nro = String(p.numero_pedido || p.id || '').toLowerCase();
+    const cli = String(p.cliente_nombre || '').toLowerCase();
+    const ven = String(p.vendedor || p.creado_por || '').toLowerCase();
+    return nro.includes(q) || cli.includes(q) || ven.includes(q);
   });
 
-  if (lista.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8">No hay pedidos registrados todavía.</td></tr>';
+  if (filtrados.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8">No hay pedidos registrados.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = lista.map(p => {
+  tbody.innerHTML = filtrados.map(p => {
     const idEsc = String(p.id).replace(/'/g, "\\'");
-    const items = Array.isArray(p.items) ? p.items : [];
-    const cantItems = items.reduce((acc, it) => acc + Number(it.cantidad || 0), 0);
-    const totalUsd = Number(p.total_usd ?? p.subtotal_usd ?? 0);
-    const totalBs = Number(p.total_bs ?? (totalUsd * Number(p.tasa_cambio || tasa)));
-    const nroPed = p.numero_pedido || `PED-${p.id}`;
-    const fechaTxt = _fechaHoraPf(p.fecha_pedido || p.fecha_creacion);
+    const items = _itemsDesdePedidoPf(p);
+    const undTot = items.reduce((a, b) => a + Number(b.cantidad || 0), 0);
+    const fechaTxt = _fechaHoraPf(p.fecha_creacion || p.created_at || p.fecha);
+    const nro = p.numero_pedido || `PED-${p.id}`;
+    const vend = p.vendedor || p.creado_por || '—';
+    const lista = _etiquetaEscalaPf(p.lista_precio || 'normal');
+    const totalUsd = Number(p.total_usd || 0);
+    const totalBs = Number(p.total_bs || 0);
 
     return `
       <tr>
-        <td>
-          <strong>${_escaparPf(nroPed)}</strong>
-          <span class="pf-mini">${_escaparPf(fechaTxt)}</span>
-        </td>
-        <td>
-          <strong>${_escaparPf(p.cliente_nombre || 'Cliente')}</strong>
-          <span class="pf-mini">${_escaparPf([p.cliente_rif, p.tipo_cliente ? `Lista: ${p.tipo_cliente}` : ''].filter(Boolean).join(' · ') || '—')}</span>
-        </td>
-        <td>${_escaparPf(p.vendedor || p.creado_por || '—')}</td>
-        <td><strong>${cantItems}</strong> <span class="pf-mini">${items.length} renglón(es)</span></td>
-        <td style="text-align:right; font-weight:700;">${_usdPf(totalUsd)}</td>
-        <td style="text-align:right; color:#475569;">${_bsPf(totalBs)}</td>
+        <td><strong>${_escaparPf(nro)}</strong><span class="pf-mini">${_escaparPf(fechaTxt)}</span></td>
+        <td><strong>${_escaparPf(p.cliente_nombre || 'Cliente')}</strong><span class="pf-mini">Lista: ${_escaparPf(lista)}</span></td>
+        <td>${_escaparPf(vend)}</td>
+        <td><strong>${undTot}</strong><span class="pf-mini">${items.length} renglón(es)</span></td>
+        <td style="text-align:right;"><strong>${_usdPf(totalUsd)}</strong></td>
+        <td style="text-align:right;">${_bsPf(totalBs, 2)}</td>
         <td>${_badgeEstadoPedidoPf(p.estado)}</td>
         <td>
           <div class="pf-actions">
-            <button type="button" class="btn-accion-admin btn-secundario-admin" onclick="abrirEvaluacionPedidoFacturacion('${idEsc}')">Revisar</button>
+            <button type="button" class="btn-accion-admin btn-editar-usr" onclick="abrirModalEvaluarPedidoPf('${idEsc}')">Revisar</button>
             <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarPedidoPf('${idEsc}')">Borrar</button>
           </div>
         </td>
@@ -1772,55 +1436,55 @@ function renderizarTablaPedidosPf() {
   }).join('');
 }
 
-function limpiarFiltrosPedidosPf() {
-  const fTxt = document.getElementById('pf-filtro-ped-texto');
-  const fEst = document.getElementById('pf-filtro-ped-estado');
-  if (fTxt) fTxt.value = '';
-  if (fEst) fEst.value = '';
-  renderizarTablaPedidosPf();
+async function eliminarPedidoPf(pedidoId) {
+  if (!confirm('¿Eliminar este pedido de SQL?')) return;
+  const { error } = await db.from('pedidos').delete().eq('id', pedidoId);
+  if (error) {
+    alert('Error eliminando pedido: ' + error.message);
+    return;
+  }
+  await cargarPedidosFacturacion();
 }
 
 function renderizarColaFacturacionPf() {
   const tbody = document.getElementById('pf-tabla-cola-facturacion');
+  const elCola = document.getElementById('pf-kpi-fac-cola');
   if (!tbody) return;
 
-  const pendientes = (_pfPedidosCache || []).filter(
-    p => String(p.estado || 'pendiente_facturacion').toLowerCase() === 'pendiente_facturacion'
-  );
-  const tasa = _obtenerTasaActivaPf();
+  const cola = _pfPedidosCache.filter(p => {
+    const e = String(p.estado || 'pendiente_facturacion').toLowerCase();
+    return e === 'pendiente_facturacion' || e === 'pendiente';
+  });
 
-  if (pendientes.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7">No hay pedidos pendientes por evaluar o aprobar en Facturación.</td></tr>';
+  if (elCola) elCola.textContent = String(cola.length);
+
+  if (cola.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7">No hay pedidos pendientes por evaluar en facturación.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = pendientes.map(p => {
+  tbody.innerHTML = cola.map(p => {
     const idEsc = String(p.id).replace(/'/g, "\\'");
-    const items = Array.isArray(p.items) ? p.items : [];
-    const cantItems = items.reduce((acc, it) => acc + Number(it.cantidad || 0), 0);
-    const totalUsd = Number(p.total_usd ?? p.subtotal_usd ?? 0);
-    const totalBs = Number(p.total_bs ?? (totalUsd * Number(p.tasa_cambio || tasa)));
-    const nroPed = p.numero_pedido || `PED-${p.id}`;
-    const fechaTxt = _fechaHoraPf(p.fecha_pedido || p.fecha_creacion);
+    const items = _itemsDesdePedidoPf(p);
+    const undTot = items.reduce((a, b) => a + Number(b.cantidad || 0), 0);
+    const fechaTxt = _fechaHoraPf(p.fecha_creacion || p.created_at || p.fecha);
+    const nro = p.numero_pedido || `PED-${p.id}`;
+    const vend = p.vendedor || p.creado_por || '—';
+    const lista = _etiquetaEscalaPf(p.lista_precio || 'normal');
+    const totalUsd = Number(p.total_usd || 0);
+    const totalBs = Number(p.total_bs || 0);
 
     return `
       <tr>
-        <td>
-          <strong>${_escaparPf(nroPed)}</strong>
-          <span class="pf-mini">${_escaparPf(fechaTxt)}</span>
-        </td>
-        <td>
-          <strong>${_escaparPf(p.cliente_nombre || 'Cliente')}</strong>
-          <span class="pf-mini">${_escaparPf([p.cliente_rif, p.tipo_cliente ? `Lista: ${p.tipo_cliente}` : ''].filter(Boolean).join(' · ') || '—')}</span>
-        </td>
-        <td>${_escaparPf(p.vendedor || p.creado_por || '—')}</td>
-        <td><strong>${cantItems}</strong> <span class="pf-mini">${items.length} renglón(es)</span></td>
-        <td style="text-align:right; font-weight:700;">${_usdPf(totalUsd)}</td>
-        <td style="text-align:right; color:#475569;">${_bsPf(totalBs)}</td>
+        <td><strong>${_escaparPf(nro)}</strong><span class="pf-mini">${_escaparPf(fechaTxt)}</span></td>
+        <td><strong>${_escaparPf(p.cliente_nombre || 'Cliente')}</strong><span class="pf-mini">Lista: ${_escaparPf(lista)}</span></td>
+        <td>${_escaparPf(vend)}</td>
+        <td><strong>${undTot}</strong><span class="pf-mini">${items.length} renglón(es)</span></td>
+        <td style="text-align:right;"><strong>${_usdPf(totalUsd)}</strong></td>
+        <td style="text-align:right;">${_bsPf(totalBs, 2)}</td>
         <td>
           <div class="pf-actions">
-            <button type="button" class="btn-accion-admin btn-editar-usr" onclick="abrirEvaluacionPedidoFacturacion('${idEsc}')">Evaluar / Modificar</button>
-            <button type="button" class="btn-accion-admin btn-activar-usr" onclick="aprobarYFacturarPedidoDirecto('${idEsc}')">Aprobar y Facturar</button>
+            <button type="button" class="btn-accion-admin btn-activar-usr" onclick="abrirModalEvaluarPedidoPf('${idEsc}')">Evaluar / Facturar</button>
           </div>
         </td>
       </tr>
@@ -1828,182 +1492,147 @@ function renderizarColaFacturacionPf() {
   }).join('');
 }
 
-function renderizarFacturasEmitidasPf() {
+function filtrarFacturasHoyPf() {
+  const hoy = _fechaLocalIsoHoyPf();
+  const elDesde = document.getElementById('pf-filtro-fac-desde');
+  const elHasta = document.getElementById('pf-filtro-fac-hasta');
+  const elSoloMio = document.getElementById('pf-filtro-fac-solo-mio');
+  if (elDesde) elDesde.value = hoy;
+  if (elHasta) elHasta.value = hoy;
+  if (elSoloMio) elSoloMio.checked = true;
+  renderizarTablaFacturasPf();
+}
+
+function verTodasFechasFacturasPf() {
+  const elDesde = document.getElementById('pf-filtro-fac-desde');
+  const elHasta = document.getElementById('pf-filtro-fac-hasta');
+  if (elDesde) elDesde.value = '';
+  if (elHasta) elHasta.value = '';
+  renderizarTablaFacturasPf();
+}
+
+function renderizarTablaFacturasPf() {
   const tbody = document.getElementById('pf-tabla-facturas');
   if (!tbody) return;
 
-  const facturas = _pfFacturasCache || [];
-  if (facturas.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8">Aún no hay facturas emitidas en SQL.</td></tr>';
+  const q = (document.getElementById('pf-filtro-fac-texto')?.value || '').trim().toLowerCase();
+  const desde = (document.getElementById('pf-filtro-fac-desde')?.value || '').trim();
+  const hasta = (document.getElementById('pf-filtro-fac-hasta')?.value || '').trim();
+  const soloMio = Boolean(document.getElementById('pf-filtro-fac-solo-mio')?.checked);
+
+  const filtradas = _pfFacturasCache.filter(fac => {
+    if (soloMio && !_facturaPerteneceAUsuarioPf(fac)) return false;
+
+    const fechaIso = _extraerFechaIsoPf(fac.fecha_emision || fac.fecha_creacion || fac.fecha || fac.created_at);
+    if (desde && (!fechaIso || fechaIso < desde)) return false;
+    if (hasta && (!fechaIso || fechaIso > hasta)) return false;
+
+    if (!q) return true;
+    const nro = String(fac.numero_factura || fac.id || '').toLowerCase();
+    const ped = String(fac.numero_pedido || fac.pedido_id || '').toLowerCase();
+    const cli = String(fac.cliente_nombre || '').toLowerCase();
+    const apr = String(fac.aprobado_por || fac.creado_por || '').toLowerCase();
+    return nro.includes(q) || ped.includes(q) || cli.includes(q) || apr.includes(q);
+  });
+
+  let emitidasCnt = 0;
+  let totalUsd = 0;
+  let totalBs = 0;
+
+  for (const f of filtradas) {
+    const est = String(f.estado || 'emitida').toLowerCase();
+    if (est !== 'anulada') {
+      emitidasCnt++;
+      totalUsd += Number(f.total_usd || 0);
+      totalBs += Number(f.total_bs || 0);
+    }
+  }
+
+  const elEmit = document.getElementById('pf-kpi-fac-emitidas');
+  const elUsd = document.getElementById('pf-kpi-fac-usd');
+  const elBs = document.getElementById('pf-kpi-fac-bs');
+  if (elEmit) elEmit.textContent = String(emitidasCnt);
+  if (elUsd) elUsd.textContent = _usdPf(totalUsd);
+  if (elBs) elBs.textContent = _bsPf(totalBs, 2);
+
+  if (filtradas.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8">No hay facturas emitidas para los filtros seleccionados.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = facturas.map(f => {
-    const idEsc = String(f.id).replace(/'/g, "\\'");
-    const nroFac = f.numero_factura || `FAC-${f.id}`;
-    const fechaTxt = _fechaHoraPf(f.fecha_emision || f.fecha_creacion);
-    const totalUsd = Number(f.total_usd ?? 0);
-    const totalBs = Number(f.total_bs ?? 0);
+  tbody.innerHTML = filtradas.map(fac => {
+    const idEsc = String(fac.id).replace(/'/g, "\\'");
+    const nroFac = fac.numero_factura || `FAC-${fac.id}`;
+    const fechaTxt = _fechaHoraPf(fac.fecha_emision || fac.fecha_creacion || fac.created_at);
+    const pedRef = fac.numero_pedido || (fac.pedido_id ? `PED-${fac.pedido_id}` : '—');
+    const aprobadoPor = fac.aprobado_por || fac.creado_por || '—';
 
     return `
       <tr>
+        <td><strong>${_escaparPf(nroFac)}</strong><span class="pf-mini">${_escaparPf(fechaTxt)}</span></td>
+        <td>${_escaparPf(pedRef)}</td>
+        <td><strong>${_escaparPf(fac.cliente_nombre || 'Cliente')}</strong></td>
+        <td>${_escaparPf(aprobadoPor)}</td>
+        <td style="text-align:right;"><strong>${_usdPf(fac.total_usd || 0)}</strong></td>
+        <td style="text-align:right;">${_bsPf(fac.total_bs || 0, 2)}</td>
+        <td>${_badgeEstadoFacturaPf(fac.estado)}</td>
         <td>
-          <strong>${_escaparPf(nroFac)}</strong>
-          <span class="pf-mini">${_escaparPf(fechaTxt)}</span>
-        </td>
-        <td>${_escaparPf(f.numero_pedido || (f.pedido_id ? `PED-${f.pedido_id}` : '—'))}</td>
-        <td>
-          <strong>${_escaparPf(f.cliente_nombre || 'Cliente')}</strong>
-          <span class="pf-mini">${_escaparPf(f.cliente_rif || '—')}</span>
-        </td>
-        <td>${_escaparPf(f.aprobado_por || f.creado_por || '—')}</td>
-        <td style="text-align:right; font-weight:700;">${_usdPf(totalUsd)}</td>
-        <td style="text-align:right; color:#475569;">${_bsPf(totalBs)}</td>
-        <td>${_badgeEstadoFacturaPf(f.estado)}</td>
-        <td>
-          <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" onclick="verDetalleFacturaPf('${idEsc}')">Ver</button>
+          <button type="button" class="btn-accion-admin btn-editar-usr pf-btn-sm" onclick="verDetalleFacturaPf('${idEsc}')">Ver</button>
         </td>
       </tr>
     `;
   }).join('');
 }
 
-async function eliminarPedidoPf(pedidoId) {
-  if (!pedidoId) return;
-  if (!confirm('¿Eliminar este pedido de SQL?')) return;
-
-  const ped = (_pfPedidosCache || []).find(p => String(p.id) === String(pedidoId));
-  const estadoPed = String(ped?.estado || '').toLowerCase();
-
-  if (ped && estadoPed !== 'rechazado') {
-    await _aplicarMovimientoStockItemsPf(ped.items, +1);
-  }
-
-  const { error } = await db.from('pedidos').delete().eq('id', pedidoId);
-  if (error) {
-    alert('No se pudo eliminar el pedido: ' + error.message);
-    return;
-  }
-
-  const msg = document.getElementById('pf-msg');
-  if (msg) msg.textContent = 'Pedido eliminado y unidades repuestas al SKU.';
-  await cargarModuloPedidosFacturacion();
-}
-
-function abrirEvaluacionPedidoFacturacion(pedidoId) {
-  _asegurarMontajePedidosFacturacion();
-  const ped = (_pfPedidosCache || []).find(p => String(p.id) === String(pedidoId));
-  if (!ped) {
-    alert('No se encontró el pedido.');
-    return;
-  }
+function abrirModalEvaluarPedidoPf(pedidoId) {
+  const ped = _pfPedidosCache.find(p => String(p.id) === String(pedidoId));
+  if (!ped) return;
 
   _pfPedidoEditandoFacturacion = ped;
-  _pfItemsEdicionFacturacion = (Array.isArray(ped.items) ? ped.items : []).map(it => {
-    const prod = _pfCatalogoProductos.find(p => String(p.id) === String(it.producto_id));
-    const casId = _casilleroIdDeObjetoPf(prod) ?? _casilleroIdDeObjetoPf(it);
-    const factorCas = _casillerosPorUnidadDeObjetoPf(prod) || _casillerosPorUnidadDeObjetoPf(it);
-    const cant = Number(it.cantidad || 1);
-    return {
-      producto_id: it.producto_id ?? null,
-      sku: it.sku || _skuProductoPf(prod) || '',
-      fefo: it.fefo || '—',
-      nombre: it.nombre || _nombreProductoPf(prod) || 'Producto',
-      cantidad: cant,
-      casillero_id: casId,
-      casilleros_por_unidad: factorCas,
-      casilleros_total: Math.round(cant * factorCas),
-      precio_unitario_usd: Number(it.precio_unitario_usd || 0),
-      subtotal_usd: Number((cant * Number(it.precio_unitario_usd || 0)).toFixed(2))
-    };
-  });
+  _pfItemsEdicionFacturacion = _itemsDesdePedidoPf(ped).map(it => ({ ...it }));
+
+  const overlay = document.getElementById('pf-modal-evaluar-overlay');
+  if (!overlay) return;
 
   document.getElementById('pf-titulo-evaluar').textContent =
-    `Evaluación en Facturación · ${ped.numero_pedido || `PED-${ped.id}`}`;
+    `Evaluar Pedido: ${ped.numero_pedido || `PED-${ped.id}`}`;
   document.getElementById('pf-subtitulo-evaluar').textContent =
-    `Cliente: ${ped.cliente_nombre || '—'} (${ped.cliente_rif || '—'}) · Vendedor: ${ped.vendedor || '—'} · Estado: ${ped.estado || 'pendiente_facturacion'}`;
+    `Vendedor: ${ped.vendedor || ped.creado_por || '—'} · Condición: ${ped.condicion_pago || 'Crédito'}`;
 
-  const cuerpo = document.getElementById('pf-cuerpo-evaluar');
-  const descInicial = Number(ped.descuento_usd || 0);
-  const obsInicial = ped.observaciones || '';
-  const yaFacturado = ['aprobado_facturado', 'facturado', 'aprobado'].includes(String(ped.estado || '').toLowerCase());
-
-  const casPendInicial = _obtenerCasillerosPendientesClientePf(ped);
-  const casDespInicial = _calcularCasillerosEnDespachoPf(_pfItemsEdicionFacturacion);
-
-  cuerpo.innerHTML = `
-    <div class="grid" style="margin-bottom:10px;">
-      <div>
-        <label for="pf-eval-descuento">Ajustar Descuento ($)</label>
-        <input id="pf-eval-descuento" type="number" step="0.01" min="0" value="${descInicial}" oninput="recalcularTotalesEvaluacionPf()" />
-      </div>
-      <div>
-        <label for="pf-eval-cas-pend">Casillero Pendiente (Previo)</label>
-        <input id="pf-eval-cas-pend" type="number" step="1" min="0" value="${casPendInicial}" oninput="actualizarNotaCasillerosEvaluacionPf()" />
-      </div>
-      <div>
-        <label for="pf-eval-cas-desp">Casillero en este Despacho</label>
-        <input id="pf-eval-cas-desp" type="number" step="1" min="0" value="${casDespInicial}" oninput="actualizarNotaCasillerosEvaluacionPf()" />
-      </div>
-    </div>
-
-    <div style="margin-bottom:10px;">
-      <label for="pf-eval-obs">Nota de Administración / Facturación</label>
-      <input id="pf-eval-obs" type="text" value="${_escaparPf(obsInicial)}" placeholder="Observaciones de aprobación o modificación..." />
-    </div>
-
-    <div style="overflow-x:auto;">
-      <table class="pf-table">
-        <thead>
-          <tr>
-            <th>Producto</th>
-            <th style="width:110px; text-align:right;">Cantidad</th>
-            <th style="width:140px; text-align:right;">Precio Unit. ($)</th>
-            <th style="text-align:right;">Subtotal ($)</th>
-            <th>Quitar</th>
-          </tr>
-        </thead>
-        <tbody id="pf-eval-tabla-items"></tbody>
-      </table>
-    </div>
-
-    <div class="pf-totales-box">
-      <div style="font-size:12px; color:#475569;">
-        <strong>Tasa del pedido:</strong> ${_bsPf(ped.tasa_cambio || _obtenerTasaActivaPf(), 4)}
-      </div>
-      <div style="text-align:right;">
-        <div style="font-size:12px; color:#475569;">
-          Subtotal: <strong id="pf-eval-sub-lbl">$0.00</strong> · Desc.: <strong id="pf-eval-desc-lbl">$0.00</strong>
-        </div>
-        <div style="font-size:15px; font-weight:800; color:#0f172a; margin-top:2px;">
-          Total: <span id="pf-eval-usd-lbl">$0.00</span> · <span id="pf-eval-bs-lbl">Bs. 0,0000</span>
-        </div>
-      </div>
-    </div>
-
-    <div id="pf-eval-nota-casilleros" style="margin-top:10px; padding:9px 12px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; font-size:12.5px; font-weight:700; color:#1e3a8a;">
-      ${_escaparPf(_formatearNotaCasillerosPf(casPendInicial, casDespInicial))}
-    </div>
-
-    <div style="margin-top:14px; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-      <button type="button" class="btn-accion-admin btn-eliminar-usr pf-btn-sm" onclick="rechazarPedidoEvaluacionPf()">
-        Rechazar Pedido
-      </button>
-
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button type="button" class="btn-accion-admin btn-editar-usr pf-btn-sm" onclick="guardarModificacionPedidoPf()">
-          Guardar Cambios en Pedido
-        </button>
-        ${yaFacturado
-          ? '<span class="badge-estado-activo" style="padding:5px 10px; font-size:11.5px;">Ya Aprobado y Facturado</span>'
-          : '<button type="button" class="btn-accion-admin btn-activar-usr pf-btn-sm" onclick="aprobarYFacturarEvaluacionPf()">Aprobar y Emitir Factura</button>'
-        }
-      </div>
-    </div>
+  document.getElementById('pf-eval-info-cliente').innerHTML = `
+    <strong>Cliente:</strong> ${_escaparPf(ped.cliente_nombre || 'Cliente')} ·
+    <strong>Lista:</strong> ${_escaparPf(_etiquetaEscalaPf(ped.lista_precio || 'normal'))}
+    ${ped.observaciones ? `<br><strong>Observaciones:</strong> ${_escaparPf(ped.observaciones)}` : ''}
   `;
 
-  renderizarItemsEvaluacionPf();
-  document.getElementById('pf-modal-evaluar-overlay').style.display = 'flex';
+  const tbody = document.getElementById('pf-eval-items-tbody');
+  tbody.innerHTML = _pfItemsEdicionFacturacion.map(it => {
+    const cant = Number(it.cantidad || 0);
+    const pUnit = Number(it.precio_unitario_usd || 0);
+    const sub = Number((cant * pUnit).toFixed(4));
+    const cas = _calcularCasillerosItemPf(it);
+    return `
+      <tr>
+        <td><strong>${_escaparPf(it.sku || '')}</strong> · ${_escaparPf(it.nombre || '')}</td>
+        <td style="text-align:right;">${cant}</td>
+        <td style="text-align:right;">${_usdPf(pUnit)}</td>
+        <td style="text-align:right;"><strong>${_usdPf(sub)}</strong></td>
+        <td style="text-align:right;">${cas}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const totalUsd = _pfItemsEdicionFacturacion.reduce((a, it) => a + Number(it.cantidad || 0) * Number(it.precio_unitario_usd || 0), 0);
+  const tasa = _obtenerTasaActivaPf();
+  const totalBs = totalUsd * tasa;
+
+  const pendPrev = _obtenerCasillerosPendientesClientePf(ped);
+  const despAct = _calcularCasillerosEnDespachoPf(_pfItemsEdicionFacturacion);
+
+  document.getElementById('pf-eval-casilleros-nota').textContent = _formatearNotaCasillerosPf(pendPrev, despAct);
+  document.getElementById('pf-eval-totales-monto').textContent = `${_usdPf(totalUsd)} · ${_bsPf(totalBs, 4)}`;
+
+  overlay.style.display = 'flex';
 }
 
 function cerrarModalEvaluarPedidoPf() {
@@ -2013,653 +1642,210 @@ function cerrarModalEvaluarPedidoPf() {
   _pfItemsEdicionFacturacion = [];
 }
 
-function actualizarNotaCasillerosEvaluacionPf() {
-  const pend = Math.max(0, parseInt(document.getElementById('pf-eval-cas-pend')?.value, 10) || 0);
-  const desp = Math.max(0, parseInt(document.getElementById('pf-eval-cas-desp')?.value, 10) || 0);
-  const elNota = document.getElementById('pf-eval-nota-casilleros');
-  if (elNota) {
-    elNota.textContent = _formatearNotaCasillerosPf(pend, desp);
-  }
-}
-
-function renderizarItemsEvaluacionPf() {
-  const tbody = document.getElementById('pf-eval-tabla-items');
-  if (!tbody) return;
-
-  if (_pfItemsEdicionFacturacion.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5">Sin ítems en el pedido.</td></tr>';
-    recalcularTotalesEvaluacionPf();
-    return;
-  }
-
-  tbody.innerHTML = _pfItemsEdicionFacturacion.map((it, idx) => {
-    const casIt = _calcularCasillerosItemPf(it);
-    return `
-      <tr>
-        <td>
-          <strong>${_escaparPf(it.nombre)}</strong>
-          <span class="pf-mini">${it.sku ? `SKU: ${_escaparPf(it.sku)}` : ''}${casIt > 0 ? ` · Casilleros: ${casIt}` : ''}</span>
-        </td>
-        <td style="text-align:right;">
-          <input type="number" step="1" min="1" value="${Number(it.cantidad || 1)}" style="width:90px; padding:4px 6px; font-size:12px;" onchange="actualizarItemEvaluacionPf(${idx}, 'cantidad', this.value)" />
-        </td>
-        <td style="text-align:right;">
-          <input type="number" step="0.01" min="0" value="${Number(it.precio_unitario_usd || 0).toFixed(2)}" style="width:110px; padding:4px 6px; font-size:12px;" onchange="actualizarItemEvaluacionPf(${idx}, 'precio', this.value)" />
-        </td>
-        <td style="text-align:right; font-weight:700;">${_usdPf(it.subtotal_usd)}</td>
-        <td>
-          <button type="button" class="btn-accion-admin btn-eliminar-usr pf-btn-sm" onclick="quitarItemEvaluacionPf(${idx})">X</button>
-        </td>
-      </tr>
-    `;
-  }).join('');
-
-  recalcularTotalesEvaluacionPf();
-}
-
-function actualizarItemEvaluacionPf(idx, campo, valor) {
-  const item = _pfItemsEdicionFacturacion[idx];
-  if (!item) return;
-
-  if (campo === 'cantidad') {
-    item.cantidad = Math.max(1, parseInt(valor, 10) || 1);
-    const factorCas = _casillerosPorUnidadDeObjetoPf(item);
-    item.casilleros_total = Math.round(item.cantidad * factorCas);
-  } else if (campo === 'precio') {
-    item.precio_unitario_usd = Math.max(0, parseFloat(valor) || 0);
-  }
-  item.subtotal_usd = Number((Number(item.cantidad) * Number(item.precio_unitario_usd)).toFixed(2));
-  renderizarItemsEvaluacionPf();
-
-  const inpCasDesp = document.getElementById('pf-eval-cas-desp');
-  if (inpCasDesp) {
-    inpCasDesp.value = String(_calcularCasillerosEnDespachoPf(_pfItemsEdicionFacturacion));
-    actualizarNotaCasillerosEvaluacionPf();
-  }
-}
-
-function quitarItemEvaluacionPf(idx) {
-  _pfItemsEdicionFacturacion.splice(idx, 1);
-  renderizarItemsEvaluacionPf();
-
-  const inpCasDesp = document.getElementById('pf-eval-cas-desp');
-  if (inpCasDesp) {
-    inpCasDesp.value = String(_calcularCasillerosEnDespachoPf(_pfItemsEdicionFacturacion));
-    actualizarNotaCasillerosEvaluacionPf();
-  }
-}
-
-function recalcularTotalesEvaluacionPf() {
-  const tasa = Number(_pfPedidoEditandoFacturacion?.tasa_cambio || _obtenerTasaActivaPf());
-  const desc = Math.max(0, parseFloat(document.getElementById('pf-eval-descuento')?.value) || 0);
-  const sub = Number(_pfItemsEdicionFacturacion.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0).toFixed(2));
-  const totUsd = Math.max(0, Number((sub - desc).toFixed(2)));
-  const totBs = Number((totUsd * tasa).toFixed(2));
-
-  const elSub = document.getElementById('pf-eval-sub-lbl');
-  const elDesc = document.getElementById('pf-eval-desc-lbl');
-  const elUsd = document.getElementById('pf-eval-usd-lbl');
-  const elBs = document.getElementById('pf-eval-bs-lbl');
-
-  if (elSub) elSub.textContent = _usdPf(sub);
-  if (elDesc) elDesc.textContent = _usdPf(desc);
-  if (elUsd) elUsd.textContent = _usdPf(totUsd);
-  if (elBs) elBs.textContent = _bsPf(totBs, 4);
-}
-
-async function guardarModificacionPedidoPf() {
-  if (!_pfPedidoEditandoFacturacion) return;
-  if (_pfItemsEdicionFacturacion.length === 0) {
-    alert('El pedido debe tener al menos un ítem.');
-    return;
-  }
-
-  const ped = _pfPedidoEditandoFacturacion;
-  const tasa = Number(ped.tasa_cambio || _obtenerTasaActivaPf());
-  const desc = Math.max(0, parseFloat(document.getElementById('pf-eval-descuento')?.value) || 0);
-  const obs = (document.getElementById('pf-eval-obs')?.value || '').trim() || null;
-  const sub = Number(_pfItemsEdicionFacturacion.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0).toFixed(2));
-  const totUsd = Math.max(0, Number((sub - desc).toFixed(2)));
-  const totBs = Number((totUsd * tasa).toFixed(2));
-
-  const { error } = await db
-    .from('pedidos')
-    .update({
-      items: _pfItemsEdicionFacturacion,
-      descuento_usd: desc,
-      subtotal_usd: sub,
-      total_usd: totUsd,
-      total_bs: totBs,
-      observaciones: obs
-    })
-    .eq('id', ped.id);
-
-  if (error) {
-    alert('No se pudieron guardar los cambios del pedido: ' + error.message);
-    return;
-  }
-
-  if (String(ped.estado || '').toLowerCase() !== 'rechazado') {
-    await _conciliarStockModificacionPedidoPf(ped.items, _pfItemsEdicionFacturacion);
-  }
-
-  const msg = document.getElementById('pf-msg');
-  if (msg) msg.textContent = `Pedido ${ped.numero_pedido || ped.id} modificado y stock del SKU actualizado.`;
-
-  cerrarModalEvaluarPedidoPf();
-  await cargarModuloPedidosFacturacion();
-}
-
 async function rechazarPedidoEvaluacionPf() {
   if (!_pfPedidoEditandoFacturacion) return;
-  const ped = _pfPedidoEditandoFacturacion;
-  if (!confirm(`¿Marcar el pedido ${ped.numero_pedido || ped.id} como RECHAZADO?`)) return;
-
-  const estadoPrevio = String(ped.estado || '').toLowerCase();
-  const obs = (document.getElementById('pf-eval-obs')?.value || '').trim() || 'Rechazado en facturación';
+  if (!confirm('¿Rechazar este pedido?')) return;
 
   const { error } = await db
     .from('pedidos')
-    .update({
-      estado: 'rechazado',
-      observaciones: obs,
-      aprobado_por: _usuarioActualPf()
-    })
-    .eq('id', ped.id);
+    .update({ estado: 'rechazado' })
+    .eq('id', _pfPedidoEditandoFacturacion.id);
 
   if (error) {
-    alert('Error al rechazar el pedido: ' + error.message);
+    alert('Error rechazando pedido: ' + error.message);
     return;
   }
-
-  if (estadoPrevio !== 'rechazado') {
-    await _aplicarMovimientoStockItemsPf(ped.items, +1);
-  }
-
-  const msg = document.getElementById('pf-msg');
-  if (msg) msg.textContent = `Pedido ${ped.numero_pedido || ped.id} rechazado y unidades devueltas al SKU.`;
 
   cerrarModalEvaluarPedidoPf();
-  await cargarModuloPedidosFacturacion();
+  await cargarPedidosFacturacion();
 }
 
-async function _sincronizarModuloCasillerosPf(clienteId, totalCasPend, casDespacho = 0, referenciaDoc = '', casilleroId = null) {
-  const saldoCliente = Math.max(0, parseInt(totalCasPend, 10) || 0);
-  const despNum = Math.max(0, parseInt(casDespacho, 10) || 0);
+async function _descontarStockProductosFacturaPf(items) {
+  for (const it of items) {
+    if (!it?.producto_id) continue;
+    const cant = Math.abs(Number(it.cantidad || 0));
+    if (cant <= 0) continue;
 
-  if (despNum > 0) {
-    const cliObj =
-      (_pfCatalogoClientes || []).find(c => String(c.id) === String(clienteId)) ||
-      (_pfClienteActual && String(_pfClienteActual.id) === String(clienteId) ? _pfClienteActual : null);
-    const clienteNombre = cliObj?.nombre || cliObj?.razon_social || `Cliente #${clienteId}`;
+    const prod = _pfCatalogoProductos.find(p => String(p.id) === String(it.producto_id));
+    if (!prod) continue;
 
-    let casCatalogo = null;
-    try {
-      const { data: filasCat } = await db.from('casilleros_catalogo').select('*').order('id', { ascending: true });
-      if (Array.isArray(filasCat) && filasCat.length > 0) {
-        casCatalogo =
-          (casilleroId !== null && casilleroId !== undefined
-            ? filasCat.find(x => String(x.id) === String(casilleroId))
-            : null) || filasCat[0];
-      }
-    } catch (_) {}
+    const campoStock = _campoStockProductoPf(prod);
+    const stockActual = _stockProductoPf(prod);
+    const nuevoStock = Math.max(0, stockActual - cant);
 
-    let casTabla = null;
-    try {
-      const { data: filasCas } = await db.from('casilleros').select('*').order('id', { ascending: true });
-      if (Array.isArray(filasCas) && filasCas.length > 0) {
-        casTabla =
-          (casilleroId !== null && casilleroId !== undefined
-            ? filasCas.find(x => String(x.id) === String(casilleroId))
-            : null) ||
-          (casCatalogo?.codigo
-            ? filasCas.find(x => String(x.codigo || '').trim().toLowerCase() === String(casCatalogo.codigo).trim().toLowerCase())
-            : null) ||
-          filasCas[0];
-      }
-    } catch (_) {}
-
-    const idMovCasillero = casTabla?.id ?? casCatalogo?.id ?? casilleroId ?? 1;
-    const montoUnitBs = Number(casTabla?.monto_bs ?? casCatalogo?.valor_reposicion ?? 0);
-
-    try {
-      const { error: errMov } = await db
-        .from('casilleros_movimientos_clientes')
-        .insert({
-          cliente_id: clienteId ?? null,
-          cliente_nombre: clienteNombre,
-          casillero_id: idMovCasillero,
-          tipo_movimiento: 'entrega',
-          cantidad: despNum,
-          monto_unitario_bs: montoUnitBs,
-          fecha_movimiento: new Date().toISOString().slice(0, 10),
-          referencia: referenciaDoc || null
-        });
-
-      if (errMov) {
-        console.error('Error insertando en casilleros_movimientos_clientes:', errMov);
-      }
-    } catch (err) {
-      console.error('Excepción insertando en casilleros_movimientos_clientes:', err);
-    }
-
-    if (casTabla) {
-      const patchTabla = {};
-      if (casTabla.en_clientes !== undefined) {
-        patchTabla.en_clientes = Math.max(0, (parseInt(casTabla.en_clientes, 10) || 0) + despNum);
-      }
-      if (casTabla.stock_almacen !== undefined) {
-        patchTabla.stock_almacen = Math.max(0, (parseInt(casTabla.stock_almacen, 10) || 0) - despNum);
-      }
-      if (Object.keys(patchTabla).length > 0) {
-        const { error: errUpdCas } = await db.from('casilleros').update(patchTabla).eq('id', casTabla.id);
-        if (errUpdCas) console.error('Error actualizando casilleros:', errUpdCas);
-      }
-    }
-
-    if (casCatalogo) {
-      const patchCat = {};
-      if (casCatalogo.en_clientes !== undefined) {
-        patchCat.en_clientes = Math.max(0, (parseInt(casCatalogo.en_clientes, 10) || 0) + despNum);
-      }
-      if (casCatalogo.stock_disponible !== undefined) {
-        patchCat.stock_disponible = Math.max(0, (parseInt(casCatalogo.stock_disponible, 10) || 0) - despNum);
-      }
-      if (Object.keys(patchCat).length > 0) {
-        const { data: casAct, error: errUpdCat } = await db
-          .from('casilleros_catalogo')
-          .update(patchCat)
-          .eq('id', casCatalogo.id)
-          .select()
-          .maybeSingle();
-
-        if (errUpdCat) {
-          console.error('Error actualizando casilleros_catalogo al facturar:', errUpdCat);
-        } else if (casAct) {
-          _pfMapaCasilleros[String(casAct.id)] = { ..._pfMapaCasilleros[String(casAct.id)], ...casAct };
-        }
-      }
-    }
-  }
-
-  for (const fnName of [
-    'cargarCasilleros',
-    'cargarReporteCasillerosSql',
-    'cargarModuloCasilleros',
-    'renderizarModuloCasilleros',
-    'renderizarCasilleros',
-    'actualizarModuloCasilleros'
-  ]) {
-    if (typeof window[fnName] === 'function') {
-      try {
-        await window[fnName](clienteId, saldoCliente);
-      } catch (_) {}
-    }
+    await db
+      .from('productos')
+      .update({ [campoStock]: nuevoStock })
+      .eq('id', prod.id);
   }
 }
 
-async function _actualizarCuentaClienteFacturacionPf(clienteId, totUsd, totalCasPend, casDespacho = 0, referenciaDoc = '', casilleroId = null) {
-  if (!clienteId) return;
+async function aprobarYFacturarPedidoPf() {
+  if (!_pfPedidoEditandoFacturacion) return;
 
-  let cliActual = null;
-  try {
-    const { data, error } = await db.from('clientes').select('*').eq('id', clienteId).maybeSingle();
-    if (error) console.error('Error consultando cliente en facturación:', error);
-    cliActual = data;
-  } catch (err) {
-    console.error('Excepción consultando cliente:', err);
-  }
-
-  if (!cliActual) {
-    cliActual = (_pfCatalogoClientes || []).find(c => String(c.id) === String(clienteId)) || null;
-  }
-  if (!cliActual) return;
-
-  const patchCliente = {};
-
-  if (Number(totUsd || 0) > 0) {
-    const campoSaldo = ['saldo_pendiente_usd', 'saldo_usd', 'deuda_usd'].find(k => cliActual[k] !== undefined);
-    if (campoSaldo) {
-      patchCliente[campoSaldo] = Number((Number(cliActual[campoSaldo] || 0) + Number(totUsd || 0)).toFixed(2));
-    }
-  }
-
-  const saldoCasObjetivo = Math.max(0, parseInt(totalCasPend, 10) || 0);
-  const camposVacios = [
-    'casilleros_pendientes',
-    'envases_en_calle',
-    'casilleros_en_calle',
-    'vacios_pendientes',
-    'vacios_en_calle',
-    'vacios',
-    'casilleros',
-    'casillero',
-    'envases',
-    'saldo_casilleros',
-    'saldo_vacios'
-  ];
-
-  let encontroColumnaVacios = false;
-  for (const campoV of camposVacios) {
-    if (cliActual[campoV] !== undefined) {
-      patchCliente[campoV] = saldoCasObjetivo;
-      encontroColumnaVacios = true;
-    }
-  }
-
-  if (!encontroColumnaVacios) {
-    patchCliente.casilleros_pendientes = saldoCasObjetivo;
-  }
-
-  if (Object.keys(patchCliente).length > 0) {
-    const { data: actData, error } = await db
-      .from('clientes')
-      .update(patchCliente)
-      .eq('id', cliActual.id)
-      .select()
-      .maybeSingle();
-
-    if (error) {
-      console.error('Error actualizando casilleros/saldo en clientes:', error, 'Payload:', patchCliente);
-    } else if (actData) {
-      const idx = _pfCatalogoClientes.findIndex(c => String(c.id) === String(cliActual.id));
-      if (idx >= 0) _pfCatalogoClientes[idx] = { ..._pfCatalogoClientes[idx], ...actData };
-      if (_pfClienteActual && String(_pfClienteActual.id) === String(cliActual.id)) {
-        _pfClienteActual = { ..._pfClienteActual, ...actData };
-      }
-    }
-  }
-
-  await _sincronizarModuloCasillerosPf(
-    cliActual.id,
-    saldoCasObjetivo,
-    casDespacho,
-    referenciaDoc,
-    casilleroId
+  const ped = _pfPedidoEditandoFacturacion;
+  const items = _pfItemsEdicionFacturacion;
+  const totalUsd = Number(
+    items.reduce((a, it) => a + Number(it.cantidad || 0) * Number(it.precio_unitario_usd || 0), 0).toFixed(4)
   );
-}
+  const tasa = _obtenerTasaActivaPf();
+  const totalBs = Number((totalUsd * tasa).toFixed(4));
+  const usuario = _usuarioActualPf();
+  const numeroFactura = `FAC-${String((_pfFacturasCache.length || 0) + 1).padStart(4, '0')}`;
 
-async function _emitirFacturaDesdePedidoPf(ped, itemsFinales, descFinal, obsFinal, casillerosOverride = null) {
-  const aprobador = _usuarioActualPf();
-  const tasa = Number(ped.tasa_cambio || _obtenerTasaActivaPf());
-  const sub = Number((itemsFinales || []).reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0).toFixed(2));
-  const totUsd = Math.max(0, Number((sub - Number(descFinal || 0)).toFixed(2)));
-  const totBs = Number((totUsd * tasa).toFixed(2));
-  const ahoraIso = new Date().toISOString();
+  const pendPrev = _obtenerCasillerosPendientesClientePf(ped);
+  const despAct = _calcularCasillerosEnDespachoPf(items);
+  const totalCasPend = pendPrev + despAct;
 
-  await _conciliarStockModificacionPedidoPf(ped.items, itemsFinales);
-
-  const casPendPrevio = casillerosOverride?.pendientes !== undefined
-    ? Math.max(0, parseInt(casillerosOverride.pendientes, 10) || 0)
-    : _obtenerCasillerosPendientesClientePf(ped);
-
-  const casDespacho = casillerosOverride?.despacho !== undefined
-    ? Math.max(0, parseInt(casillerosOverride.despacho, 10) || 0)
-    : _calcularCasillerosEnDespachoPf(itemsFinales);
-
-  const totalCasPend = casPendPrevio + casDespacho;
-  const notaCasilleros = _formatearNotaCasillerosPf(casPendPrevio, casDespacho);
-
-  const correlativoFac = String((_pfFacturasCache?.length || 0) + 1).padStart(4, '0');
-  const numeroFactura = `FAC-${correlativoFac}`;
-
-  const payloadFac = {
-    pedido_id: String(ped.id),
+  const { error: errFac } = await db.from('facturas').insert({
     numero_factura: numeroFactura,
-    cliente_id: ped.cliente_id ? String(ped.cliente_id) : null,
-    cliente_rif: ped.cliente_rif || null,
+    pedido_id: ped.id,
+    numero_pedido: ped.numero_pedido || null,
+    cliente_id: ped.cliente_id ?? null,
     cliente_nombre: ped.cliente_nombre || 'Cliente',
-    tipo_cliente: ped.tipo_cliente || 'normal',
-    vendedor: ped.vendedor || ped.creado_por || null,
-    aprobado_por: aprobador,
-    fecha_emision: ahoraIso,
-    tasa_cambio: tasa,
-    subtotal_usd: sub,
-    descuento_usd: Number(descFinal || 0),
-    total_usd: totUsd,
-    total_bs: totBs,
-    saldo_pendiente_usd: totUsd,
-    casilleros_pendientes_previos: casPendPrevio,
-    casilleros_despacho: casDespacho,
+    condicion_pago: ped.condicion_pago || 'Crédito',
+    items,
+    total_usd: totalUsd,
+    total_bs: totalBs,
+    saldo_pendiente_usd: totalUsd,
+    casilleros_pendientes_previos: pendPrev,
+    casilleros_despacho: despAct,
     total_casilleros_pendientes: totalCasPend,
-    nota_casilleros: notaCasilleros,
-    observaciones: obsFinal || ped.observaciones || null,
-    items: itemsFinales,
+    nota_casilleros: _formatearNotaCasillerosPf(pendPrev, despAct),
+    aprobado_por: usuario,
+    creado_por: usuario,
     estado: 'emitida',
-    creado_por: aprobador,
-    fecha_creacion: ahoraIso
-  };
-
-  let { data: facCreada, error: errFac } = await db
-    .from('facturas')
-    .insert(payloadFac)
-    .select()
-    .maybeSingle();
-
-  if (errFac) {
-    const payloadSinCas = { ...payloadFac };
-    delete payloadSinCas.casilleros_pendientes_previos;
-    delete payloadSinCas.casilleros_despacho;
-    delete payloadSinCas.total_casilleros_pendientes;
-    delete payloadSinCas.nota_casilleros;
-    payloadSinCas.observaciones = [payloadSinCas.observaciones, notaCasilleros].filter(Boolean).join(' | ');
-
-    const retry = await db.from('facturas').insert(payloadSinCas).select().maybeSingle();
-    facCreada = retry.data;
-    errFac = retry.error;
-  }
-
-  if (errFac) {
-    alert('Error al emitir factura en SQL: ' + errFac.message);
-    return;
-  }
-
-  const updatePedPayload = {
-    estado: 'aprobado_facturado',
-    items: itemsFinales,
-    descuento_usd: Number(descFinal || 0),
-    subtotal_usd: sub,
-    total_usd: totUsd,
-    total_bs: totBs,
-    casilleros_pendientes_previos: casPendPrevio,
-    casilleros_despacho: casDespacho,
-    total_casilleros_pendientes: totalCasPend,
-    nota_casilleros: notaCasilleros,
-    observaciones: obsFinal || ped.observaciones || null,
-    factura_id: facCreada?.id ? String(facCreada.id) : numeroFactura,
-    aprobado_por: aprobador,
-    fecha_aprobacion: ahoraIso
-  };
-
-  let { error: errPed } = await db.from('pedidos').update(updatePedPayload).eq('id', ped.id);
-  if (errPed) {
-    const pedSinCas = { ...updatePedPayload };
-    delete pedSinCas.casilleros_pendientes_previos;
-    delete pedSinCas.casilleros_despacho;
-    delete pedSinCas.total_casilleros_pendientes;
-    delete pedSinCas.nota_casilleros;
-    const retryPed = await db.from('pedidos').update(pedSinCas).eq('id', ped.id);
-    errPed = retryPed.error;
-  }
-
-  if (errPed) {
-    alert('Factura emitida, pero hubo un error actualizando el pedido: ' + errPed.message);
-    return;
-  }
-
-  const primerCasId = (itemsFinales || [])
-    .map(it => {
-      if (it?.casillero_id !== null && it?.casillero_id !== undefined && it?.casillero_id !== '') {
-        return it.casillero_id;
-      }
-      const prod = (_pfCatalogoProductos || []).find(p => String(p.id) === String(it?.producto_id));
-      return _casilleroIdDeObjetoPf(prod);
-    })
-    .find(id => id !== null && id !== undefined && id !== '') ?? null;
-
-  await _actualizarCuentaClienteFacturacionPf(
-    ped.cliente_id,
-    totUsd,
-    totalCasPend,
-    casDespacho,
-    numeroFactura,
-    primerCasId
-  );
-
-  const cliObj = (_pfCatalogoClientes || []).find(c => String(c.id) === String(ped.cliente_id));
-  const correoCliFac = _correoClientePf(cliObj);
-  await _enviarCorreoDocumentoPf({
-    tipo: 'factura',
-    para: correoCliFac,
-    asunto: `Factura ${numeroFactura} · ${ped.cliente_nombre || 'Cliente'}`,
-    numero: numeroFactura,
-    pedidoNumero: ped.numero_pedido || `PED-${ped.id}`,
-    clienteNombre: ped.cliente_nombre || 'Cliente',
-    vendedor: ped.vendedor || ped.creado_por || null,
-    aprobadoPor: aprobador,
-    items: itemsFinales,
-    totalUsd: totUsd,
-    totalBs,
-    notaCasilleros,
-    observaciones: obsFinal || ped.observaciones || null,
-    texto: _construirTextoCorreoPf({
-      tipo: 'factura',
-      numero: numeroFactura,
-      clienteNombre: ped.cliente_nombre || 'Cliente',
-      vendedor: ped.vendedor || ped.creado_por || null,
-      aprobadoPor: aprobador,
-      items: itemsFinales,
-      totalUsd: totUsd,
-      totalBs,
-      notaCasilleros,
-      observaciones: obsFinal || ped.observaciones || null
-    })
+    fecha_emision: new Date().toISOString()
   });
 
-  const msg = document.getElementById('pf-msg');
-  if (msg) {
-    msg.textContent = `Pedido ${ped.numero_pedido || ped.id} aprobado · Factura ${numeroFactura} emitida · ${notaCasilleros}`;
+  if (errFac) {
+    alert('Error emitiendo factura en SQL: ' + errFac.message);
+    return;
   }
+
+  await _descontarStockProductosFacturaPf(items);
+
+  await db
+    .from('pedidos')
+    .update({ estado: 'aprobado_facturado' })
+    .eq('id', ped.id);
 
   cerrarModalEvaluarPedidoPf();
-  await cargarModuloPedidosFacturacion();
-}
+  const msg = document.getElementById('pf-msg');
+  if (msg) msg.textContent = `Factura ${numeroFactura} emitida correctamente.`;
 
-async function aprobarYFacturarEvaluacionPf() {
-  if (!_pfPedidoEditandoFacturacion) return;
-  if (_pfItemsEdicionFacturacion.length === 0) {
-    alert('El pedido debe tener al menos un ítem para facturar.');
-    return;
-  }
-
-  const desc = Math.max(0, parseFloat(document.getElementById('pf-eval-descuento')?.value) || 0);
-  const obs = (document.getElementById('pf-eval-obs')?.value || '').trim() || null;
-  const pendientes = Math.max(0, parseInt(document.getElementById('pf-eval-cas-pend')?.value, 10) || 0);
-  const despacho = Math.max(0, parseInt(document.getElementById('pf-eval-cas-desp')?.value, 10) || 0);
-
-  await _emitirFacturaDesdePedidoPf(
-    _pfPedidoEditandoFacturacion,
-    _pfItemsEdicionFacturacion,
-    desc,
-    obs,
-    { pendientes, despacho }
-  );
-}
-
-async function aprobarYFacturarPedidoDirecto(pedidoId) {
-  const ped = (_pfPedidosCache || []).find(p => String(p.id) === String(pedidoId));
-  if (!ped) return;
-
-  const items = Array.isArray(ped.items) ? ped.items : [];
-  if (items.length === 0) {
-    alert('Este pedido no tiene ítems. Ábrelo en "Evaluar / Modificar" para agregar productos.');
-    return;
-  }
-
-  if (!confirm(`¿Aprobar el pedido ${ped.numero_pedido || ped.id} y emitir factura por ${_usdPf(ped.total_usd)}?`)) {
-    return;
-  }
-
-  await _emitirFacturaDesdePedidoPf(
-    ped,
-    items,
-    Number(ped.descuento_usd || 0),
-    ped.observaciones || null
-  );
+  await cargarPedidosFacturacion();
 }
 
 function verDetalleFacturaPf(facturaId) {
-  const f = (_pfFacturasCache || []).find(x => String(x.id) === String(facturaId));
-  if (!f) return;
+  const fac = _pfFacturasCache.find(f => String(f.id) === String(facturaId));
+  if (!fac) return;
 
-  const items = Array.isArray(f.items) ? f.items : [];
-  const filas = items.length === 0
-    ? '<tr><td colspan="4">Sin detalle de ítems.</td></tr>'
-    : items.map(it => `
-      <tr>
-        <td>${_escaparPf(it.nombre || 'Producto')}</td>
-        <td style="text-align:right;">${Number(it.cantidad || 0)}</td>
-        <td style="text-align:right;">${_usdPf(it.precio_unitario_usd)}</td>
-        <td style="text-align:right; font-weight:700;">${_usdPf(it.subtotal_usd)}</td>
-      </tr>
-    `).join('');
+  const overlay = document.getElementById('pf-modal-factura-overlay');
+  const cuerpo = document.getElementById('pf-cuerpo-factura-det');
+  if (!overlay || !cuerpo) return;
 
-  const pendPrev = f.casilleros_pendientes_previos !== undefined && f.casilleros_pendientes_previos !== null
-    ? f.casilleros_pendientes_previos
-    : _obtenerCasillerosPendientesClientePf(f);
-  const despAct = f.casilleros_despacho !== undefined && f.casilleros_despacho !== null
-    ? f.casilleros_despacho
-    : _calcularCasillerosEnDespachoPf(items);
-  const notaFinal = f.nota_casilleros || _formatearNotaCasillerosPf(pendPrev, despAct);
+  document.getElementById('pf-titulo-factura-det').textContent =
+    `Factura: ${fac.numero_factura || `FAC-${fac.id}`}`;
+  document.getElementById('pf-subtitulo-factura-det').textContent =
+    `Cliente: ${fac.cliente_nombre || 'Cliente'} · Fecha: ${_fechaHoraPf(fac.fecha_emision || fac.created_at)}`;
 
-  document.getElementById('pf-titulo-evaluar').textContent = `Factura ${f.numero_factura || f.id}`;
-  document.getElementById('pf-subtitulo-evaluar').textContent =
-    `Cliente: ${f.cliente_nombre || '—'} (${f.cliente_rif || '—'}) · Aprobado por: ${f.aprobado_por || '—'} · Fecha: ${_fechaHoraPf(f.fecha_emision)}`;
+  const items = Array.isArray(fac.items)
+    ? fac.items
+    : (typeof fac.items === 'string' ? (() => { try { return JSON.parse(fac.items); } catch (_) { return []; } })() : []);
 
-  document.getElementById('pf-cuerpo-evaluar').innerHTML = `
-    <div style="overflow-x:auto;">
-      <table class="pf-table">
-        <thead>
-          <tr>
-            <th>Producto</th>
-            <th style="text-align:right;">Cant.</th>
-            <th style="text-align:right;">Precio Unit.</th>
-            <th style="text-align:right;">Subtotal</th>
-          </tr>
-        </thead>
-        <tbody>${filas}</tbody>
-      </table>
-    </div>
+  cuerpo.innerHTML = `
+    <table class="pf-table">
+      <thead>
+        <tr>
+          <th>SKU / Producto</th>
+          <th style="text-align:right;">Cant.</th>
+          <th style="text-align:right;">Unit. USD</th>
+          <th style="text-align:right;">Subtotal USD</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${items.map(it => {
+          const c = Number(it.cantidad || 0);
+          const u = Number(it.precio_unitario_usd || 0);
+          const s = Number(it.subtotal_usd ?? c * u);
+          return `
+            <tr>
+              <td><strong>${_escaparPf(it.sku || '')}</strong> · ${_escaparPf(it.nombre || '')}</td>
+              <td style="text-align:right;">${c}</td>
+              <td style="text-align:right;">${_usdPf(u)}</td>
+              <td style="text-align:right;"><strong>${_usdPf(s)}</strong></td>
+            </tr>
+          `;
+        }).join('')}
+      </tbody>
+    </table>
     <div class="pf-totales-box">
-      <div style="font-size:12px; color:#475569;">
-        <strong>Vendedor:</strong> ${_escaparPf(f.vendedor || '—')} · <strong>Tasa:</strong> ${_bsPf(f.tasa_cambio, 4)}
-      </div>
-      <div style="font-size:15px; font-weight:800; color:#0f172a;">
-        Total: ${_usdPf(f.total_usd)} · ${_bsPf(f.total_bs, 4)}
-      </div>
-    </div>
-    <div style="margin-top:10px; padding:10px 12px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px; font-weight:700; color:#0f172a;">
-      ${_escaparPf(notaFinal)}
+      <span><strong>Aprobado por:</strong> ${_escaparPf(fac.aprobado_por || fac.creado_por || '—')}</span>
+      <span><strong>Total:</strong> ${_usdPf(fac.total_usd || 0)} · ${_bsPf(fac.total_bs || 0, 2)}</span>
     </div>
   `;
 
-  document.getElementById('pf-modal-evaluar-overlay').style.display = 'flex';
+  overlay.style.display = 'flex';
 }
 
-async function cargarModuloPedidosFacturacion() {
-  _asegurarMontajePedidosFacturacion();
-  await _cargarCatalogosYRegistrosPf();
+function cerrarModalDetalleFacturaPf() {
+  const overlay = document.getElementById('pf-modal-factura-overlay');
+  if (overlay) overlay.style.display = 'none';
+}
 
-  _poblarSelectClientesPosPf();
-  renderizarCategoriasPosPf();
-  renderizarCatalogoProductosPosPf();
-  if (_pfProductoSeleccionado) {
-    seleccionarProductoPosPf(_pfProductoSeleccionado.id);
+async function _leerTablaSeguraPf(tabla) {
+  try {
+    const { data, error } = await db.from(tabla).select('*');
+    if (error) return [];
+    return Array.isArray(data) ? data : [];
+  } catch (_) {
+    return [];
   }
-  renderizarItemsPedidoPosPf();
+}
 
-  _actualizarKpisPf();
+async function cargarPedidosFacturacion() {
+  const host = document.getElementById('contenedor-pedidos-facturacion');
+  if (host && (!document.getElementById('pf-tabla-pedidos') || !host.contains(document.getElementById('pf-tabla-pedidos')))) {
+    host.innerHTML = obtenerPlantillaPedidosFacturacion();
+  }
+
+  const [clientes, productos, categorias, casilleros, pedidos, facturas] = await Promise.all([
+    _leerTablaSeguraPf('clientes'),
+    _leerTablaSeguraPf('productos'),
+    _leerTablaSeguraPf('categorias_producto'),
+    _leerTablaSeguraPf('casilleros_catalogo'),
+    _leerTablaSeguraPf('pedidos'),
+    _leerTablaSeguraPf('facturas')
+  ]);
+
+  _pfCatalogoClientes = clientes;
+  _pfCatalogoProductos = productos;
+  _pfMapaCategorias = {};
+  for (const c of categorias) {
+    if (c?.id != null) _pfMapaCategorias[String(c.id)] = c.nombre || c.categoria || '';
+  }
+  _pfMapaCasilleros = {};
+  for (const cas of casilleros) {
+    if (cas?.id != null) _pfMapaCasilleros[String(cas.id)] = cas;
+  }
+
+  _pfPedidosCache = [...pedidos].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+  _pfFacturasCache = [...facturas].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+
+  const selCli = document.getElementById('pf-pos-cliente');
+  if (selCli) {
+    const prev = selCli.value;
+    selCli.innerHTML = '<option value="">Selecciona un cliente...</option>' +
+      _pfCatalogoClientes.map(c => `<option value="${_escaparPf(c.id)}">${_escaparPf(c.nombre || c.razon_social || `Cliente ${c.id}`)}</option>`).join('');
+    if (prev) selCli.value = prev;
+  }
+
+  renderizarResumenClientePosPf();
+  renderizarCatalogoProductosPosPf();
+  renderizarCajaSeleccionadoPosPf();
+  renderizarItemsPedidoPosPf();
   renderizarTablaPedidosPf();
   renderizarColaFacturacionPf();
-  renderizarFacturasEmitidasPf();
+  renderizarTablaFacturasPf();
 }
