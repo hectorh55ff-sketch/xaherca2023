@@ -578,6 +578,7 @@ function obtenerPlantillaSubpestanaSku() {
 }
 
 let _historialSkuActual = [];
+let _stockHistorialSkuActual = 0;
 
 async function _leerTablaSeguraSku(nombreTabla) {
   try {
@@ -601,7 +602,7 @@ async function _cargarMovimientosSqlPorProducto(producto) {
     return Boolean(skuStr && itemSku && itemSku === skuStr);
   };
 
-  // 1. COMPRAS (CARGOS)
+  // 1. COMPRAS (CARGOS / ENTRADAS)
   const tablasComprasCab = ['compras', 'facturas_compra', 'ordenes_compra'];
   const tablasComprasDet = ['compra_items', 'compras_items', 'detalle_compras', 'detalle_compra', 'items_compra'];
 
@@ -633,161 +634,182 @@ async function _cargarMovimientosSqlPorProducto(producto) {
       );
     if (anulada) continue;
 
-    const cant = Number(det.cantidad || det.unidades || det.cantidad_unidades || 0);
+    const cant = Math.abs(Number(det.cantidad || det.unidades || det.cantidad_unidades || 0));
+    if (cant <= 0) continue;
+
     const unitUsd = Number(det.costo_unitario_usd ?? det.precio_unitario_usd ?? det.costo_usd ?? det.precio_usd ?? producto.costo_usd ?? 0);
-    const totalUsd = det.total_usd != null ? Number(det.total_usd) : (cant * unitUsd);
+    const totalUsd = det.total_usd != null ? Math.abs(Number(det.total_usd)) : Number((cant * unitUsd).toFixed(2));
     const factura = cab.numero_factura || cab.nro_factura || cab.factura || cab.documento || det.numero_factura || (cabId ? `CMP-${cabId}` : '—');
     const proveedor = cab.proveedor_nombre || cab.proveedor || cab.razon_social || cab.nombre_proveedor || det.proveedor_nombre || producto.proveedor_marca || '—';
     const fechaRaw = cab.fecha_compra || cab.fecha || cab.created_at || det.created_at || '';
 
     movimientos.push({
-      fechaRaw,
-      tipo: 'cargo',
+      id: `cmp-${det.id ?? Math.random().toString(36).slice(2)}`,
+      clase: 'cargo',
+      tipoEtiqueta: 'Cargo (+)',
       operacion: 'Compra',
-      contraparte: proveedor,
-      factura,
+      tercero: proveedor,
+      documento: factura,
       cantidad: cant,
+      cantidadConSigno: `+${cant} und.`,
       unitUsd,
-      totalUsd
+      totalUsd,
+      fechaSort: fechaRaw ? new Date(fechaRaw).getTime() || 0 : 0,
+      fechaTexto: fechaRaw ? String(fechaRaw).slice(0, 10) : '—'
     });
   }
 
-  // 2. VENTAS (DESCARGOS)
-  const tablasVentasCab = ['ventas', 'facturas_venta', 'pedidos_venta'];
-  const tablasVentasDet = ['venta_items', 'ventas_items', 'detalle_ventas', 'detalle_venta', 'items_venta'];
+  // 2. VENTAS / FACTURAS (DESCARGOS / SALIDAS) desde `facturas`
+  const facturasCab = (await _leerTablaSeguraSku('facturas')) || [];
+  const docsYaRegistrados = new Set();
 
-  let ventasCab = [];
-  for (const t of tablasVentasCab) {
-    const rows = await _leerTablaSeguraSku(t);
-    if (rows && rows.length > 0) {
-      ventasCab = rows;
-      break;
+  for (const fac of facturasCab) {
+    const estadoFac = String(fac.estado || fac.estatus || '').trim().toLowerCase();
+    if (fac.anulada === true || fac.eliminada === true || ['anulada', 'anulado', 'eliminada', 'eliminado'].includes(estadoFac)) {
+      continue;
     }
-  }
-  const mapaVentas = new Map(ventasCab.map(v => [String(v.id), v]));
 
-  let ventasDet = [];
-  for (const t of tablasVentasDet) {
-    const rows = await _leerTablaSeguraSku(t);
-    if (rows && rows.length > 0) {
-      ventasDet = rows.filter(coincideProducto);
-      break;
-    }
-  }
+    const itemsFac = Array.isArray(fac.items)
+      ? fac.items
+      : (typeof fac.items === 'string' ? (() => { try { return JSON.parse(fac.items); } catch (_) { return []; } })() : []);
 
-  for (const det of ventasDet) {
-    const cabId = String(det.venta_id || det.factura_id || det.pedido_id || '');
-    const cab = mapaVentas.get(cabId) || {};
-    const anulada = cab.anulada === true || cab.eliminada === true ||
-      ['anulada', 'anulado', 'eliminada', 'eliminado', 'cancelada', 'cancelado'].includes(
-        String(cab.estado || cab.estatus || '').trim().toLowerCase()
-      );
-    if (anulada) continue;
+    const fechaRaw = fac.fecha_emision || fac.fecha_creacion || fac.fecha || '';
+    const nroDoc = fac.numero_factura || (fac.id ? `FAC-${fac.id}` : '—');
+    const cliente = fac.cliente_nombre || fac.cliente || 'Cliente';
 
-    const cant = Number(det.cantidad || det.unidades || det.cantidad_unidades || 0);
-    const unitUsd = Number(det.precio_unitario_usd ?? det.precio_usd ?? det.costo_unitario_usd ?? producto.precio_usd ?? 0);
-    const totalUsd = det.total_usd != null ? Number(det.total_usd) : (cant * unitUsd);
-    const factura = cab.numero_factura || cab.nro_factura || cab.factura || cab.documento || det.numero_factura || (cabId ? `VTA-${cabId}` : '—');
-    const cliente = cab.cliente_nombre || cab.cliente || cab.razon_social || cab.nombre_cliente || det.cliente_nombre || '—';
-    const fechaRaw = cab.fecha_venta || cab.fecha || cab.created_at || det.created_at || '';
+    for (const it of itemsFac) {
+      if (!coincideProducto(it)) continue;
+      const cant = Math.abs(Number(it.cantidad || it.unidades || 0));
+      if (cant <= 0) continue;
 
-    movimientos.push({
-      fechaRaw,
-      tipo: 'descargo',
-      operacion: 'Venta',
-      contraparte: cliente,
-      factura,
-      cantidad: cant,
-      unitUsd,
-      totalUsd
-    });
-  }
+      const unitUsd = Number(it.precio_unitario_usd ?? it.precio_usd ?? it.precio ?? producto.precio_venta_normal ?? 0);
+      const totalUsd = it.subtotal_usd != null
+        ? Math.abs(Number(it.subtotal_usd))
+        : Number((cant * unitUsd).toFixed(2));
 
-  // 3. MOVIMIENTOS DE INVENTARIO ADICIONALES SI EXISTEN (CARGOS / DESCARGOS MANUALES O DEVOLUCIONES)
-  const tablasMovs = ['movimientos_inventario', 'kardex_inventario', 'movimientos_sku'];
-  for (const t of tablasMovs) {
-    const rows = await _leerTablaSeguraSku(t);
-    if (rows && rows.length > 0) {
-      const filtrados = rows.filter(coincideProducto);
-      for (const m of filtrados) {
-        const tipoTxt = String(m.tipo || m.movimiento || m.tipo_movimiento || '').trim().toLowerCase();
-        const esCargo = ['cargo', 'entrada', 'compra', 'devolucion', 'devolución', 'ingreso', '+'].some(k => tipoTxt.includes(k));
-        const cant = Number(m.cantidad || m.unidades || 0);
-        const unitUsd = Number(m.costo_unitario_usd ?? m.precio_unitario_usd ?? m.costo_usd ?? m.precio_usd ?? producto.costo_usd ?? 0);
-        const totalUsd = m.total_usd != null ? Number(m.total_usd) : (cant * unitUsd);
+      const claveDedup = `${String(nroDoc).toLowerCase()}__${pidStr}__${cant}`;
+      docsYaRegistrados.add(claveDedup);
 
-        movimientos.push({
-          fechaRaw: m.fecha || m.created_at || '',
-          tipo: esCargo ? 'cargo' : 'descargo',
-          operacion: m.operacion || m.motivo || (esCargo ? 'Cargo / Entrada' : 'Descargo / Salida'),
-          contraparte: m.proveedor_nombre || m.cliente_nombre || m.tercero || m.referencia_tercero || '—',
-          factura: m.numero_factura || m.nro_factura || m.factura || m.documento || m.referencia || '—',
-          cantidad: cant,
-          unitUsd,
-          totalUsd
-        });
-      }
-      break;
+      movimientos.push({
+        id: `fac-${fac.id}-${it.producto_id ?? skuStr}-${cant}`,
+        clase: 'descargo',
+        tipoEtiqueta: 'Descargo (-)',
+        operacion: 'Venta',
+        tercero: cliente,
+        documento: nroDoc,
+        cantidad: cant,
+        cantidadConSigno: `-${cant} und.`,
+        unitUsd,
+        totalUsd,
+        fechaSort: fechaRaw ? new Date(fechaRaw).getTime() || 0 : 0,
+        fechaTexto: fechaRaw ? String(fechaRaw).slice(0, 10) : '—'
+      });
     }
   }
 
-  movimientos.sort((a, b) => {
-    const ta = a.fechaRaw ? new Date(a.fechaRaw).getTime() : 0;
-    const tb = b.fechaRaw ? new Date(b.fechaRaw).getTime() : 0;
-    return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
-  });
+  // 3. Respaldo en `detalle_factura_pedido` + `facturas_pedidos` si aplica
+  const detPedidos = (await _leerTablaSeguraSku('detalle_factura_pedido')) || [];
+  if (detPedidos.length > 0) {
+    const cabPedidos = (await _leerTablaSeguraSku('facturas_pedidos')) || [];
+    const mapaFp = new Map(cabPedidos.map(fp => [String(fp.id), fp]));
 
+    for (const dp of detPedidos) {
+      if (!coincideProducto(dp)) continue;
+      const fp = mapaFp.get(String(dp.factura_pedido_id)) || {};
+      const estadoFp = String(fp.estado || '').trim().toLowerCase();
+      if (['anulada', 'anulado', 'eliminada', 'eliminado'].includes(estadoFp)) continue;
+
+      const cant = Math.abs(Number(dp.unidades_totales ?? dp.cantidad_presentacion ?? 0));
+      if (cant <= 0) continue;
+
+      const nroDoc = fp.numero_documento || (dp.factura_pedido_id ? `FP-${dp.factura_pedido_id}` : '—');
+      const claveDedup = `${String(nroDoc).toLowerCase()}__${pidStr}__${cant}`;
+      if (docsYaRegistrados.has(claveDedup)) continue;
+      docsYaRegistrados.add(claveDedup);
+
+      const unitUsd = Number(dp.precio_unitario_usd ?? 0);
+      const totalUsd = dp.subtotal_usd != null ? Math.abs(Number(dp.subtotal_usd)) : Number((cant * unitUsd).toFixed(2));
+      const fechaRaw = fp.fecha_emision || fp.created_at || dp.created_at || '';
+
+      movimientos.push({
+        id: `dp-${dp.id}`,
+        clase: 'descargo',
+        tipoEtiqueta: 'Descargo (-)',
+        operacion: 'Venta',
+        tercero: fp.cliente_nombre || 'Cliente',
+        documento: nroDoc,
+        cantidad: cant,
+        cantidadConSigno: `-${cant} und.`,
+        unitUsd,
+        totalUsd,
+        fechaSort: fechaRaw ? new Date(fechaRaw).getTime() || 0 : 0,
+        fechaTexto: fechaRaw ? String(fechaRaw).slice(0, 10) : '—'
+      });
+    }
+  }
+
+  movimientos.sort((a, b) => b.fechaSort - a.fechaSort);
   return movimientos;
 }
 
-function _formatearFechaMovSku(fechaRaw) {
-  if (!fechaRaw) return '—';
-  const str = String(fechaRaw);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-  const d = new Date(str);
-  if (Number.isNaN(d.getTime())) return str.slice(0, 16);
-  return d.toLocaleString('es-VE', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
-}
+function renderizarHistorialSkuFiltrado(stockActualSku = null) {
+  if (stockActualSku !== null && stockActualSku !== undefined) {
+    _stockHistorialSkuActual = Number(stockActualSku);
+  }
 
-function renderizarHistorialSkuFiltrado() {
   const tbody = document.getElementById('tabla-historial-sku-body');
+  const filtro = document.getElementById('filtro-hist-tipo')?.value || 'todos';
   if (!tbody) return;
 
-  const filtro = document.getElementById('filtro-hist-tipo')?.value || 'todos';
-  const lista = (_historialSkuActual || []).filter(m => {
-    if (filtro === 'cargo') return m.tipo === 'cargo';
-    if (filtro === 'descargo') return m.tipo === 'descargo';
+  const todos = Array.isArray(_historialSkuActual) ? _historialSkuActual : [];
+
+  const totalCargos = todos
+    .filter(m => m.clase === 'cargo')
+    .reduce((acc, m) => acc + Number(m.cantidad || 0), 0);
+
+  const totalDescargos = todos
+    .filter(m => m.clase === 'descargo')
+    .reduce((acc, m) => acc + Number(m.cantidad || 0), 0);
+
+  const elCargos = document.getElementById('hist-total-cargos');
+  const elDescargos = document.getElementById('hist-total-descargos');
+  const elStock = document.getElementById('hist-stock-actual');
+  const elCant = document.getElementById('hist-cant-movs');
+
+  if (elCargos) elCargos.textContent = `+${totalCargos} und.`;
+  if (elDescargos) elDescargos.textContent = `-${totalDescargos} und.`;
+  if (elStock) elStock.textContent = `${_stockHistorialSkuActual} und.`;
+
+  const filtrados = todos.filter(m => {
+    if (filtro === 'cargo') return m.clase === 'cargo';
+    if (filtro === 'descargo') return m.clase === 'descargo';
     return true;
   });
 
-  if (lista.length === 0) {
+  if (elCant) elCant.textContent = String(filtrados.length);
+
+  if (filtrados.length === 0) {
     tbody.innerHTML = '<tr><td colspan="8">No hay movimientos registrados para este SKU en SQL.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = lista.map(m => {
-    const esCargo = m.tipo === 'cargo';
-    const badgeHtml = esCargo
-      ? '<span class="sku-hist-cargo">Cargo (+)</span>'
-      : '<span class="sku-hist-descargo">Descargo (-)</span>';
-    const cantTxt = `${esCargo ? '+' : '-'}${Number(m.cantidad || 0).toLocaleString('es-VE')} und.`;
+  tbody.innerHTML = filtrados.map(m => {
+    const badge = m.clase === 'cargo'
+      ? `<span class="sku-hist-cargo">${_escaparHtmlSku(m.tipoEtiqueta)}</span>`
+      : `<span class="sku-hist-descargo">${_escaparHtmlSku(m.tipoEtiqueta)}</span>`;
+
+    const colorCant = m.clase === 'cargo' ? '#15803d' : '#b91c1c';
 
     return `
       <tr>
-        <td style="white-space:nowrap;">${_escaparHtmlSku(_formatearFechaMovSku(m.fechaRaw))}</td>
-        <td>${badgeHtml}</td>
-        <td><strong>${_escaparHtmlSku(m.operacion || '—')}</strong></td>
-        <td>${_escaparHtmlSku(m.contraparte || '—')}</td>
-        <td style="white-space:nowrap;"><strong>${_escaparHtmlSku(m.factura || '—')}</strong></td>
-        <td style="text-align:right; font-weight:700; color:${esCargo ? '#15803d' : '#b91c1c'}; white-space:nowrap;">${_escaparHtmlSku(cantTxt)}</td>
-        <td style="text-align:right; white-space:nowrap;">${_formatearUsdSku(m.unitUsd)}</td>
-        <td style="text-align:right; font-weight:700; white-space:nowrap;">${_formatearUsdSku(m.totalUsd)}</td>
+        <td>${_escaparHtmlSku(m.fechaTexto)}</td>
+        <td>${badge}</td>
+        <td><strong>${_escaparHtmlSku(m.operacion)}</strong></td>
+        <td>${_escaparHtmlSku(m.tercero)}</td>
+        <td><strong>${_escaparHtmlSku(m.documento)}</strong></td>
+        <td style="text-align:right; font-weight:700; color:${colorCant};">${_escaparHtmlSku(m.cantidadConSigno)}</td>
+        <td style="text-align:right;">${_formatearUsdSku(m.unitUsd)}</td>
+        <td style="text-align:right; font-weight:700;">${_formatearUsdSku(m.totalUsd)}</td>
       </tr>
     `;
   }).join('');
@@ -805,1097 +827,31 @@ async function abrirHistorialSku(productoId) {
     .maybeSingle();
 
   if (error || !prod) {
-    alert('No se pudo cargar el SKU desde SQL.');
+    alert('No se pudo cargar el producto desde SQL.');
     return;
   }
 
   const skuTxt = _obtenerSkuTextoLocal(prod);
-  document.getElementById('titulo-modal-historial-sku').textContent = `Historial del SKU: ${skuTxt} · ${prod.nombre || ''}`;
-  document.getElementById('subtitulo-modal-historial-sku').textContent = `Categoría: ${prod.categoria_nombre || 'General'} · Marca/Prov: ${prod.proveedor_marca || '—'}`;
-  document.getElementById('filtro-hist-tipo').value = 'todos';
-  document.getElementById('hist-stock-actual').textContent = `${Number(prod.stock || 0).toLocaleString('es-VE')} und.`;
+  const stockAct = Number(prod.stock ?? prod.existencia ?? prod.cantidad ?? 0);
+  _stockHistorialSkuActual = stockAct;
 
-  tbody.innerHTML = '<tr><td colspan="8">Consultando compras y ventas en SQL...</td></tr>';
+  document.getElementById('titulo-modal-historial-sku').textContent =
+    `Historial del SKU: ${skuTxt} · ${prod.nombre || ''}`;
+  document.getElementById('subtitulo-modal-historial-sku').textContent =
+    `Categoría: ${prod.categoria || 'Sin categoría'} · Marca/Prov: ${prod.proveedor_marca || '—'}`;
+  document.getElementById('filtro-hist-tipo').value = 'todos';
+  document.getElementById('hist-stock-actual').textContent = `${stockAct} und.`;
+
+  tbody.innerHTML = '<tr><td colspan="8">Cargando historial desde SQL...</td></tr>';
   overlay.style.display = 'flex';
 
-  const movs = await _cargarMovimientosSqlPorProducto(prod);
-  _historialSkuActual = movs;
-
-  let totalCargos = 0;
-  let totalDescargos = 0;
-  for (const m of movs) {
-    if (m.tipo === 'cargo') totalCargos += Number(m.cantidad || 0);
-    else totalDescargos += Number(m.cantidad || 0);
-  }
-
-  document.getElementById('hist-total-cargos').textContent = `+${totalCargos.toLocaleString('es-VE')} und.`;
-  document.getElementById('hist-total-descargos').textContent = `-${totalDescargos.toLocaleString('es-VE')} und.`;
-  document.getElementById('hist-cant-movs').textContent = String(movs.length);
-
-  renderizarHistorialSkuFiltrado();
+  _historialSkuActual = await _cargarMovimientosSqlPorProducto(prod);
+  renderizarHistorialSkuFiltrado(stockAct);
 }
 
 function cerrarModalHistorialSku() {
   const overlay = document.getElementById('modal-historial-sku-overlay');
   if (overlay) overlay.style.display = 'none';
   _historialSkuActual = [];
-}
-
-function toggleUnidadesCaja() {
-  const tipo = document.getElementById('prod-tipo-empaque')?.value || 'Caja';
-  const inputUnd = document.getElementById('prod-unidades-caja');
-  if (!inputUnd) return;
-
-  if (tipo === 'Unidad') {
-    inputUnd.value = '1';
-    inputUnd.min = '1';
-  } else if (!inputUnd.value || Number(inputUnd.value) < 1) {
-    inputUnd.value = '12';
-  }
-}
-
-async function _cargarCategoriasSkuSql() {
-  const { data, error } = await db
-    .from('categorias_producto')
-    .select('*')
-    .order('nombre', { ascending: true });
-
-  if (error) return [];
-  return (data || []).filter(c => c.activa !== false && c.activo !== false);
-}
-
-async function _poblarSelectsCategoriasSku(categoriasSql = null) {
-  const lista = Array.isArray(categoriasSql) ? categoriasSql : await _cargarCategoriasSkuSql();
-
-  const selFiltro = document.getElementById('filtro-sku-categoria');
-  if (selFiltro) {
-    const valActual = selFiltro.value;
-    selFiltro.innerHTML = '<option value="">Todas las categorías</option>' +
-      lista.map(c => `<option value="${_escaparHtmlSku(c.nombre)}">${_escaparHtmlSku(c.nombre)}</option>`).join('');
-    if (valActual) selFiltro.value = valActual;
-  }
-
-  const selModal = document.getElementById('prod-categoria');
-  if (selModal) {
-    const valActual = selModal.value;
-    selModal.innerHTML = '<option value="">Sin categoría</option>' +
-      lista.map(c => `<option value="${c.id}" data-nombre="${_escaparHtmlSku(c.nombre)}">${_escaparHtmlSku(c.nombre)}</option>`).join('');
-    if (valActual) selModal.value = valActual;
-  }
-
-  const selPdf = document.getElementById('pdf-categoria-id');
-  if (selPdf) {
-    const valActual = selPdf.value;
-    selPdf.innerHTML = '<option value="">Todas las categorías</option>' +
-      lista.map(c => `<option value="${c.id}">${_escaparHtmlSku(c.nombre)}</option>`).join('');
-    if (valActual) selPdf.value = valActual;
-  }
-}
-
-function cancelarEdicionCategoriaSku() {
-  document.getElementById('cat-sku-id').value = '';
-  document.getElementById('cat-sku-nombre').value = '';
-  document.getElementById('cat-sku-desc').value = '';
-  document.getElementById('titulo-modal-categoria-sku').textContent = 'Categorías de Productos';
-  document.getElementById('btn-guardar-categoria-sku').textContent = '+ Crear Categoría';
-  document.getElementById('btn-cancelar-edicion-cat').style.display = 'none';
-}
-
-async function _renderizarTablaCategoriasSkuSql() {
-  const tbody = document.getElementById('tabla-categorias-sku-lista');
-  if (!tbody) return;
-
-  const lista = await _cargarCategoriasSkuSql();
-  if (lista.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="3">No hay categorías creadas en SQL todavía.</td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = lista.map(c => {
-    const idEsc = String(c.id).replace(/'/g, "\\'");
-    return `
-      <tr>
-        <td><strong>${_escaparHtmlSku(c.nombre || '')}</strong></td>
-        <td><span style="color:#64748b; font-size:11.5px;">${_escaparHtmlSku(c.descripcion || '—')}</span></td>
-        <td style="white-space:nowrap;">
-          <div class="sku-row-actions">
-            <button type="button" class="btn-accion-admin btn-editar-usr" onclick="editarCategoriaSkuSql('${idEsc}')">Editar</button>
-            <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarCategoriaSkuSql('${idEsc}')">Borrar</button>
-          </div>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-async function abrirModalGestionCategoriasSku() {
-  const overlay = document.getElementById('modal-categoria-sku-overlay');
-  if (!overlay) return;
-  cancelarEdicionCategoriaSku();
-  overlay.style.display = 'flex';
-  await _renderizarTablaCategoriasSkuSql();
-  document.getElementById('cat-sku-nombre').focus();
-}
-
-function abrirModalCategoriaSku() {
-  return abrirModalGestionCategoriasSku();
-}
-
-function cerrarModalCategoriaSku() {
-  const overlay = document.getElementById('modal-categoria-sku-overlay');
-  if (overlay) overlay.style.display = 'none';
-  cancelarEdicionCategoriaSku();
-}
-
-async function editarCategoriaSkuSql(id) {
-  const { data: cat, error } = await db
-    .from('categorias_producto')
-    .select('*')
-    .eq('id', id)
-    .maybeSingle();
-
-  if (error || !cat) {
-    alert('No se pudo cargar la categoría desde SQL.');
-    return;
-  }
-
-  document.getElementById('cat-sku-id').value = cat.id;
-  document.getElementById('cat-sku-nombre').value = cat.nombre || '';
-  document.getElementById('cat-sku-desc').value = cat.descripcion || '';
-  document.getElementById('titulo-modal-categoria-sku').textContent = `Editar Categoría: ${cat.nombre || ''}`;
-  document.getElementById('btn-guardar-categoria-sku').textContent = 'Guardar Cambios';
-  document.getElementById('btn-cancelar-edicion-cat').style.display = 'inline-flex';
-  document.getElementById('cat-sku-nombre').focus();
-}
-
-async function eliminarCategoriaSkuSql(id) {
-  const { data: cat, error: errRead } = await db
-    .from('categorias_producto')
-    .select('id, nombre')
-    .eq('id', id)
-    .maybeSingle();
-
-  if (errRead || !cat) return;
-  if (!confirm(`¿Eliminar la categoría "${cat.nombre}"? Los productos asociados quedarán sin categoría asignada.`)) return;
-
-  await db.from('productos').update({ categoria_id: null, categoria_nombre: null }).eq('categoria_id', cat.id);
-
-  const { error } = await db.from('categorias_producto').delete().eq('id', cat.id);
-  if (error) {
-    alert('Error al eliminar categoría en SQL: ' + error.message);
-    return;
-  }
-
-  await Promise.all([
-    _renderizarTablaCategoriasSkuSql(),
-    _poblarSelectsCategoriasSku(),
-    cargarProductos()
-  ]);
-}
-
-async function guardarCategoriaSkuSql(event) {
-  event.preventDefault();
-  const id = document.getElementById('cat-sku-id').value;
-  const nombre = document.getElementById('cat-sku-nombre').value.trim();
-  const descripcion = document.getElementById('cat-sku-desc').value.trim() || null;
-  const msg = document.getElementById('msg-producto');
-
-  if (!nombre) return;
-
-  if (id) {
-    const intentosUpdate = [
-      { nombre, descripcion },
-      { nombre }
-    ];
-
-    let okUpdate = false;
-    let ultimoError = null;
-    for (const payload of intentosUpdate) {
-      const res = await db.from('categorias_producto').update(payload).eq('id', id);
-      if (!res.error) {
-        okUpdate = true;
-        ultimoError = null;
-        break;
-      }
-      ultimoError = res.error;
-    }
-
-    if (!okUpdate) {
-      alert('Error al actualizar categoría en SQL: ' + (ultimoError?.message || 'Error desconocido'));
-      return;
-    }
-
-    await db.from('productos').update({ categoria_nombre: nombre }).eq('categoria_id', id);
-    if (msg) msg.textContent = `Categoría "${nombre}" actualizada en SQL.`;
-    cancelarEdicionCategoriaSku();
-    await Promise.all([
-      _renderizarTablaCategoriasSkuSql(),
-      _poblarSelectsCategoriasSku(),
-      cargarProductos()
-    ]);
-    return;
-  }
-
-  const intentosInsert = [
-    { nombre, descripcion, activa: true },
-    { nombre, descripcion, activo: true },
-    { nombre, descripcion },
-    { nombre }
-  ];
-
-  let creada = null;
-  let ultimoError = null;
-
-  for (const payload of intentosInsert) {
-    const res = await db
-      .from('categorias_producto')
-      .insert(payload)
-      .select('id, nombre')
-      .single();
-
-    if (!res.error) {
-      creada = res.data;
-      ultimoError = null;
-      break;
-    }
-    ultimoError = res.error;
-  }
-
-  if (ultimoError) {
-    alert('Error al crear categoría en SQL: ' + ultimoError.message);
-    return;
-  }
-
-  await _poblarSelectsCategoriasSku();
-  const selModal = document.getElementById('prod-categoria');
-  if (selModal && creada?.id) selModal.value = String(creada.id);
-
-  if (msg) msg.textContent = `Categoría "${nombre}" creada en SQL.`;
-  cancelarEdicionCategoriaSku();
-  await _renderizarTablaCategoriasSkuSql();
-}
-
-async function previsualizarImagenSku(event) {
-  const file = event.target?.files?.[0];
-  if (!file) return;
-  try {
-    const dataUrl = await _leerArchivoComoDataUrlSku(file);
-    document.getElementById('prod-imagen-actual').value = dataUrl || '';
-    const wrap = document.getElementById('prod-imagen-preview-wrap');
-    const img = document.getElementById('prod-imagen-preview-img');
-    if (img && dataUrl) img.src = dataUrl;
-    if (wrap && dataUrl) wrap.style.display = 'inline-flex';
-  } catch (err) {
-    alert(err.message);
-  }
-}
-
-function quitarImagenSku() {
-  document.getElementById('prod-imagen-actual').value = '';
-  const inputFile = document.getElementById('prod-imagen-archivo');
-  if (inputFile) inputFile.value = '';
-  const wrap = document.getElementById('prod-imagen-preview-wrap');
-  const img = document.getElementById('prod-imagen-preview-img');
-  if (img) img.src = '';
-  if (wrap) wrap.style.display = 'none';
-}
-
-async function _poblarOpcionesEnvaseRetornable() {
-  const select = document.getElementById('prod-envase-retornable');
-  if (!select) return;
-  const actual = select.value;
-
-  const { data } = await db
-    .from('casilleros')
-    .select('nombre, codigo, activo')
-    .order('codigo', { ascending: true });
-
-  const opcionesCasilleros = (data || [])
-    .filter(c => c.activo !== false)
-    .map(c => `<option value="${_escaparHtmlSku(c.nombre)}">${_escaparHtmlSku(c.nombre)} (${_escaparHtmlSku(c.codigo)})</option>`);
-
-  select.innerHTML = '<option value="">No retornable</option>' + opcionesCasilleros.join('');
-  if (actual) {
-    const existe = Array.from(select.options).some(opt => opt.value === actual);
-    if (!existe) {
-      const extra = document.createElement('option');
-      extra.value = actual;
-      extra.textContent = actual;
-      select.appendChild(extra);
-    }
-    select.value = actual;
-  }
-}
-
-async function abrirModalProducto(productoId = null) {
-  const overlay = document.getElementById('modal-sku-overlay');
-  const titulo = document.getElementById('titulo-modal-sku');
-  const btnGuardar = document.getElementById('btn-guardar-sku');
-
-  await Promise.all([
-    _poblarOpcionesEnvaseRetornable(),
-    _poblarSelectsCategoriasSku()
-  ]);
-
-  quitarImagenSku();
-
-  if (productoId) {
-    const { data: p, error } = await db
-      .from('productos')
-      .select('*')
-      .eq('id', productoId)
-      .maybeSingle();
-
-    if (error || !p) {
-      alert('No se pudo cargar el producto desde SQL.');
-      return;
-    }
-
-    const skuValor = _obtenerSkuTextoLocal(p);
-    if (titulo) titulo.textContent = `Editar SKU: ${skuValor}`;
-    if (btnGuardar) btnGuardar.textContent = 'Guardar Cambios SKU';
-
-    document.getElementById('prod-id').value = p.id;
-    document.getElementById('prod-sku').value = skuValor;
-    document.getElementById('prod-nombre').value = p.nombre || '';
-    document.getElementById('prod-proveedor').value = p.proveedor_marca || '';
-    document.getElementById('prod-precio').value = Number(p.precio_usd || 0);
-    document.getElementById('prod-precio-mayor').value = p.precio_mayorista_usd != null ? Number(p.precio_mayorista_usd) : '';
-    document.getElementById('prod-precio-dist').value = p.precio_distribuidor_usd != null ? Number(p.precio_distribuidor_usd) : '';
-    document.getElementById('prod-costo').value = Number(p.costo_usd || 0);
-    document.getElementById('prod-tipo-empaque').value = p.tipo_empaque || (p.es_caja === false ? 'Unidad' : 'Caja');
-    document.getElementById('prod-unidades-caja').value = Number(p.unidades_por_caja || 1);
-    document.getElementById('prod-peso').value = p.peso_unitario_kg != null ? Number(p.peso_unitario_kg) : '';
-    document.getElementById('prod-stock').value = Number(p.stock || 0);
-    document.getElementById('prod-vencimiento').value = p.fecha_vencimiento || '';
-    toggleUnidadesCaja();
-
-    const selCat = document.getElementById('prod-categoria');
-    if (selCat) {
-      if (p.categoria_id) {
-        selCat.value = String(p.categoria_id);
-      } else if (p.categoria_nombre) {
-        const match = Array.from(selCat.options).find(o => (o.dataset.nombre || o.textContent) === p.categoria_nombre);
-        if (match) selCat.value = match.value;
-      } else {
-        selCat.value = '';
-      }
-    }
-
-    if (p.imagen_url) {
-      document.getElementById('prod-imagen-actual').value = p.imagen_url;
-      const wrap = document.getElementById('prod-imagen-preview-wrap');
-      const img = document.getElementById('prod-imagen-preview-img');
-      if (img) img.src = p.imagen_url;
-      if (wrap) wrap.style.display = 'inline-flex';
-    }
-
-    const envaseSel = document.getElementById('prod-envase-retornable');
-    const tipoEnvase = p.envase_retornable ? (p.tipo_envase_retornable || 'Envase Retornable') : '';
-    if (envaseSel) {
-      if (tipoEnvase && !Array.from(envaseSel.options).some(o => o.value === tipoEnvase)) {
-        const opt = document.createElement('option');
-        opt.value = tipoEnvase;
-        opt.textContent = tipoEnvase;
-        envaseSel.appendChild(opt);
-      }
-      envaseSel.value = tipoEnvase;
-    }
-  } else {
-    if (titulo) titulo.textContent = 'Agregar Nuevo SKU al Inventario';
-    if (btnGuardar) btnGuardar.textContent = 'Guardar Nuevo SKU';
-    document.getElementById('prod-id').value = '';
-    document.getElementById('prod-sku').value = '';
-    document.getElementById('prod-nombre').value = '';
-    document.getElementById('prod-categoria').value = '';
-    document.getElementById('prod-proveedor').value = '';
-    document.getElementById('prod-precio').value = '';
-    document.getElementById('prod-precio-mayor').value = '';
-    document.getElementById('prod-precio-dist').value = '';
-    document.getElementById('prod-costo').value = '';
-    document.getElementById('prod-tipo-empaque').value = 'Caja';
-    document.getElementById('prod-unidades-caja').value = '1';
-    document.getElementById('prod-peso').value = '';
-    document.getElementById('prod-stock').value = '0';
-    document.getElementById('prod-vencimiento').value = '';
-    document.getElementById('prod-envase-retornable').value = '';
-    toggleUnidadesCaja();
-  }
-
-  if (overlay) {
-    overlay.style.display = 'flex';
-    document.getElementById('prod-sku').focus();
-  }
-}
-
-function cerrarModalProducto() {
-  const overlay = document.getElementById('modal-sku-overlay');
-  if (overlay) overlay.style.display = 'none';
-}
-
-async function editarProducto(id) {
-  await abrirModalProducto(id);
-}
-
-async function guardarProducto(event) {
-  event.preventDefault();
-  const id = document.getElementById('prod-id').value;
-  const msg = document.getElementById('msg-producto');
-  if (msg) msg.textContent = '';
-
-  const codigoSkuTexto = document.getElementById('prod-sku').value.trim();
-  const mayorVal = document.getElementById('prod-precio-mayor').value;
-  const distVal = document.getElementById('prod-precio-dist').value;
-  const tipoEmpaqueVal = document.getElementById('prod-tipo-empaque')?.value || 'Caja';
-  const unidadesCajaVal = parseInt(document.getElementById('prod-unidades-caja')?.value, 10) || 1;
-  const esCajaVal = tipoEmpaqueVal !== 'Unidad' && unidadesCajaVal > 1;
-  const pesoVal = document.getElementById('prod-peso').value;
-  const vencVal = document.getElementById('prod-vencimiento').value;
-  const tipoEnvaseVal = document.getElementById('prod-envase-retornable').value.trim();
-  const esRetornable = Boolean(tipoEnvaseVal);
-
-  const selCat = document.getElementById('prod-categoria');
-  const rawCatVal = selCat && selCat.value ? String(selCat.value).trim() : '';
-  const categoriaIdVal = /^\d+$/.test(rawCatVal) ? Number(rawCatVal) : (rawCatVal || null);
-  const categoriaNombreVal = selCat && selCat.value
-    ? (selCat.selectedOptions[0]?.dataset?.nombre || selCat.selectedOptions[0]?.textContent || null)
-    : null;
-
-  const archivoImg = document.getElementById('prod-imagen-archivo')?.files?.[0];
-  let imagenUrlFinal = document.getElementById('prod-imagen-actual')?.value || null;
-  if (archivoImg) {
-    try {
-      imagenUrlFinal = await _leerArchivoComoDataUrlSku(archivoImg);
-    } catch (err) {
-      alert(err.message);
-      return;
-    }
-  }
-  if (!imagenUrlFinal) imagenUrlFinal = null;
-
-  const payload = {
-    sku: codigoSkuTexto,
-    codigo_sku: codigoSkuTexto,
-    nombre: document.getElementById('prod-nombre').value.trim(),
-    categoria_id: categoriaIdVal,
-    categoria_nombre: categoriaNombreVal,
-    imagen_url: imagenUrlFinal,
-    proveedor_marca: document.getElementById('prod-proveedor').value.trim() || null,
-    precio_usd: parseFloat(document.getElementById('prod-precio').value) || 0,
-    precio_mayorista_usd: mayorVal !== '' ? parseFloat(mayorVal) : null,
-    precio_distribuidor_usd: distVal !== '' ? parseFloat(distVal) : null,
-    costo_usd: parseFloat(document.getElementById('prod-costo').value) || 0,
-    es_caja: esCajaVal,
-    tipo_empaque: tipoEmpaqueVal,
-    unidades_por_caja: unidadesCajaVal > 0 ? unidadesCajaVal : 1,
-    peso_unitario_kg: pesoVal !== '' ? parseFloat(pesoVal) : null,
-    envase_retornable: esRetornable,
-    tipo_envase_retornable: esRetornable ? tipoEnvaseVal : null,
-    stock: parseInt(document.getElementById('prod-stock').value, 10) || 0,
-    fecha_vencimiento: vencVal || null
-  };
-
-  let query = id
-    ? db.from('productos').update(payload).eq('id', id)
-    : db.from('productos').insert({ ...payload, activo: true });
-
-  let { error } = await query;
-
-  if (error && /productos_categoria_id_fkey/i.test(error.message)) {
-    const payloadSinFk = { ...payload, categoria_id: null };
-    const retryQuery = id
-      ? db.from('productos').update(payloadSinFk).eq('id', id)
-      : db.from('productos').insert({ ...payloadSinFk, activo: true });
-    const retryRes = await retryQuery;
-    error = retryRes.error;
-  }
-
-  if (error) {
-    alert('Error al guardar SKU: ' + error.message);
-    return;
-  }
-
-  if (msg) msg.textContent = id ? 'SKU actualizado correctamente en SQL.' : 'Nuevo SKU guardado en SQL.';
-  cerrarModalProducto();
-  await cargarProductos();
-  if (typeof _poblarSelectProductosCompra === 'function') {
-    await _poblarSelectProductosCompra();
-  }
-}
-
-async function alternarEstadoProducto(id) {
-  const { data: p, error: errRead } = await db
-    .from('productos')
-    .select('id, activo')
-    .eq('id', id)
-    .maybeSingle();
-
-  if (errRead || !p) return;
-
-  const { error } = await db.from('productos').update({ activo: !p.activo }).eq('id', p.id);
-  if (error) {
-    alert('Error al cambiar estado del producto: ' + error.message);
-    return;
-  }
-  await cargarProductos();
-  if (typeof _poblarSelectProductosCompra === 'function') {
-    await _poblarSelectProductosCompra();
-  }
-}
-
-async function eliminarProducto(id) {
-  const { data: p, error: errRead } = await db
-    .from('productos')
-    .select('id, sku, codigo_sku, nombre')
-    .eq('id', id)
-    .maybeSingle();
-
-  if (errRead || !p) return;
-  const skuTexto = _obtenerSkuTextoLocal(p);
-  if (!confirm(`¿Eliminar el SKU "${skuTexto} - ${p.nombre}"?`)) return;
-
-  const { error } = await db.from('productos').delete().eq('id', p.id);
-  if (error) {
-    alert('Error al eliminar producto: ' + error.message);
-    return;
-  }
-  await cargarProductos();
-  if (typeof _poblarSelectProductosCompra === 'function') {
-    await _poblarSelectProductosCompra();
-  }
-}
-
-function _actualizarValoracionInventarioSql(productosLista) {
-  const elMonto = document.getElementById('sku-total-inventario-usd');
-  const elMeta = document.getElementById('sku-resumen-inventario-meta');
-  if (!elMonto || !elMeta) return;
-
-  const lista = productosLista || [];
-  let totalCostoUsd = 0;
-  let totalUnidades = 0;
-  let skusConStock = 0;
-
-  for (const p of lista) {
-    const stockNum = Number(p.stock || 0);
-    const costoNum = Number(p.costo_usd || 0);
-    if (stockNum > 0) {
-      totalUnidades += stockNum;
-      totalCostoUsd += stockNum * costoNum;
-      skusConStock += 1;
-    }
-  }
-
-  elMonto.textContent = _formatearUsdSku(totalCostoUsd);
-  elMeta.textContent = `${skusConStock} SKU con existencia · ${totalUnidades.toLocaleString('es-VE')} und. en total`;
-}
-
-async function _cargarTopsSkuSql(productosLista) {
-  _actualizarValoracionInventarioSql(productosLista);
-
-  const ulTop3 = document.getElementById('top-3-mas-vendidos');
-  const ulTop10Cero = document.getElementById('top-10-cero-inventario');
-  if (!ulTop3 || !ulTop10Cero) return;
-
-  const mapaProd = new Map((productosLista || []).map(p => [String(p.id), p]));
-
-  const enCero = (productosLista || [])
-    .filter(p => Number(p.stock || 0) <= 0 && p.activo !== false)
-    .slice(0, 10);
-
-  if (enCero.length === 0) {
-    ulTop10Cero.innerHTML = '<li class="sku-top-item"><span style="color:#64748b;">No hay productos en 0 de inventario.</span></li>';
-  } else {
-    ulTop10Cero.innerHTML = enCero.map((p, idx) => `
-      <li class="sku-top-item">
-        <span><strong>#${idx + 1}</strong> ${_escaparHtmlSku(_obtenerSkuTextoLocal(p))} · ${_escaparHtmlSku(p.nombre || '')}</span>
-        <span style="color:#dc2626; font-weight:700; white-space:nowrap;">0 und.</span>
-      </li>
-    `).join('');
-  }
-
-  const ventasCantPorProd = new Map();
-  try {
-    const [{ data: ventasSql }, { data: itemsVentaSql }] = await Promise.all([
-      db.from('ventas').select('*'),
-      db.from('venta_items').select('*')
-    ]);
-
-    const ventasValidasIds = new Set(
-      (ventasSql || [])
-        .filter(v => {
-          if (!v) return false;
-          if (v.anulada === true || v.eliminada === true) return false;
-          const est = String(v.estado || v.estatus || '').trim().toLowerCase();
-          return !['anulada', 'anulado', 'eliminada', 'eliminado', 'cancelada', 'cancelado'].includes(est);
-        })
-        .map(v => String(v.id))
-    );
-
-    for (const it of (itemsVentaSql || [])) {
-      if (!it || !it.producto_id) continue;
-      if (it.venta_id && ventasValidasIds.size > 0 && !ventasValidasIds.has(String(it.venta_id))) continue;
-      const pid = String(it.producto_id);
-      const cant = Number(it.cantidad || it.unidades || 0);
-      if (cant > 0) {
-        ventasCantPorProd.set(pid, (ventasCantPorProd.get(pid) || 0) + cant);
-      }
-    }
-  } catch (_) {}
-
-  const top3 = Array.from(ventasCantPorProd.entries())
-    .map(([pid, totalVend]) => ({
-      producto: mapaProd.get(pid),
-      totalVend
-    }))
-    .filter(x => x.producto)
-    .sort((a, b) => b.totalVend - a.totalVend)
-    .slice(0, 3);
-
-  if (top3.length === 0) {
-    ulTop3.innerHTML = '<li class="sku-top-item"><span style="color:#64748b;">Sin ventas registradas en SQL todavía.</span></li>';
-  } else {
-    ulTop3.innerHTML = top3.map((x, idx) => `
-      <li class="sku-top-item">
-        <span><strong>#${idx + 1}</strong> ${_escaparHtmlSku(_obtenerSkuTextoLocal(x.producto))} · ${_escaparHtmlSku(x.producto.nombre || '')}</span>
-        <span style="color:#15803d; font-weight:700; white-space:nowrap;">${x.totalVend} und.</span>
-      </li>
-    `).join('');
-  }
-}
-
-function _filtrarListaSkuLocal(lista) {
-  const texto = (document.getElementById('filtro-sku-texto')?.value || '').trim().toLowerCase();
-  const cat = (document.getElementById('filtro-sku-categoria')?.value || '').trim().toLowerCase();
-  const ret = document.getElementById('filtro-sku-retornable')?.value || '';
-  const stockFiltro = document.getElementById('filtro-sku-stock')?.value || '';
-  const estadoFiltro = document.getElementById('filtro-sku-estado')?.value || '';
-
-  return (lista || []).filter(p => {
-    const skuTxt = _obtenerSkuTextoLocal(p).toLowerCase();
-    const nomTxt = String(p.nombre || '').toLowerCase();
-    const provTxt = String(p.proveedor_marca || '').toLowerCase();
-    const catTxt = String(p.categoria_nombre || '').toLowerCase();
-    const stockNum = Number(p.stock || 0);
-    const activo = Boolean(p.activo);
-
-    if (texto && !skuTxt.includes(texto) && !nomTxt.includes(texto) && !provTxt.includes(texto) && !catTxt.includes(texto)) {
-      return false;
-    }
-    if (cat && catTxt !== cat) return false;
-    if (ret === 'retornable' && !p.envase_retornable) return false;
-    if (ret === 'no_retornable' && p.envase_retornable) return false;
-    if (stockFiltro === 'con_stock' && stockNum <= 0) return false;
-    if (stockFiltro === 'cero' && stockNum > 0) return false;
-    if (stockFiltro === 'bajo' && stockNum > 10) return false;
-    if (estadoFiltro === 'activo' && !activo) return false;
-    if (estadoFiltro === 'inactivo' && activo) return false;
-
-    return true;
-  });
-}
-
-async function aplicarFiltrosSkuLocal() {
-  const tbody = document.getElementById('tabla-productos');
-  if (!tbody) return;
-
-  const [{ data, error }, tasaActual] = await Promise.all([
-    db.from('productos').select('*').order('id', { ascending: true }),
-    typeof obtenerTasaActiva === 'function' ? obtenerTasaActiva(false) : Promise.resolve(null)
-  ]);
-
-  if (error) {
-    tbody.innerHTML = `<tr><td colspan="9">Error: ${_escaparHtmlSku(error.message)}</td></tr>`;
-    return;
-  }
-
-  const filtrados = _filtrarListaSkuLocal(data || []);
-  if (filtrados.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9">No hay productos que coincidan con los filtros seleccionados.</td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = filtrados.map(p => {
-    const idEsc = String(p.id).replace(/'/g, "\\'");
-    const activo = Boolean(p.activo);
-    const skuTexto = _obtenerSkuTextoLocal(p);
-    const catTexto = p.categoria_nombre || 'General';
-
-    const thumbHtml = p.imagen_url
-      ? `<img src="${_escaparHtmlSku(p.imagen_url)}" alt="${_escaparHtmlSku(skuTexto)}" class="sku-thumb" />`
-      : `<span class="sku-thumb-empty">SKU</span>`;
-
-    const envaseTexto = p.envase_retornable
-      ? `Retornable (${p.tipo_envase_retornable || 'Casillero'})`
-      : 'No retornable';
-
-    const preciosLineas = [
-      `N: ${_formatearUsdSku(p.precio_usd)}`,
-      p.precio_mayorista_usd != null ? `M: ${_formatearUsdSku(p.precio_mayorista_usd)}` : null,
-      p.precio_distribuidor_usd != null ? `D: ${_formatearUsdSku(p.precio_distribuidor_usd)}` : null
-    ].filter(Boolean).join(' · ');
-
-    const precioBsTexto = tasaActual
-      ? _formatearBsSku(Number(p.precio_usd || 0) * Number(tasaActual))
-      : 'Sin tasa hoy';
-
-    const { tipoEmpaque, unidadesPorCaja } = _obtenerEmpaqueLocal(p);
-    const empaqueTexto = unidadesPorCaja > 1 ? `${tipoEmpaque} (${unidadesPorCaja} und)` : `${tipoEmpaque}`;
-    const stockNum = Number(p.stock || 0);
-    const costoUnitNum = Number(p.costo_usd || 0);
-    const totalCostoSkuUsd = stockNum * costoUnitNum;
-
-    return `
-      <tr>
-        <td>
-          <div style="display:flex; align-items:center; gap:7px;">
-            ${thumbHtml}
-            <strong style="white-space:nowrap;">${_escaparHtmlSku(skuTexto)}</strong>
-          </div>
-        </td>
-        <td>
-          <strong>${_escaparHtmlSku(p.nombre)}</strong>
-          <div class="sku-mini-line">
-            <span class="sku-badge-cat">${_escaparHtmlSku(catTexto)}</span>
-            ${p.proveedor_marca ? ` · ${_escaparHtmlSku(p.proveedor_marca)}` : ''}
-          </div>
-        </td>
-        <td><span style="font-size:11.5px;">${_escaparHtmlSku(envaseTexto)}</span></td>
-        <td><span style="font-size:11.5px;">${_escaparHtmlSku(preciosLineas)}</span></td>
-        <td>
-          <span>${_formatearUsdSku(costoUnitNum)}</span>
-          <span class="sku-costo-total-line">Total: ${_formatearUsdSku(totalCostoSkuUsd)}</span>
-        </td>
-        <td>${_escaparHtmlSku(precioBsTexto)}</td>
-        <td>
-          <strong style="color:${stockNum <= 0 ? '#dc2626' : '#0f172a'};">${stockNum} und.</strong>
-          <span class="sku-mini-line">${_escaparHtmlSku(empaqueTexto)}${p.peso_unitario_kg != null ? ` · ${Number(p.peso_unitario_kg)}kg` : ''}${p.fecha_vencimiento ? ` · V:${_escaparHtmlSku(p.fecha_vencimiento)}` : ''}</span>
-        </td>
-        <td>
-          <span class="${activo ? 'badge-estado-activo' : 'badge-estado-inactivo'}" style="font-size:11px; padding:2px 7px; white-space:nowrap;">
-            ${activo ? 'Activo' : 'Inactivo'}
-          </span>
-        </td>
-        <td style="white-space:nowrap;">
-          <div class="sku-row-actions">
-            <button type="button" class="btn-accion-admin sku-btn-hist" onclick="abrirHistorialSku('${idEsc}')">Historial</button>
-            <button type="button" class="btn-accion-admin btn-editar-usr" onclick="editarProducto('${idEsc}')">Editar</button>
-            <button type="button" class="btn-accion-admin ${activo ? 'btn-desactivar-usr' : 'btn-activar-usr'}" onclick="alternarEstadoProducto('${idEsc}')">${activo ? 'Off' : 'On'}</button>
-            <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarProducto('${idEsc}')">Borrar</button>
-          </div>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-function limpiarFiltrosSku() {
-  const fTxt = document.getElementById('filtro-sku-texto');
-  const fCat = document.getElementById('filtro-sku-categoria');
-  const fRet = document.getElementById('filtro-sku-retornable');
-  const fStk = document.getElementById('filtro-sku-stock');
-  const fEst = document.getElementById('filtro-sku-estado');
-
-  if (fTxt) fTxt.value = '';
-  if (fCat) fCat.value = '';
-  if (fRet) fRet.value = '';
-  if (fStk) fStk.value = '';
-  if (fEst) fEst.value = '';
-
-  aplicarFiltrosSkuLocal();
-}
-
-async function abrirModalListaPreciosPdf() {
-  const overlay = document.getElementById('modal-lista-precios-pdf-overlay');
-  if (!overlay) return;
-  await _poblarSelectsCategoriasSku();
-  overlay.style.display = 'flex';
-}
-
-function cerrarModalListaPreciosPdf() {
-  const overlay = document.getElementById('modal-lista-precios-pdf-overlay');
-  if (overlay) overlay.style.display = 'none';
-}
-
-function _obtenerPrecioSegunTipoClienteSku(prod, tipoCliente) {
-  const normal = Number(prod.precio_usd || 0);
-  if (tipoCliente === 'mayorista') {
-    return prod.precio_mayorista_usd != null ? Number(prod.precio_mayorista_usd) : normal;
-  }
-  if (tipoCliente === 'distribuidor') {
-    return prod.precio_distribuidor_usd != null ? Number(prod.precio_distribuidor_usd) : normal;
-  }
-  return normal;
-}
-
-async function generarListaPreciosPdfSql(event) {
-  event.preventDefault();
-
-  const tipoCliente = document.getElementById('pdf-tipo-cliente')?.value || 'normal';
-  const categoriaIdFiltro = document.getElementById('pdf-categoria-id')?.value || '';
-
-  const [empresaInfo, { data: productosSql, error }, tasaActual] = await Promise.all([
-    _obtenerDatosEmpresaDesdeAdminSql(),
-    db.from('productos').select('*').order('nombre', { ascending: true }),
-    typeof obtenerTasaActiva === 'function' ? obtenerTasaActiva(false) : Promise.resolve(null)
-  ]);
-
-  if (error) {
-    alert('Error al cargar productos desde SQL: ' + error.message);
-    return;
-  }
-
-  let lista = (productosSql || []).filter(p => p.activo !== false);
-  if (categoriaIdFiltro) {
-    lista = lista.filter(p => String(p.categoria_id || '') === String(categoriaIdFiltro));
-  }
-
-  const etiquetasCliente = {
-    normal: 'Cliente Normal',
-    mayorista: 'Cliente Mayorista',
-    distribuidor: 'Cliente Distribuidor'
-  };
-
-  const gruposMap = new Map();
-  for (const p of lista) {
-    const catNombre = (p.categoria_nombre || 'General').trim() || 'General';
-    if (!gruposMap.has(catNombre)) {
-      gruposMap.set(catNombre, []);
-    }
-    gruposMap.get(catNombre).push(p);
-  }
-
-  const ventana = window.open('', '_blank', 'width=800,height=980');
-  if (!ventana) {
-    alert('Permite las ventanas emergentes en tu navegador para generar el PDF.');
-    return;
-  }
-
-  let catIndex = 0;
-  const seccionesHtml = Array.from(gruposMap.entries()).map(([catNombre, itemsCat]) => {
-    const pal = _obtenerPaletaCategoria(catNombre, catIndex++);
-
-    const filas = itemsCat.map((p, idx) => {
-      const precioUsd = _obtenerPrecioSegunTipoClienteSku(p, tipoCliente);
-      const precioBs = tasaActual ? _formatearBsSku(precioUsd * Number(tasaActual)) : '—';
-      const { tipoEmpaque, unidadesPorCaja } = _obtenerEmpaqueLocal(p);
-      const empaqueTxt = unidadesPorCaja > 1 ? `${tipoEmpaque} x${unidadesPorCaja}` : tipoEmpaque;
-
-      return `
-        <tr style="background:${idx % 2 === 1 ? pal.bg : '#ffffff'};">
-          <td class="col-sku">${_escaparHtmlSku(_obtenerSkuTextoLocal(p))}</td>
-          <td class="col-prod">
-            <span class="prod-nom">${_escaparHtmlSku(p.nombre || '')}</span>
-            ${p.proveedor_marca ? `<span class="prod-marca"> · ${_escaparHtmlSku(p.proveedor_marca)}</span>` : ''}
-          </td>
-          <td class="col-emp">${_escaparHtmlSku(empaqueTxt)}</td>
-          <td class="col-usd" style="color:${pal.accent};">${_formatearUsdSku(precioUsd)}</td>
-          <td class="col-bs">${_escaparHtmlSku(precioBs)}</td>
-        </tr>
-      `;
-    }).join('');
-
-    return `
-      <section class="cat-card" style="border-left:3.5px solid ${pal.border};">
-        <div class="cat-head" style="background:${pal.bg}; border-bottom:1px solid ${pal.border};">
-          <span class="cat-tag" style="background:${pal.badgeBg}; color:${pal.badgeText};">
-            ${_escaparHtmlSku(catNombre)}
-          </span>
-          <span class="cat-qty" style="color:${pal.badgeText};">${itemsCat.length} ítems</span>
-        </div>
-        <table class="price-table">
-          <thead>
-            <tr>
-              <th style="width:13%;">SKU</th>
-              <th style="width:45%;">Producto</th>
-              <th style="width:16%;">Empaque</th>
-              <th style="width:13%; text-align:right;">USD</th>
-              <th style="width:13%; text-align:right;">Bs.</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${filas}
-          </tbody>
-        </table>
-      </section>
-    `;
-  }).join('');
-
-  const subEmpresa = [empresaInfo.rif, empresaInfo.telefono].filter(Boolean).join(' · ');
-
-  ventana.document.write(`
-    <!DOCTYPE html>
-    <html lang="es">
-    <head>
-      <meta charset="UTF-8" />
-      <title>Lista de Precios - ${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</title>
-      <style>
-        @page { size: portrait; margin: 10mm; }
-        * { box-sizing: border-box; }
-        body {
-          font-family: 'Segoe UI', Arial, sans-serif;
-          margin: 0;
-          padding: 10px;
-          color: #1e293b;
-          background: #ffffff;
-        }
-        .doc-banner {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          gap: 12px;
-          padding: 10px 14px;
-          border-radius: 9px;
-          background: #0f172a;
-          color: #f8fafc;
-          margin-bottom: 12px;
-          border-bottom: 3px solid #38bdf8;
-        }
-        .doc-brand { display: flex; align-items: center; gap: 11px; }
-        .doc-logo {
-          max-height: 46px;
-          max-width: 115px;
-          object-fit: contain;
-          background: #ffffff;
-          padding: 3px 5px;
-          border-radius: 6px;
-        }
-        .doc-title { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: 0.2px; }
-        .doc-sub { font-size: 10.5px; color: #cbd5e1; margin-top: 2px; }
-        .doc-meta { text-align: right; font-size: 10.5px; line-height: 1.4; }
-        .doc-pill {
-          display: inline-block;
-          background: #e0f2fe;
-          color: #0369a1;
-          font-weight: 700;
-          padding: 1.5px 8px;
-          border-radius: 999px;
-          font-size: 10px;
-          margin-bottom: 2px;
-        }
-        .cat-card {
-          margin-bottom: 10px;
-          border: 1px solid #e2e8f0;
-          border-radius: 7px;
-          overflow: hidden;
-          break-inside: avoid;
-        }
-        .cat-head {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          padding: 4.5px 9px;
-        }
-        .cat-tag {
-          font-size: 10.5px;
-          font-weight: 700;
-          padding: 1.5px 8px;
-          border-radius: 999px;
-          letter-spacing: 0.2px;
-        }
-        .cat-qty { font-size: 10px; font-weight: 600; }
-        .price-table { width: 100%; border-collapse: collapse; }
-        .price-table th {
-          padding: 4.5px 7px;
-          font-size: 9.5px;
-          text-transform: uppercase;
-          letter-spacing: 0.3px;
-          color: #64748b;
-          background: #f8fafc;
-          border-bottom: 1px solid #e2e8f0;
-          text-align: left;
-          font-weight: 700;
-        }
-        .price-table td {
-          padding: 4.5px 7px;
-          font-size: 10px;
-          line-height: 1.25;
-          border-bottom: 1px solid #f1f5f9;
-          vertical-align: middle;
-        }
-        .col-sku { font-weight: 700; color: #334155; white-space: nowrap; font-size: 9.5px !important; }
-        .col-prod { line-height: 1.25; }
-        .prod-nom { font-weight: 600; color: #0f172a; font-size: 10px; }
-        .prod-marca { font-size: 9px; color: #64748b; font-weight: 400; }
-        .col-emp { color: #475569; white-space: nowrap; font-size: 9.5px !important; }
-        .col-usd { text-align: right !important; font-weight: 700; white-space: nowrap; font-size: 10px !important; }
-        .col-bs { text-align: right !important; color: #334155; white-space: nowrap; font-size: 9.5px !important; }
-        .doc-empty { padding: 20px; text-align: center; font-size: 11px; color: #64748b; border: 1px dashed #cbd5e1; border-radius: 8px; }
-        .doc-foot {
-          margin-top: 8px;
-          padding-top: 6px;
-          border-top: 1px solid #e2e8f0;
-          display: flex;
-          justify-content: space-between;
-          font-size: 9.5px;
-          color: #64748b;
-        }
-        @media print {
-          body { padding: 0; }
-          .doc-banner, .cat-head, .cat-tag, .price-table th, .price-table tr, .doc-pill {
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-        }
-      </style>
-    </head>
-    <body>
-      <header class="doc-banner">
-        <div class="doc-brand">
-          ${empresaInfo.logo ? `<img src="${_escaparHtmlSku(empresaInfo.logo)}" class="doc-logo" alt="Logo" />` : ''}
-          <div>
-            <h1 class="doc-title">${_escaparHtmlSku(empresaInfo.nombre)}</h1>
-            ${subEmpresa ? `<div class="doc-sub">${_escaparHtmlSku(subEmpresa)}</div>` : ''}
-          </div>
-        </div>
-        <div class="doc-meta">
-          <div class="doc-pill">${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</div>
-          <div><strong>Lista de Precios</strong> · ${_escaparHtmlSku(new Date().toISOString().slice(0, 10))}</div>
-          ${tasaActual ? `<div>Tasa Ref.: ${_escaparHtmlSku(_formatearBsSku(tasaActual))}</div>` : ''}
-        </div>
-      </header>
-
-      ${seccionesHtml || '<div class="doc-empty">No hay productos activos para esta selección.</div>'}
-
-      <footer class="doc-foot">
-        <span>${_escaparHtmlSku(empresaInfo.nombre)} · ${_escaparHtmlSku(etiquetasCliente[tipoCliente] || 'Cliente')}</span>
-        <span>Total SKUs: ${lista.length}</span>
-      </footer>
-
-      <script>
-        window.onload = function () {
-          window.print();
-          window.onafterprint = function () { window.close(); };
-        };
-      <\/script>
-    </body>
-    </html>
-  `);
-  ventana.document.close();
-  cerrarModalListaPreciosPdf();
-}
-
-async function cargarProductos() {
-  const tbody = document.getElementById('tabla-productos');
-  if (!tbody) return;
-
-  const [{ data, error }, categoriasSql] = await Promise.all([
-    db.from('productos').select('*').order('id', { ascending: true }),
-    _cargarCategoriasSkuSql()
-  ]);
-
-  if (error) {
-    tbody.innerHTML = `<tr><td colspan="9">Error: ${_escaparHtmlSku(error.message)}</td></tr>`;
-    return;
-  }
-
-  const lista = data || [];
-  await _poblarSelectsCategoriasSku(categoriasSql);
-  await _cargarTopsSkuSql(lista);
-
-  if (lista.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9">No hay productos registrados. Haz clic en "+ Agregar Nuevo SKU".</td></tr>';
-    return;
-  }
-
-  await aplicarFiltrosSkuLocal();
+  _stockHistorialSkuActual = 0;
 }
