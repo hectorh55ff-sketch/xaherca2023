@@ -142,7 +142,7 @@ function obtenerPlantillaSubpestanaCasilleros() {
       <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
         <div>
           <h4 style="margin:0;">Reportes de Casilleros</h4>
-          <small style="color:#64748b;">Consulta directa a SQL (excluye facturas eliminadas/anuladas): clientes, pagos de clientes, proveedores y pagos a proveedores.</small>
+          <small style="color:#64748b;">Consulta directa a SQL (unificado con cuentas por cobrar y cobranzas; excluye anulados/eliminados).</small>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" id="btn-rep-cas-clientes" class="btn-accion-admin btn-primary-admin" onclick="seleccionarReporteCasilleros('clientes')">
@@ -479,123 +479,92 @@ async function cargarReporteCasillerosSql() {
       </tr>
     `;
 
-    let queryMov = db
-      .from('casilleros_movimientos_clientes')
-      .select('*')
-      .order('fecha_movimiento', { ascending: false })
-      .order('id', { ascending: false });
+    // Fuente única unificada con Cuentas por Cobrar de Casilleros (incluye pagos en casilleros_pagos_clientes y cobros_facturas)
+    const { data: vistaData, error: errVista } = await db
+      .from('v_casilleros_cuentas_por_cobrar_clientes')
+      .select('*');
 
-    let queryPagos = db
-      .from('casilleros_pagos_clientes')
-      .select('*')
-      .order('fecha_pago', { ascending: false })
-      .order('id', { ascending: false });
-
-    if (fechaDesde) {
-      queryMov = queryMov.gte('fecha_movimiento', fechaDesde);
-      queryPagos = queryPagos.gte('fecha_pago', fechaDesde);
-    }
-    if (fechaHasta) {
-      queryMov = queryMov.lte('fecha_movimiento', fechaHasta);
-      queryPagos = queryPagos.lte('fecha_pago', fechaHasta);
-    }
-    if (filtroCasilleroId) {
-      queryMov = queryMov.eq('casillero_id', filtroCasilleroId);
-      queryPagos = queryPagos.eq('casillero_id', filtroCasilleroId);
-    }
-
-    const [{ data: movData, error: errMov }, { data: pagosData, error: errPagos }] = await Promise.all([
-      queryMov,
-      queryPagos
-    ]);
-
-    if (errMov) {
-      tbody.innerHTML = `<tr><td colspan="7">Error al consultar casilleros en clientes: ${_escapar(errMov.message)}</td></tr>`;
-      return;
-    }
-    if (errPagos) {
-      tbody.innerHTML = `<tr><td colspan="7">Error al consultar pagos de clientes para conciliar saldo: ${_escapar(errPagos.message)}</td></tr>`;
+    if (errVista) {
+      tbody.innerHTML = `<tr><td colspan="7">Error al consultar vista unificada de casilleros: ${_escapar(errVista.message)}</td></tr>`;
       return;
     }
 
-    let filasMov = (movData || []).filter(r => !_esFacturaEliminadaCasillero(null, null, r));
-    let filasPagos = (pagosData || []).filter(p => !_esFacturaEliminadaCasillero(null, null, p));
+    let filasVista = vistaData || [];
 
-    if (filtroCliente) {
-      filasMov = filasMov.filter(r => String(r.cliente_nombre || '').toLowerCase().includes(filtroCliente));
-      filasPagos = filasPagos.filter(p => String(p.cliente_nombre || '').toLowerCase().includes(filtroCliente));
-    }
-
-    const agrupado = new Map();
-
-    const obtenerEntrada = (clienteRaw, casIdRaw, montoRef = 0) => {
-      const cliente = String(clienteRaw || 'Cliente sin nombre').trim() || 'Cliente sin nombre';
-      const casId = String(casIdRaw ?? '');
-      const key = `${cliente.toLowerCase()}__${casId}`;
-      const cas = mapaCas.get(casId);
-      const montoUnitBs = Number(montoRef || (cas && cas.monto_bs) || 0);
-
-      const actual = agrupado.get(key) || {
-        cliente,
-        casilleroNombre: cas ? `${cas.codigo || ''} — ${cas.nombre || ''}` : `Casillero #${casId}`,
-        entregados: 0,
-        devueltos: 0,
-        pagadosUnd: 0,
-        montoPagadoBs: 0,
-        montoUnitBs
-      };
-
-      if (montoUnitBs > 0) actual.montoUnitBs = montoUnitBs;
-      return { key, actual };
-    };
-
-    for (const r of filasMov) {
-      const { key, actual } = obtenerEntrada(r.cliente_nombre, r.casillero_id, r.monto_unitario_bs);
-      const cant = Number(r.cantidad || 0);
-      const mov = String(r.tipo_movimiento || '').trim().toLowerCase();
-
-      if (['entrega', 'entregado', 'prestamo', 'préstamo', 'cargo'].includes(mov)) {
-        actual.entregados += cant;
-      } else if (['devolucion', 'devolución', 'devuelto', 'retorno'].includes(mov)) {
-        actual.devueltos += cant;
-      } else {
-        actual.entregados += cant;
+    // Si hay filtro de fechas, acotamos a clientes/casilleros con movimientos o pagos en ese rango
+    if (fechaDesde || fechaHasta) {
+      let qMov = db.from('casilleros_movimientos_clientes').select('cliente_nombre, casillero_id, fecha_movimiento');
+      let qPag = db.from('casilleros_pagos_clientes').select('cliente_nombre, casillero_id, fecha_pago');
+      if (fechaDesde) {
+        qMov = qMov.gte('fecha_movimiento', fechaDesde);
+        qPag = qPag.gte('fecha_pago', fechaDesde);
       }
-
-      agrupado.set(key, actual);
+      if (fechaHasta) {
+        qMov = qMov.lte('fecha_movimiento', fechaHasta);
+        qPag = qPag.lte('fecha_pago', fechaHasta);
+      }
+      const [{ data: mRango }, { data: pRango }] = await Promise.all([qMov, qPag]);
+      const permitidos = new Set([
+        ...(mRango || []).map(x => `${String(x.cliente_nombre || '').trim().toLowerCase()}__${String(x.casillero_id ?? '')}`),
+        ...(pRango || []).map(x => `${String(x.cliente_nombre || '').trim().toLowerCase()}__${String(x.casillero_id ?? '')}`)
+      ]);
+      filasVista = filasVista.filter(r =>
+        permitidos.has(`${String(r.cliente_nombre || '').trim().toLowerCase()}__${String(r.casillero_id ?? '')}`)
+      );
     }
 
-    for (const p of filasPagos) {
-      const { key, actual } = obtenerEntrada(p.cliente_nombre, p.casillero_id, 0);
-      actual.pagadosUnd += Number(p.cantidad_pagada || 0);
-      actual.montoPagadoBs += Number(p.monto_bs || 0);
-      agrupado.set(key, actual);
+    if (filtroCasilleroId) {
+      filasVista = filasVista.filter(r => String(r.casillero_id ?? '') === String(filtroCasilleroId));
+    }
+    if (filtroCliente) {
+      filasVista = filasVista.filter(r => String(r.cliente_nombre || '').toLowerCase().includes(filtroCliente));
     }
 
-    const consolidado = Array.from(agrupado.values())
-      .map(item => {
-        const saldoPendienteUnd = Math.max(0, item.entregados - item.devueltos - item.pagadosUnd);
-        const valorBrutoBs = saldoPendienteUnd * item.montoUnitBs;
-        const porCobrarBs = Math.max(0, Number((valorBrutoBs - item.montoPagadoBs).toFixed(4)));
+    const consolidado = filasVista
+      .map(r => {
+        const casId = String(r.casillero_id ?? '');
+        const cas = mapaCas.get(casId);
+        const cliente = String(r.cliente_nombre || 'Cliente sin nombre').trim() || 'Cliente sin nombre';
+        const casilleroNombre = (r.casillero_codigo || r.casillero_nombre)
+          ? `${r.casillero_codigo || ''} — ${r.casillero_nombre || ''}`
+          : (cas ? `${cas.codigo || ''} — ${cas.nombre || ''}` : `Casillero #${casId}`);
+        const entregados = Number(r.unidades_entregadas || 0);
+        const devueltos = Number(r.unidades_devueltas || 0);
+        const pagadosUnd = Number(r.unidades_pagadas || 0);
+        const saldoPendienteUnd = Number(r.saldo_pendiente_und ?? Math.max(0, entregados - devueltos - pagadosUnd));
+        const montoUnitBs = Number(r.monto_unitario_bs || (cas && cas.monto_bs) || 0);
+        const montoPagadoBs = Number(r.monto_pagado_bs || 0);
+        const porCobrarBs = Number(
+          r.por_cobrar_estimado_bs ?? Math.max(0, Number(((saldoPendienteUnd * montoUnitBs) - montoPagadoBs).toFixed(4)))
+        );
+
         return {
-          ...item,
-          descargosTotales: item.devueltos + item.pagadosUnd,
+          cliente,
+          casilleroNombre,
+          entregados,
+          devueltos,
+          pagadosUnd,
+          montoPagadoBs,
           saldoPendienteUnd,
-          porCobrarBs
+          montoUnitBs,
+          porCobrarBs,
+          descargosTotales: devueltos + pagadosUnd
         };
       })
-      .filter(item => item.saldoPendienteUnd > 0 || item.entregados > 0 || item.descargosTotales > 0)
+      .filter(item => item.saldoPendienteUnd > 0 || item.entregados > 0 || item.descargosTotales > 0 || item.montoPagadoBs > 0)
       .sort((a, b) => b.porCobrarBs - a.porCobrarBs || b.saldoPendienteUnd - a.saldoPendienteUnd);
 
     const totalPendienteUnd = consolidado.reduce((acc, x) => acc + x.saldoPendienteUnd, 0);
     const totalPorCobrarBs = consolidado.reduce((acc, x) => acc + x.porCobrarBs, 0);
-    const totalCobradoBs = filasPagos.reduce((acc, p) => acc + Number(p.monto_bs || 0), 0);
-    const clientesConSaldo = new Set(consolidado.filter(x => x.saldoPendienteUnd > 0 || x.porCobrarBs > 0).map(x => x.cliente.toLowerCase())).size;
+    const totalCobradoBs = consolidado.reduce((acc, x) => acc + x.montoPagadoBs, 0);
+    const clientesConSaldo = new Set(
+      consolidado.filter(x => x.saldoPendienteUnd > 0 || x.porCobrarBs > 0).map(x => x.cliente.toLowerCase())
+    ).size;
 
     _renderTarjetasResumenCasilleros([
-      { titulo: 'Clientes con Saldo', valor: String(clientesConSaldo), sub: `${consolidado.length} línea(s) evaluadas` },
+      { titulo: 'Clientes con Saldo', valor: String(clientesConSaldo), sub: `${consolidado.length} línea(s) unificadas` },
       { titulo: 'Pendiente por Cobrar (Und.)', valor: `${totalPendienteUnd} und.`, sub: 'Entregados − devueltos − pagados' },
-      { titulo: 'Por Cobrar Estimado (Bs.)', valor: _formatearMontoBsCasillero(totalPorCobrarBs), sub: `Cobrado en pagos: ${_formatearMontoBsCasillero(totalCobradoBs)}` }
+      { titulo: 'Por Cobrar Estimado (Bs.)', valor: _formatearMontoBsCasillero(totalPorCobrarBs), sub: `Cobrado unificado: ${_formatearMontoBsCasillero(totalCobradoBs)}` }
     ]);
 
     if (consolidado.length === 0) {
@@ -1347,3 +1316,10 @@ async function cargarCasilleros() {
 
   await cargarReporteCasillerosSql();
 }
+```[cite: 11]
+
+### Qué queda unificado ahora
+* El reporte **Casilleros en Clientes** en `productos-casilleros.js` ahora consulta `v_casilleros_cuentas_por_cobrar_clientes` directamente, tomando `unidades_entregadas`, `unidades_devueltas`, `unidades_pagadas`, `saldo_pendiente_und`, `monto_unitario_bs`, `monto_pagado_bs` y `por_cobrar_estimado_bs`[cite: 11].
+* Cuando registres o anules un pago en **Cobranzas** (ya sea desde **Cuentas por Cobrar** marcando casilleros o desde **Pagos de Casilleros**), el cambio se refleja tanto en la vista SQL como en el reporte de **Casilleros en Clientes** y en **Cuentas por Cobrar**[cite: 10, 11].
+
+Guarda ambos archivos (`js/cobranzas.js` y `js/productos-casilleros.js`), recarga con **`Ctrl + F5`** y haz una prueba registrando un cobro de casilleros para confirmar que ambos módulos muestran exactamente los mismos números[cite: 10, 11]. ¿Qué resultado te muestra en pantalla al probarlo?
