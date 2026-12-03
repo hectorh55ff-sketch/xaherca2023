@@ -536,13 +536,6 @@ const ComprasModule = {
     );
 
     if (isEdit) {
-      const anterior = (AppState.compras || []).find(c => Number(c.id) === Number(this.editingCompraId));
-      const pagadoAnterior = anterior
-        ? Math.max(0, Number(anterior.total_usd || 0) - Number(anterior.saldo_cxp_usd ?? anterior.total_usd ?? 0))
-        : 0;
-      const nuevoSaldo = Math.max(0, totalUsd - pagadoAnterior);
-      const nuevoEstado = nuevoSaldo <= 0 ? "PAGADA" : "PENDIENTE";
-
       const { error } = await supabaseClient
         .from("compras")
         .update({
@@ -552,8 +545,6 @@ const ComprasModule = {
           dias_credito: diasCredito,
           fecha_vencimiento: fechaVencimiento,
           total_usd: totalUsd,
-          saldo_cxp_usd: nuevoSaldo,
-          estado: nuevoEstado,
           tasa_cambio: tasa
         })
         .eq("id", this.editingCompraId);
@@ -574,7 +565,6 @@ const ComprasModule = {
         dias_credito: diasCredito,
         fecha_vencimiento: fechaVencimiento,
         total_usd: totalUsd,
-        saldo_cxp_usd: totalUsd,
         estado: "PENDIENTE",
         tasa_cambio: tasa,
         creado_por: AppState.user?.nombre || ""
@@ -743,9 +733,9 @@ const ComprasModule = {
         ? ` → <strong>${fmtFecha(c.fecha_vencimiento)}</strong>${diasText}`
         : "";
       const anulada = estado === "ANULADA";
-      const saldoCxp = c.saldo_cxp_usd !== undefined && c.saldo_cxp_usd !== null
-        ? c.saldo_cxp_usd
-        : c.total_usd;
+      const saldoCxp = anulada
+        ? 0
+        : (c.saldo_cxp_usd !== undefined && c.saldo_cxp_usd !== null ? c.saldo_cxp_usd : c.total_usd);
 
       return `
         <tr>
@@ -855,8 +845,6 @@ const ComprasModule = {
       const nuevaEmision = document.getElementById("mod-comp-emision").value || c.fecha_emision;
       const nuevoVence = document.getElementById("mod-comp-vence").value || null;
       const nuevoTotal = parseFloat(document.getElementById("mod-comp-total").value) || 0;
-      const nuevoSaldo = parseFloat(document.getElementById("mod-comp-saldo").value) || 0;
-      const nuevoEstado = nuevoSaldo <= 0 ? "PAGADA" : "PENDIENTE";
 
       const { error } = await supabaseClient
         .from("compras")
@@ -865,9 +853,7 @@ const ComprasModule = {
           proveedor_id: nuevoProvId,
           fecha_emision: nuevaEmision,
           fecha_vencimiento: nuevoVence,
-          total_usd: nuevoTotal,
-          saldo_cxp_usd: nuevoSaldo,
-          estado: nuevoEstado
+          total_usd: nuevoTotal
         })
         .eq("id", c.id);
 
@@ -893,8 +879,7 @@ const ComprasModule = {
     const { error } = await supabaseClient
       .from("compras")
       .update({
-        estado: "ANULADA",
-        saldo_cxp_usd: 0
+        estado: "ANULADA"
       })
       .eq("id", c.id);
 
