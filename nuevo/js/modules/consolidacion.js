@@ -541,7 +541,11 @@ const ConsolidacionModule = {
           error.code === "PGRST205" ||
           /could not find the table/i.test(msg);
 
-        if (missingTable) {
+        const permissionDenied =
+          error.code === "42501" ||
+          /permission denied/i.test(msg);
+
+        if (missingTable || permissionDenied) {
           break;
         }
 
@@ -643,7 +647,7 @@ const ConsolidacionModule = {
 
     showToast(
       localFallback
-        ? `Consolidación ${numCons} generada en modo local (crea public.consolidaciones en Supabase para persistir en nube)`
+        ? `Consolidación ${numCons} generada en modo local (habilita permisos en Supabase para persistir en nube)`
         : `Consolidación ${numCons} generada`,
       "success"
     );
@@ -662,7 +666,7 @@ const ConsolidacionModule = {
         .update({ estado: "DESPACHADA" })
         .eq("id", cons.id);
 
-      if (error && error.code !== "PGRST205") {
+      if (error && error.code !== "PGRST205" && error.code !== "42501") {
         return showToast(error.message, "error");
       }
     }
