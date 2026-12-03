@@ -10,7 +10,7 @@ let _pfFacturasCache = [];
 
 let _pfClienteActual = null;
 let _pfProductoSeleccionado = null;
-let _pfModoVentaSeleccionado = 'bulto'; // 'bulto' | 'unidad'
+let _pfModoVentaSeleccionado = 'bulto';
 let _pfCategoriaFiltro = 'Todo';
 let _pfItemsPedido = [];
 
@@ -32,6 +32,31 @@ function _clienteDbPf() {
   return null;
 }
 
+function _parsearNumeroPf(val, def = 0) {
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? val : def;
+  }
+  if (val === undefined || val === null || val === '') return def;
+  const limpio = String(val)
+    .replace(/\s+/g, '')
+    .replace(/[^0-9.,-]/g, '');
+  if (!limpio) return def;
+
+  let normalizado = limpio;
+  if (limpio.includes(',') && limpio.includes('.')) {
+    if (limpio.lastIndexOf(',') > limpio.lastIndexOf('.')) {
+      normalizado = limpio.replace(/\./g, '').replace(',', '.');
+    } else {
+      normalizado = limpio.replace(/,/g, '');
+    }
+  } else if (limpio.includes(',')) {
+    normalizado = limpio.replace(',', '.');
+  }
+
+  const num = Number(normalizado);
+  return Number.isFinite(num) ? num : def;
+}
+
 function _escaparPf(valor) {
   if (typeof _escapar === 'function') return _escapar(valor);
   return String(valor ?? '')
@@ -51,13 +76,13 @@ function _escaparJsStrPf(valor) {
 }
 
 function _usdPf(num) {
-  const v = Number(num || 0);
+  const v = _parsearNumeroPf(num, 0);
   if (typeof _formatoUSD === 'function') return _formatoUSD(v);
   return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function _bsPf(num, decimales = 2) {
-  const v = Number(num || 0);
+  const v = _parsearNumeroPf(num, 0);
   if (decimales === 4) {
     return 'Bs. ' + v.toLocaleString('es-VE', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
   }
@@ -165,9 +190,8 @@ function _obtenerTasaActivaPf() {
   const txtHeader = document.getElementById('tasa-activa-header')?.textContent || '';
   const match = txtHeader.match(/([\d.,]+)\s*$/);
   if (match && match[1]) {
-    const limpio = match[1].replace(/\./g, '').replace(',', '.');
-    const val = parseFloat(limpio);
-    if (!Number.isNaN(val) && val > 0) return val;
+    const val = _parsearNumeroPf(match[1], 0);
+    if (val > 0) return val;
   }
   return 1;
 }
@@ -195,8 +219,8 @@ function _unidadesPorEmpaqueProductoPf(prod) {
   ];
   for (const c of campos) {
     const val = prod[c];
-    if (val !== undefined && val !== null && val !== '' && !Number.isNaN(Number(val))) {
-      const n = Math.round(Number(val));
+    if (val !== undefined && val !== null && val !== '') {
+      const n = Math.round(_parsearNumeroPf(val, 0));
       if (n > 1) return n;
     }
   }
@@ -208,29 +232,72 @@ function _presentacionProductoPf(prod) {
   return raw || 'Bulto / Fardo';
 }
 
+function _buscarPrimerPrecioPositivoPf(obj, campos) {
+  if (!obj || typeof obj !== 'object') return null;
+  for (const campo of campos) {
+    if (obj[campo] !== undefined && obj[campo] !== null && String(obj[campo]).trim() !== '') {
+      const v = _parsearNumeroPf(obj[campo], 0);
+      if (v > 0) return { campo, valor: v };
+    }
+  }
+  return null;
+}
+
 function _precioBultoPorEscalaPf(prod, tipoCliente) {
+  if (!prod || typeof prod !== 'object') return 0;
   const tipo = String(tipoCliente || 'normal').trim().toLowerCase();
-  const base = Number(
-    prod?.precio_venta_normal ??
-    prod?.precio_usd ??
-    prod?.precio_normal_usd ??
-    prod?.precio_venta_usd ??
-    prod?.precio ??
-    0
-  );
+  const factor = _unidadesPorEmpaqueProductoPf(prod);
 
-  if (tipo === 'distribuidor') {
-    const pDist = Number(prod?.precio_venta_distribuidora ?? prod?.precio_distribuidor_usd ?? prod?.precio_dist_usd ?? 0);
-    if (pDist > 0) return pDist;
-  }
-  if (tipo === 'mayorista') {
-    const pMay = Number(prod?.precio_venta_mayorista ?? prod?.precio_mayorista_usd ?? prod?.precio_may_usd ?? 0);
-    if (pMay > 0) return pMay;
-  }
-  if (base > 0) return base;
+  const camposPorEscala = {
+    distribuidor: [
+      'precio_venta_distribuidora',
+      'precio_distribuidor',
+      'precio_distribuidor_usd',
+      'precio_dist_usd',
+      'precio_distribuidora_usd'
+    ],
+    mayorista: [
+      'precio_venta_mayorista',
+      'precio_mayorista',
+      'precio_mayorista_usd',
+      'precio_may_usd'
+    ],
+    normal: [
+      'precio_venta_normal',
+      'precio_normal',
+      'precio_usd',
+      'precio_normal_usd',
+      'precio_venta_usd',
+      'precio_bulto',
+      'precio_fardo',
+      'precio_caja',
+      'precio'
+    ]
+  };
 
-  const costo = Number(prod?.precio_compra ?? prod?.costo_usd ?? prod?.costo ?? 0);
-  return costo > 0 ? costo : 0;
+  const escalasOrdenadas =
+    tipo === 'distribuidor'
+      ? [camposPorEscala.distribuidor, camposPorEscala.mayorista, camposPorEscala.normal]
+      : tipo === 'mayorista'
+        ? [camposPorEscala.mayorista, camposPorEscala.normal]
+        : [camposPorEscala.normal];
+
+  for (const lista of escalasOrdenadas) {
+    const hallado = _buscarPrimerPrecioPositivoPf(prod, lista);
+    if (hallado) return hallado.valor;
+  }
+
+  const camposUnitarios = ['precio_unidad', 'precio_unitario', 'precio_detal', 'precio_unitario_usd'];
+  const halladoUnit = _buscarPrimerPrecioPositivoPf(prod, camposUnitarios);
+  if (halladoUnit) {
+    return factor > 1 ? Number((halladoUnit.valor * factor).toFixed(4)) : halladoUnit.valor;
+  }
+
+  const camposCosto = ['precio_compra', 'costo_usd', 'costo', 'precio_costo'];
+  const halladoCosto = _buscarPrimerPrecioPositivoPf(prod, camposCosto);
+  if (halladoCosto) return halladoCosto.valor;
+
+  return 0;
 }
 
 function _precioPorModoVentaPf(prod, tipoCliente, modoVenta) {
@@ -317,7 +384,7 @@ function _campoStockProductoPf(prod) {
     'stock_inicial'
   ];
   for (const c of campos) {
-    if (prod[c] !== undefined && prod[c] !== null && prod[c] !== '' && !Number.isNaN(Number(prod[c]))) {
+    if (prod[c] !== undefined && prod[c] !== null && prod[c] !== '' && !Number.isNaN(_parsearNumeroPf(prod[c], NaN))) {
       return c;
     }
   }
@@ -326,7 +393,7 @@ function _campoStockProductoPf(prod) {
 
 function _stockProductoPf(prod) {
   const campo = _campoStockProductoPf(prod);
-  return Number(prod?.[campo] ?? 0);
+  return _parsearNumeroPf(prod?.[campo], 0);
 }
 
 function _loteFefoProductoPf(prod) {
@@ -374,8 +441,8 @@ function _casillerosPorUnidadDeObjetoPf(obj) {
 
   for (const campo of camposFactor) {
     const raw = obj[campo];
-    if (raw !== undefined && raw !== null && raw !== '' && !Number.isNaN(Number(raw))) {
-      const num = Number(raw);
+    if (raw !== undefined && raw !== null && raw !== '') {
+      const num = _parsearNumeroPf(raw, 0);
       if (num > 0) return num;
     }
   }
@@ -383,7 +450,7 @@ function _casillerosPorUnidadDeObjetoPf(obj) {
   const casId = _casilleroIdDeObjetoPf(obj);
   if (casId !== null) {
     const infoCas = _pfMapaCasilleros[String(casId)];
-    const factorTabla = Number(infoCas?.casilleros_por_unidad ?? infoCas?.factor ?? 1);
+    const factorTabla = _parsearNumeroPf(infoCas?.casilleros_por_unidad ?? infoCas?.factor ?? 1, 1);
     return factorTabla > 0 ? factorTabla : 1;
   }
 
@@ -410,14 +477,14 @@ function _casillerosPorUnidadDeObjetoPf(obj) {
 }
 
 function _unidadesRealesItemPf(it) {
-  const cant = Math.max(0, Number(it?.cantidad || 0));
+  const cant = Math.max(0, _parsearNumeroPf(it?.cantidad, 0));
   if (cant <= 0) return 0;
-  if (it?.unidades_totales !== undefined && it?.unidades_totales !== null && !Number.isNaN(Number(it.unidades_totales))) {
-    return Math.max(0, Number(it.unidades_totales));
+  if (it?.unidades_totales !== undefined && it?.unidades_totales !== null && it?.unidades_totales !== '') {
+    return Math.max(0, _parsearNumeroPf(it.unidades_totales, 0));
   }
   const modo = it?.modo_venta === 'unidad' ? 'unidad' : 'bulto';
   const prod = (_pfCatalogoProductos || []).find(p => String(p.id) === String(it?.producto_id));
-  const factor = Math.max(1, Number(it?.unidades_por_empaque || _unidadesPorEmpaqueProductoPf(prod) || 1));
+  const factor = Math.max(1, _parsearNumeroPf(it?.unidades_por_empaque || _unidadesPorEmpaqueProductoPf(prod) || 1, 1));
   return modo === 'bulto' ? cant * factor : cant;
 }
 
@@ -430,10 +497,9 @@ function _calcularCasillerosItemPf(it) {
   if (
     it?.casilleros_total !== undefined &&
     it?.casilleros_total !== null &&
-    it?.casilleros_total !== '' &&
-    !Number.isNaN(Number(it.casilleros_total))
+    it?.casilleros_total !== ''
   ) {
-    return Math.max(0, Math.round(Number(it.casilleros_total)));
+    return Math.max(0, Math.round(_parsearNumeroPf(it.casilleros_total, 0)));
   }
 
   const factorItem = _casillerosPorUnidadDeObjetoPf(it);
@@ -481,8 +547,9 @@ function _obtenerCasillerosPendientesClientePf(ped) {
 
   for (const campo of camposCliente) {
     const val = cli[campo];
-    if (val !== undefined && val !== null && val !== '' && !Number.isNaN(Number(val))) {
-      return Math.max(0, parseInt(val, 10) || 0);
+    if (val !== undefined && val !== null && val !== '') {
+      const n = parseInt(_parsearNumeroPf(val, 0), 10);
+      if (!Number.isNaN(n)) return Math.max(0, n);
     }
   }
 
@@ -1159,10 +1226,27 @@ function irACrearClienteDesdePedidoPf() {
   }
 }
 
+function _recalcularPreciosItemsPedidoActualPf() {
+  const tipoCli = _pfClienteActual?.tipo_cliente || _pfClienteActual?.lista_precio || 'normal';
+  for (const it of _pfItemsPedido) {
+    const prod = _pfCatalogoProductos.find(p => String(p.id) === String(it.producto_id));
+    if (!prod) continue;
+    const modo = it.modo_venta === 'unidad' ? 'unidad' : 'bulto';
+    const factor = _unidadesPorEmpaqueProductoPf(prod);
+    const precioUnit = _precioPorModoVentaPf(prod, tipoCli, modo);
+    const cant = _parsearNumeroPf(it.cantidad, 0);
+    it.unidades_por_empaque = factor;
+    it.unidades_totales = modo === 'bulto' ? cant * factor : cant;
+    it.precio_unitario_usd = precioUnit;
+    it.subtotal_usd = Number((cant * precioUnit).toFixed(4));
+  }
+}
+
 function seleccionarClientePosPf() {
   const sel = document.getElementById('pf-pos-cliente');
   const idVal = sel?.value || '';
   _pfClienteActual = _pfCatalogoClientes.find(c => String(c.id) === String(idVal)) || null;
+  _recalcularPreciosItemsPedidoActualPf();
   renderizarResumenClientePosPf();
   renderizarCatalogoProductosPosPf();
   renderizarCajaSeleccionadoPosPf();
@@ -1178,7 +1262,7 @@ function renderizarResumenClientePosPf() {
   }
 
   const escala = _etiquetaEscalaPf(_pfClienteActual.tipo_cliente || _pfClienteActual.lista_precio || 'normal');
-  const deudaUsd = Number(_pfClienteActual.saldo_pendiente_usd ?? _pfClienteActual.deuda_usd ?? 0);
+  const deudaUsd = _parsearNumeroPf(_pfClienteActual.saldo_pendiente_usd ?? _pfClienteActual.deuda_usd, 0);
   const envasesCalle = _obtenerCasillerosPendientesClientePf({ cliente_id: _pfClienteActual.id });
   const cond = document.getElementById('pf-pos-condicion')?.value || 'Crédito';
 
@@ -1355,9 +1439,9 @@ function agregarProductoSeleccionadoAlPedidoPf() {
   );
 
   if (existente) {
-    existente.cantidad = Number(existente.cantidad || 0) + cant;
+    existente.cantidad = _parsearNumeroPf(existente.cantidad, 0) + cant;
     existente.unidades_por_empaque = factor;
-    existente.unidades_totales = Number(existente.unidades_totales || 0) + unidadesTotales;
+    existente.unidades_totales = _parsearNumeroPf(existente.unidades_totales, 0) + unidadesTotales;
     existente.precio_unitario_usd = precioUnit;
     existente.subtotal_usd = Number((existente.cantidad * precioUnit).toFixed(4));
   } else {
@@ -1393,10 +1477,10 @@ function renderizarItemsPedidoPosPf() {
     tbody.innerHTML = '<tr><td colspan="6">Aún no hay productos añadidos al pedido.</td></tr>';
   } else {
     tbody.innerHTML = _pfItemsPedido.map((it, idx) => {
-      const cant = Number(it.cantidad || 0);
-      const precio = Number(it.precio_unitario_usd || 0);
+      const cant = _parsearNumeroPf(it.cantidad, 0);
+      const precio = _parsearNumeroPf(it.precio_unitario_usd, 0);
       const sub = Number((cant * precio).toFixed(4));
-      const factor = Math.max(1, Number(it.unidades_por_empaque || 1));
+      const factor = Math.max(1, _parsearNumeroPf(it.unidades_por_empaque, 1));
       const modo = it.modo_venta === 'unidad' ? 'unidad' : 'bulto';
       const undReales = _unidadesRealesItemPf(it);
       const etqTipo = factor > 1
@@ -1416,7 +1500,7 @@ function renderizarItemsPedidoPosPf() {
     }).join('');
   }
 
-  const totalUsd = _pfItemsPedido.reduce((acc, it) => acc + Number(it.cantidad || 0) * Number(it.precio_unitario_usd || 0), 0);
+  const totalUsd = _pfItemsPedido.reduce((acc, it) => acc + _parsearNumeroPf(it.cantidad, 0) * _parsearNumeroPf(it.precio_unitario_usd, 0), 0);
   const tasa = _obtenerTasaActivaPf();
   const totalBs = totalUsd * tasa;
   if (totalEl) totalEl.textContent = `${_usdPf(totalUsd)} · ${_bsPf(totalBs, 4)}`;
@@ -1443,7 +1527,7 @@ async function enviarPedidoPosAFacturacion() {
   }
 
   const totalUsd = Number(
-    _pfItemsPedido.reduce((acc, it) => acc + Number(it.cantidad || 0) * Number(it.precio_unitario_usd || 0), 0).toFixed(4)
+    _pfItemsPedido.reduce((acc, it) => acc + _parsearNumeroPf(it.cantidad, 0) * _parsearNumeroPf(it.precio_unitario_usd, 0), 0).toFixed(4)
   );
   const tasa = _obtenerTasaActivaPf();
   const totalBs = Number((totalUsd * tasa).toFixed(4));
@@ -1569,7 +1653,7 @@ function renderizarTablaPedidosPf() {
 
   for (const p of filtrados) {
     const e = String(p.estado || 'pendiente_facturacion').toLowerCase();
-    const m = Number(p.total_usd || 0);
+    const m = _parsearNumeroPf(p.total_usd, 0);
     if (e === 'pendiente_facturacion' || e === 'pendiente') {
       pendCnt++;
       pendMonto += m;
@@ -1600,8 +1684,8 @@ function renderizarTablaPedidosPf() {
     const nro = p.numero_pedido || `PED-${p.id}`;
     const vend = p.vendedor || p.creado_por || '—';
     const lista = _etiquetaEscalaPf(p.lista_precio || 'normal');
-    const totalUsd = Number(p.total_usd || 0);
-    const totalBs = Number(p.total_bs || 0);
+    const totalUsd = _parsearNumeroPf(p.total_usd, 0);
+    const totalBs = _parsearNumeroPf(p.total_bs, 0);
 
     return `
       <tr>
@@ -1660,8 +1744,8 @@ function renderizarColaFacturacionPf() {
     const nro = p.numero_pedido || `PED-${p.id}`;
     const vend = p.vendedor || p.creado_por || '—';
     const lista = _etiquetaEscalaPf(p.lista_precio || 'normal');
-    const totalUsd = Number(p.total_usd || 0);
-    const totalBs = Number(p.total_bs || 0);
+    const totalUsd = _parsearNumeroPf(p.total_usd, 0);
+    const totalBs = _parsearNumeroPf(p.total_bs, 0);
 
     return `
       <tr>
@@ -1750,8 +1834,8 @@ function renderizarTablaFacturasPf() {
     const est = String(f.estado || 'emitida').toLowerCase();
     if (est !== 'anulada') {
       emitidasCnt++;
-      totalUsd += Number(f.total_usd || 0);
-      totalBs += Number(f.total_bs || 0);
+      totalUsd += _parsearNumeroPf(f.total_usd, 0);
+      totalBs += _parsearNumeroPf(f.total_bs, 0);
     }
   }
 
@@ -1780,8 +1864,8 @@ function renderizarTablaFacturasPf() {
         <td>${_escaparPf(pedRef)}</td>
         <td><strong>${_escaparPf(fac.cliente_nombre || 'Cliente')}</strong></td>
         <td>${_escaparPf(aprobadoPor)}</td>
-        <td style="text-align:right;"><strong>${_usdPf(fac.total_usd || 0)}</strong></td>
-        <td style="text-align:right;">${_bsPf(fac.total_bs || 0, 2)}</td>
+        <td style="text-align:right;"><strong>${_usdPf(_parsearNumeroPf(fac.total_usd, 0))}</strong></td>
+        <td style="text-align:right;">${_bsPf(_parsearNumeroPf(fac.total_bs, 0), 2)}</td>
         <td>${_badgeEstadoFacturaPf(fac.estado)}</td>
         <td>
           <button type="button" class="btn-accion-admin btn-editar-usr pf-btn-sm" onclick="verDetalleFacturaPf('${idJs}')">Ver</button>
@@ -1814,9 +1898,9 @@ function abrirModalEvaluarPedidoPf(pedidoId) {
 
   const tbody = document.getElementById('pf-eval-items-tbody');
   tbody.innerHTML = _pfItemsEdicionFacturacion.map(it => {
-    const cant = Number(it.cantidad || 0);
+    const cant = _parsearNumeroPf(it.cantidad, 0);
     const undReales = _unidadesRealesItemPf(it);
-    const pUnit = Number(it.precio_unitario_usd || 0);
+    const pUnit = _parsearNumeroPf(it.precio_unitario_usd, 0);
     const sub = Number((cant * pUnit).toFixed(4));
     const cas = _calcularCasillerosItemPf(it);
     const modoLbl = it.modo_venta === 'unidad' ? 'Unidad' : 'Bulto';
@@ -1832,7 +1916,7 @@ function abrirModalEvaluarPedidoPf(pedidoId) {
     `;
   }).join('');
 
-  const totalUsd = _pfItemsEdicionFacturacion.reduce((a, it) => a + Number(it.cantidad || 0) * Number(it.precio_unitario_usd || 0), 0);
+  const totalUsd = _pfItemsEdicionFacturacion.reduce((a, it) => a + _parsearNumeroPf(it.cantidad, 0) * _parsearNumeroPf(it.precio_unitario_usd, 0), 0);
   const tasa = _obtenerTasaActivaPf();
   const totalBs = totalUsd * tasa;
 
@@ -1906,7 +1990,7 @@ async function aprobarYFacturarPedidoPf() {
   const ped = _pfPedidoEditandoFacturacion;
   const items = _pfItemsEdicionFacturacion;
   const totalUsd = Number(
-    items.reduce((a, it) => a + Number(it.cantidad || 0) * Number(it.precio_unitario_usd || 0), 0).toFixed(4)
+    items.reduce((a, it) => a + _parsearNumeroPf(it.cantidad, 0) * _parsearNumeroPf(it.precio_unitario_usd, 0), 0).toFixed(4)
   );
   const tasa = _obtenerTasaActivaPf();
   const totalBs = Number((totalUsd * tasa).toFixed(4));
@@ -1987,10 +2071,10 @@ function verDetalleFacturaPf(facturaId) {
       </thead>
       <tbody>
         ${items.map(it => {
-          const c = Number(it.cantidad || 0);
+          const c = _parsearNumeroPf(it.cantidad, 0);
           const undR = _unidadesRealesItemPf(it);
-          const u = Number(it.precio_unitario_usd || 0);
-          const s = Number(it.subtotal_usd ?? c * u);
+          const u = _parsearNumeroPf(it.precio_unitario_usd, 0);
+          const s = _parsearNumeroPf(it.subtotal_usd ?? c * u, 0);
           const modoLbl = it.modo_venta === 'unidad' ? 'Unidad' : 'Bulto';
           return `
             <tr>
@@ -2006,7 +2090,7 @@ function verDetalleFacturaPf(facturaId) {
     </table>
     <div class="pf-totales-box">
       <span><strong>Aprobado por:</strong> ${_escaparPf(fac.aprobado_por || fac.creado_por || '—')}</span>
-      <span><strong>Total:</strong> ${_usdPf(fac.total_usd || 0)} · ${_bsPf(fac.total_bs || 0, 2)}</span>
+      <span><strong>Total:</strong> ${_usdPf(_parsearNumeroPf(fac.total_usd, 0))} · ${_bsPf(_parsearNumeroPf(fac.total_bs, 0), 2)}</span>
     </div>
   `;
 
