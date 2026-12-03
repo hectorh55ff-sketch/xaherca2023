@@ -1,218 +1,922 @@
 const ConsolidacionModule = {
-  render(container) {
-    const sinConsolidar = AppState.facturas.filter(f => !f.consolidacion_id);
-    const cliMap = Object.fromEntries(AppState.clientes.map(c => [c.id, c]));
-    const prodMap = Object.fromEntries(AppState.productos.map(p => [p.id, p]));
+  selectedFacturaIds: new Set(),
+  filterTexto: "",
+  filterEstado: "",
+  lastConsolidacionDraft: null,
 
-    // Recomendaciones operativas automáticas
-    const recomendaciones = [];
-    if (sinConsolidar.length >= 3) {
-      recomendaciones.push(`Tienes ${sinConsolidar.length} facturas listas sin camión asignado: agrupa las de misma zona/ruta para reducir kilómetros en vacío.`);
-    }
-    const sinCasilleros = AppState.tiposCasillero.filter(t => ProductosModule.getCasilleroBalance(t.id).disponible <= 10);
-    if (sinCasilleros.length) {
-      recomendaciones.push(`Revisa disponibilidad de envases antes de despachar: ${sinCasilleros.map(x => x.nombre).join(", ")} tienen baja disponibilidad.`);
-    }
-    if (!recomendaciones.length) {
-      recomendaciones.push("Carga bajo control: verifica que los casilleros cargados coincidan con los envases vacíos retirados en ruta.");
+  getClienteById(cliId) {
+    return (AppState.clientes || []).find(c => Number(c.id) === Number(cliId)) || null;
+  },
+
+  getProductoById(prodId) {
+    return (AppState.productos || []).find(p => Number(p.id) === Number(prodId)) || null;
+  },
+
+  getDetallesFactura(facturaId) {
+    const detList =
+      AppState.facturasDetalle ||
+      AppState.facturaDetalle ||
+      AppState.detalleFacturas ||
+      AppState.facturas_detalle ||
+      [];
+    return detList.filter(d => Number(d.factura_id) === Number(facturaId));
+  },
+
+  getFacturasDisponibles() {
+    const facturas = AppState.facturas || [];
+    const consolidaciones = AppState.consolidaciones || AppState.cargasConsolidadas || [];
+
+    const idsYaConsolidados = new Set();
+    consolidaciones.forEach(cons => {
+      const est = String(cons.estado || "").toUpperCase();
+      if (est === "ANULADA" || est === "CANCELADA") return;
+      if (Array.isArray(cons.facturas_ids)) {
+        cons.facturas_ids.forEach(id => idsYaConsolidados.add(Number(id)));
+      }
+    });
+
+    return facturas.filter(f => {
+      const est = String(f.estado || "EMITIDA").toUpperCase();
+      if (est === "ANULADA" || est === "CONSOLIDADA" || est === "DESPACHADA") return false;
+      if (f.consolidacion_id || f.carga_id) return false;
+      if (idsYaConsolidados.has(Number(f.id))) return false;
+      return true;
+    });
+  },
+
+  formatHoraConsolidacion(cons = {}) {
+    const raw =
+      cons.hora_consolidacion ||
+      cons.creado_en ||
+      cons.created_at ||
+      cons.fecha_consolidacion ||
+      cons.fecha ||
+      new Date().toISOString();
+
+    const dt = new Date(raw);
+    if (Number.isNaN(dt.getTime())) {
+      return new Date().toLocaleString("es-VE", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit"
+      });
     }
 
-    container.innerHTML = `
-      <div class="alert-box alert-info">
-        <strong>Recomendaciones de Despacho:</strong>
-        <ul style="margin-left:18px; margin-top:6px;">
-          ${recomendaciones.map(r => `<li>${escapeHtml(r)}</li>`).join("")}
+    return dt.toLocaleString("es-VE", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit"
+    });
+  },
+
+  buildConsolidacionSummary(cons = {}) {
+    const facturasAll = AppState.facturas || [];
+    const consId = cons.id;
+    const consNum =
+      cons.numero_consolidacion ||
+      cons.codigo ||
+      cons.numero ||
+      `CONS-${consId || Date.now().toString().slice(-6)}`;
+
+    let facturasCons = [];
+    if (Array.isArray(cons.facturas_ids) && cons.facturas_ids.length) {
+      const idSet = new Set(cons.facturas_ids.map(Number));
+      facturasCons = facturasAll.filter(f => idSet.has(Number(f.id)));
+    } else if (Array.isArray(cons.facturas) && cons.facturas.length) {
+      facturasCons = cons.facturas;
+    } else if (consId != null) {
+      facturasCons = facturasAll.filter(
+        f => Number(f.consolidacion_id) === Number(consId) || Number(f.carga_id) === Number(consId)
+      );
+    }
+
+    if (!facturasCons.length && Array.isArray(cons._facturasSnapshot)) {
+      facturasCons = cons._facturasSnapshot;
+    }
+
+    const clienteIds = new Set();
+    const clienteNombres = new Set();
+    const skuMap = new Map();
+    let totalUsd = 0;
+
+    facturasCons.forEach(fac => {
+      const cli = this.getClienteById(fac.cliente_id) || {};
+      const cliNombre = cli.razon_social || cli.nombre || fac.cliente_nombre || "Cliente";
+
+      if (fac.cliente_id != null) clienteIds.add(String(fac.cliente_id));
+      else clienteNombres.add(cliNombre);
+
+      totalUsd += Number(fac.total_usd ?? fac.total ?? 0);
+
+      const items =
+        (Array.isArray(fac.detalles) && fac.detalles.length ? fac.detalles : null) ||
+        this.getDetallesFactura(fac.id);
+
+      items.forEach(item => {
+        const prod = this.getProductoById(item.producto_id) || {};
+        const upe = Math.max(1, Number(item.unidades_por_empaque || prod.unidades_por_empaque || 1));
+        const undTotales =
+          item.unidades_totales !== undefined && item.unidades_totales !== null
+            ? Number(item.unidades_totales)
+            : Number(item.cantidad || 0) * (String(item.modo_venta || "").toUpperCase() === "UNIDAD" ? 1 : upe);
+
+        const llevaCas = Boolean(prod.lleva_casillero ?? item.lleva_casillero);
+        const casItem = llevaCas ? Math.ceil(Math.max(0, undTotales) / upe) : 0;
+
+        const key = String(item.producto_id ?? item.sku ?? prod.sku ?? prod.nombre ?? Math.random());
+        const prev = skuMap.get(key) || {
+          sku: prod.sku || item.sku || "SKU",
+          nombre: prod.nombre || item.nombre || "Producto",
+          presentacion: prod.presentacion || item.presentacion || "empaque",
+          upe,
+          unidadesTotal: 0,
+          casillerosTotal: 0,
+          llevaCasillero: llevaCas
+        };
+
+        prev.unidadesTotal += Math.max(0, undTotales);
+        prev.casillerosTotal += casItem;
+        skuMap.set(key, prev);
+      });
+    });
+
+    if (!skuMap.size && Array.isArray(cons.items_consolidados)) {
+      cons.items_consolidados.forEach((it, idx) => {
+        const prod = this.getProductoById(it.producto_id) || {};
+        const upe = Math.max(1, Number(it.unidades_por_empaque || prod.unidades_por_empaque || 1));
+        const undTot = Number(it.unidades_totales ?? it.cantidad_unidades ?? 0);
+        const llevaCas = Boolean(prod.lleva_casillero ?? it.lleva_casillero);
+        skuMap.set(String(it.producto_id || idx), {
+          sku: it.sku || prod.sku || "SKU",
+          nombre: it.nombre || prod.nombre || "Producto",
+          presentacion: it.presentacion || prod.presentacion || "empaque",
+          upe,
+          unidadesTotal: undTot,
+          casillerosTotal: Number(it.casilleros ?? (llevaCas ? Math.ceil(undTot / upe) : 0)),
+          llevaCasillero: llevaCas
+        });
+      });
+    }
+
+    const skusList = Array.from(skuMap.values());
+    const totalClientes = Math.max(
+      Number(cons.total_clientes || 0),
+      clienteIds.size + clienteNombres.size
+    );
+    const totalSkus = skusList.length;
+    const totalUnidades = skusList.reduce((acc, s) => acc + Number(s.unidadesTotal || 0), 0);
+    const totalCasilleros = skusList.reduce((acc, s) => acc + Number(s.casillerosTotal || 0), 0);
+
+    return {
+      numero: consNum,
+      vehiculo: cons.vehiculo || cons.camion || cons.vehiculo_camion || "No especificado",
+      chofer: cons.chofer || cons.conductor || "No especificado",
+      ruta: cons.zona || cons.ruta || cons.zona_ruta || "General",
+      estado: String(cons.estado || "CONSOLIDADA").toUpperCase(),
+      fechaHora: this.formatHoraConsolidacion(cons),
+      tasa: Number(cons.tasa_cambio ?? AppState.tasaActual ?? 1),
+      facturasCons,
+      totalFacturas: facturasCons.length,
+      totalClientes,
+      totalSkus,
+      totalUnidades,
+      totalCasilleros,
+      totalUsd,
+      skusList
+    };
+  },
+
+  renderRecomendacionesHtml() {
+    const productos = AppState.productos || [];
+    const alertas = [];
+
+    productos.forEach(p => {
+      if (p.activo === false) return;
+      if (!p.lleva_casillero) return;
+      const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+      const stockUnd = Number(p.stock_unidades || 0);
+      const casDisp = Math.floor(stockUnd / upe);
+      if (casDisp <= 10) {
+        alertas.push(`${escapeHtml(p.nombre)} tienen baja disponibilidad.`);
+      }
+    });
+
+    if (!alertas.length) return "";
+
+    return `
+      <div class="card" style="background:#f0f9ff; border:1px solid #bae6fd; margin-bottom:16px;">
+        <div style="font-size:0.86rem; font-weight:700; color:#0c4a6e; margin-bottom:6px;">Recomendaciones de Despacho:</div>
+        <ul style="margin:0; padding-left:18px; color:#0369a1; font-size:0.82rem;">
+          ${alertas.map(a => `<li style="margin-bottom:3px;">Revisa disponibilidad de envases antes de despachar: ${a}</li>`).join("")}
         </ul>
       </div>
+    `;
+  },
 
-      <div class="card">
-        <div class="card-header">
-          <h3>Consolidar Facturas en Camión</h3>
+  renderFacturasSeleccionTableHtml() {
+    const disponibles = this.getFacturasDisponibles();
+
+    if (!disponibles.length) {
+      return `
+        <div id="cons-facturas-wrap" style="border:1px solid #e2e8f0; border-radius:8px; padding:16px; text-align:center; color:#64748b; font-size:0.84rem; margin-bottom:14px;">
+          No hay facturas pendientes por consolidar en este momento.
         </div>
+      `;
+    }
+
+    return `
+      <div id="cons-facturas-wrap" class="table-responsive" style="margin-bottom:14px;">
+        <table style="margin:0;">
+          <thead>
+            <tr>
+              <th style="width:46px; text-align:center;">SEL.</th>
+              <th>FACTURA</th>
+              <th>CLIENTE</th>
+              <th>ZONA</th>
+              <th style="text-align:right;">TOTAL $</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${disponibles.map(fac => {
+              const cli = this.getClienteById(fac.cliente_id) || {};
+              const cliNombre = cli.razon_social || cli.nombre || fac.cliente_nombre || "Cliente";
+              const zona = fac.zona || cli.zona || "-";
+              const totalUsd = Number(fac.total_usd ?? fac.total ?? 0);
+              const checked = this.selectedFacturaIds.has(Number(fac.id)) ? "checked" : "";
+
+              return `
+                <tr>
+                  <td style="text-align:center;">
+                    <input
+                      type="checkbox"
+                      ${checked}
+                      onchange="ConsolidacionModule.toggleFacturaSelection(${fac.id}, this.checked)"
+                      style="width:15px; height:15px; cursor:pointer;"
+                    />
+                  </td>
+                  <td><strong>${escapeHtml(fac.numero_factura || fac.numero_documento || fac.numero || fac.id)}</strong></td>
+                  <td>${escapeHtml(cliNombre)}</td>
+                  <td>${escapeHtml(zona)}</td>
+                  <td style="text-align:right; font-weight:700;">${fmtUSD(totalUsd)}</td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  },
+
+  renderCargasConsolidadasListHtml() {
+    const listAll = AppState.consolidaciones || AppState.cargasConsolidadas || [];
+    const q = (this.filterTexto || "").trim().toLowerCase();
+    const estFilter = (this.filterEstado || "").trim().toUpperCase();
+
+    const filtradas = listAll.filter(cons => {
+      const est = String(cons.estado || "CONSOLIDADA").toUpperCase();
+      if (estFilter && est !== estFilter) return false;
+      if (q) {
+        const veh = String(cons.vehiculo || cons.camion || cons.vehiculo_camion || "").toLowerCase();
+        const cho = String(cons.chofer || cons.conductor || "").toLowerCase();
+        const num = String(cons.numero_consolidacion || cons.codigo || cons.id || "").toLowerCase();
+        const rut = String(cons.zona || cons.ruta || "").toLowerCase();
+        if (!veh.includes(q) && !cho.includes(q) && !num.includes(q) && !rut.includes(q)) return false;
+      }
+      return true;
+    });
+
+    if (!filtradas.length) {
+      return `
+        <div id="cons-lista-cards" style="text-align:center; padding:20px; color:#64748b; background:#f8fafc; border-radius:8px; border:1px dashed #cbd5e1; font-size:0.84rem;">
+          No hay cargas consolidadas que coincidan con el filtro.
+        </div>
+      `;
+    }
+
+    return `
+      <div id="cons-lista-cards" style="display:flex; flex-direction:column; gap:14px;">
+        ${filtradas.map(cons => {
+          const summary = this.buildConsolidacionSummary(cons);
+          const estado = summary.estado;
+          const badgeStyle =
+            estado === "DESPACHADA"
+              ? "background:#dcfce7; color:#15803d; border:1px solid #86efac;"
+              : estado === "ANULADA"
+              ? "background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5;"
+              : "background:#fef3c7; color:#92400e; border:1px solid #fcd34d;";
+
+          const facturasLabels = summary.facturasCons.length
+            ? summary.facturasCons.map(f => {
+                const c = this.getClienteById(f.cliente_id) || {};
+                const nomC = c.razon_social || c.nombre || f.cliente_nombre || "Cliente";
+                return `${escapeHtml(f.numero_factura || f.numero_documento || f.id)} (${escapeHtml(nomC)})`;
+              }).join(", ")
+            : `${summary.totalFacturas} factura(s)`;
+
+          const skuRows = summary.skusList.length
+            ? summary.skusList.map(s => {
+                const empaques = (s.unidadesTotal / s.upe).toFixed(2);
+                return `
+                  <tr>
+                    <td><strong>${escapeHtml(s.sku)}</strong> — ${escapeHtml(s.nombre)}</td>
+                    <td style="font-weight:700;">${s.unidadesTotal} und <span class="muted" style="font-weight:400;">(${empaques} ${escapeHtml(s.presentacion)})</span></td>
+                    <td>${s.llevaCasillero ? `${s.casillerosTotal} casilleros` : "-"}</td>
+                  </tr>
+                `;
+              }).join("")
+            : `<tr><td colspan="3" class="muted" style="text-align:center;">Sin SKUs registrados</td></tr>`;
+
+          return `
+            <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:14px 16px; box-shadow:0 1px 2px rgba(15,23,42,0.04);">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:8px;">
+                <div>
+                  <div style="font-size:0.95rem; font-weight:800; color:#0f172a;">
+                    ${escapeHtml(summary.numero)} — ${escapeHtml(summary.vehiculo)} <span style="font-weight:500; color:#64748b;">|</span> Chofer: <strong>${escapeHtml(summary.chofer)}</strong>
+                  </div>
+                  <div style="font-size:0.76rem; color:#64748b; margin-top:2px;">
+                    Ruta/Zona: <strong>${escapeHtml(summary.ruta)}</strong> · Consolidada: <strong>${escapeHtml(summary.fechaHora)}</strong> · SKUs: <strong>${summary.totalSkus}</strong>
+                  </div>
+                </div>
+
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <span style="background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:3px 9px; border-radius:6px; font-size:0.74rem; font-weight:700;">
+                    Clientes a despachar: ${summary.totalClientes}
+                  </span>
+                  <span style="${badgeStyle} padding:3px 9px; border-radius:6px; font-size:0.74rem; font-weight:700;">
+                    ${escapeHtml(estado)}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    onclick="ConsolidacionModule.imprimirConsolidacion(${cons.id})"
+                    style="font-weight:600;"
+                  >🖨️ Imprimir Reporte</button>
+                  ${estado !== "DESPACHADA" && estado !== "ANULADA"
+                    ? `<button type="button" class="btn btn-primary btn-sm" onclick="ConsolidacionModule.marcarDespachada(${cons.id})">Marcar Despachada</button>`
+                    : ""}
+                </div>
+              </div>
+
+              <div style="font-size:0.78rem; color:#334155; margin-bottom:10px;">
+                <strong>Facturas incluidas:</strong> ${facturasLabels}
+              </div>
+
+              <div class="table-responsive">
+                <table style="margin:0;">
+                  <thead>
+                    <tr>
+                      <th>SKU A DESPACHAR</th>
+                      <th>CANTIDAD TOTAL</th>
+                      <th>CASILLEROS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${skuRows}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `;
+  },
+
+  render(container) {
+    container.innerHTML = `
+      ${this.renderRecomendacionesHtml()}
+
+      <div class="card" style="margin-bottom:18px;">
+        <div class="card-header">
+          <h3 style="margin:0;">Consolidar Facturas en Camión</h3>
+        </div>
+
         <form id="form-consolidacion">
-          <div class="grid-3">
-            <div class="form-group">
+          <div class="grid-3" style="margin-bottom:14px;">
+            <div class="form-group" style="margin-bottom:0;">
               <label>Vehículo / Camión (Placa y Modelo)</label>
               <input type="text" id="cons-vehiculo" placeholder="Ej: Ford Cargo 815 - ABC123" required />
             </div>
-            <div class="form-group">
+
+            <div class="form-group" style="margin-bottom:0;">
               <label>Chofer</label>
               <input type="text" id="cons-chofer" placeholder="Nombre del chofer" required />
             </div>
-            <div class="form-group">
+
+            <div class="form-group" style="margin-bottom:0;">
               <label>Zona / Ruta</label>
               <input type="text" id="cons-zona" placeholder="Ej: Zona Sur / Oeste" />
             </div>
           </div>
 
-          <div class="form-group">
-            <label>Seleccionar Facturas a Consolidar</label>
-            <div class="table-responsive" style="max-height:240px;">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Sel.</th>
-                    <th>Factura</th>
-                    <th>Cliente</th>
-                    <th>Zona</th>
-                    <th>Total $</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${sinConsolidar.length ? sinConsolidar.map(f => {
-                    const cli = cliMap[f.cliente_id] || {};
-                    return `
-                      <tr>
-                        <td><input type="checkbox" class="cons-fac-chk" value="${f.id}" /></td>
-                        <td><strong>${escapeHtml(f.numero_factura)}</strong></td>
-                        <td>${escapeHtml(cli.razon_social || "-")}</td>
-                        <td>${escapeHtml(cli.zona_ruta || "-")}</td>
-                        <td>${fmtUSD(f.total_usd)}</td>
-                      </tr>
-                    `;
-                  }).join("") : `<tr><td colspan="5" class="text-center muted">No hay facturas pendientes de consolidar.</td></tr>`}
-                </tbody>
-              </table>
-            </div>
+          <div style="font-size:0.8rem; font-weight:700; color:#334155; margin-bottom:8px;">
+            Seleccionar Facturas a Consolidar
           </div>
 
-          <button type="submit" class="btn btn-primary">Generar Consolidación de Carga</button>
+          ${this.renderFacturasSeleccionTableHtml()}
+
+          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            <button type="submit" id="btn-generar-consolidacion" class="btn btn-primary" style="font-weight:700;">
+              Generar Consolidación de Carga
+            </button>
+          </div>
         </form>
       </div>
 
-      <!-- CONSOLIDACIONES CREADAS Y MANIFIESTO POR CLIENTE / SKU -->
       <div class="card">
         <div class="card-header">
-          <h3>Cargas Consolidadas (Total Clientes y Total SKUs)</h3>
+          <h3 style="margin:0;">Cargas Consolidadas (Total Clientes y Total SKUs)</h3>
         </div>
+
         <div class="grid-2" style="margin-bottom:14px;">
-          <div class="form-group">
+          <div class="form-group" style="margin-bottom:0;">
             <label>Filtrar por Chofer o Vehículo</label>
-            <input type="text" id="flt-cons-q" placeholder="Chofer o camión..." />
+            <input
+              type="text"
+              id="flt-cons-texto"
+              value="${escapeHtml(this.filterTexto)}"
+              placeholder="Chofer o camión..."
+            />
           </div>
-          <div class="form-group">
+
+          <div class="form-group" style="margin-bottom:0;">
             <label>Estado</label>
-            <select id="flt-cons-est">
-              <option value="">Todos</option>
-              <option value="ABIERTA">ABIERTA</option>
-              <option value="DESPACHADA">DESPACHADA</option>
+            <select id="flt-cons-estado">
+              <option value="" ${this.filterEstado === "" ? "selected" : ""}>Todos</option>
+              <option value="CONSOLIDADA" ${this.filterEstado === "CONSOLIDADA" ? "selected" : ""}>Consolidada</option>
+              <option value="DESPACHADA" ${this.filterEstado === "DESPACHADA" ? "selected" : ""}>Despachada</option>
+              <option value="ANULADA" ${this.filterEstado === "ANULADA" ? "selected" : ""}>Anulada</option>
             </select>
           </div>
         </div>
 
-        <div id="lista-consolidaciones">
-          ${this.renderConsolidacionesList(AppState.consolidaciones, cliMap, prodMap)}
-        </div>
+        ${this.renderCargasConsolidadasListHtml()}
       </div>
     `;
 
-    this.bindEvents(cliMap, prodMap);
+    this.bindEvents();
   },
 
-  renderConsolidacionesList(list, cliMap, prodMap) {
-    if (!list.length) return `<p class="muted">No hay consolidaciones registradas.</p>`;
-
-    return list.map(c => {
-      const facs = AppState.facturas.filter(f => f.consolidacion_id === c.id);
-      const clientesUnicos = new Set(facs.map(f => f.cliente_id));
-      const totalClientes = clientesUnicos.size;
-
-      const skuTotals = {};
-      facs.forEach(f => {
-        AppState.facturasDetalle.filter(fd => fd.factura_id === f.id).forEach(fd => {
-          if (!skuTotals[fd.producto_id]) {
-            skuTotals[fd.producto_id] = { unidades: 0, casilleros: 0 };
-          }
-          skuTotals[fd.producto_id].unidades += Number(fd.unidades_totales || 0);
-          skuTotals[fd.producto_id].casilleros += Number(fd.cantidad_casilleros || 0);
-        });
-      });
-
-      const skuRows = Object.entries(skuTotals).map(([pid, st]) => {
-        const p = prodMap[pid] || {};
-        const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
-        const emp = (st.unidades / upe).toFixed(2);
-        return `
-          <tr>
-            <td><strong>${escapeHtml(p.sku || "")}</strong> — ${escapeHtml(p.nombre || "Producto")}</td>
-            <td><strong>${st.unidades} und</strong> (${emp} ${escapeHtml(p.presentacion || "emp")})</td>
-            <td>${st.casilleros > 0 ? `${st.casilleros} casilleros` : "-"}</td>
-          </tr>
-        `;
-      }).join("");
-
-      return `
-        <div class="card" style="background:var(--bg-subtle);">
-          <div class="card-header">
-            <div>
-              <strong>${escapeHtml(c.codigo)}</strong> — ${escapeHtml(c.vehiculo)} | Chofer: <strong>${escapeHtml(c.chofer)}</strong>
-            </div>
-            <div>
-              <span class="badge badge-info">Clientes a despachar: ${totalClientes}</span>
-              <span class="badge ${c.estado === "DESPACHADA" ? "badge-success" : "badge-warning"}">${escapeHtml(c.estado)}</span>
-              ${c.estado !== "DESPACHADA" ? `<button class="btn btn-success btn-sm" onclick="ConsolidacionModule.marcarDespachada(${c.id})">Marcar Despachada</button>` : ""}
-            </div>
-          </div>
-          <div style="font-size:0.84rem; margin-bottom:8px;">
-            <strong>Facturas incluidas:</strong> ${facs.map(f => `${f.numero_factura} (${escapeHtml((cliMap[f.cliente_id] || {}).razon_social || "")})`).join(", ") || "Ninguna"}
-          </div>
-          <div class="table-responsive">
-            <table>
-              <thead><tr><th>SKU a Despachar</th><th>Cantidad Total</th><th>Casilleros</th></tr></thead>
-              <tbody>${skuRows || `<tr><td colspan="3" class="text-center muted">Sin SKUs</td></tr>`}</tbody>
-            </table>
-          </div>
-        </div>
-      `;
-    }).join("");
+  toggleFacturaSelection(facturaId, checked) {
+    const idNum = Number(facturaId);
+    if (checked) this.selectedFacturaIds.add(idNum);
+    else this.selectedFacturaIds.delete(idNum);
   },
 
-  bindEvents(cliMap, prodMap) {
-    document.getElementById("form-consolidacion").addEventListener("submit", async (e) => {
+  refreshListaConsolidadas() {
+    const wrap = document.getElementById("cons-lista-cards");
+    if (wrap) wrap.outerHTML = this.renderCargasConsolidadasListHtml();
+  },
+
+  bindEvents() {
+    document.getElementById("form-consolidacion")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (!hasPerm("consolidacion", "crear")) return showToast("Sin permiso para consolidar carga", "error");
-
-      const selectedIds = Array.from(document.querySelectorAll(".cons-fac-chk:checked")).map(x => parseInt(x.value, 10));
-      if (!selectedIds.length) return showToast("Selecciona al menos una factura", "error");
-
-      const codigo = `CONS-${Date.now().toString().slice(-6)}`;
-      const { data: cons, error } = await supabaseClient.from("consolidaciones_carga").insert([{
-        codigo,
-        vehiculo: document.getElementById("cons-vehiculo").value.trim(),
-        chofer: document.getElementById("cons-chofer").value.trim(),
-        zona_referencia: document.getElementById("cons-zona").value.trim(),
-        estado: "ABIERTA",
-        creado_por: AppState.user.nombre
-      }]).select().single();
-
-      if (error) return showToast(error.message, "error");
-
-      for (const fid of selectedIds) {
-        await supabaseClient.from("facturas").update({ consolidacion_id: cons.id }).eq("id", fid);
-      }
-
-      showToast(`Consolidación ${codigo} creada`, "success");
-      await App.reloadAll();
+      await this.generarConsolidacion();
     });
 
-    const filterCons = () => {
-      const q = document.getElementById("flt-cons-q").value.trim().toLowerCase();
-      const est = document.getElementById("flt-cons-est").value;
-      const filtered = AppState.consolidaciones.filter(c =>
-        (!q || c.chofer.toLowerCase().includes(q) || c.vehiculo.toLowerCase().includes(q)) &&
-        (!est || c.estado === est)
-      );
-      document.getElementById("lista-consolidaciones").innerHTML = this.renderConsolidacionesList(filtered, cliMap, prodMap);
-    };
+    const txtInp = document.getElementById("flt-cons-texto");
+    const estSel = document.getElementById("flt-cons-estado");
 
-    document.getElementById("flt-cons-q").addEventListener("input", filterCons);
-    document.getElementById("flt-cons-est").addEventListener("change", filterCons);
+    txtInp?.addEventListener("input", () => {
+      this.filterTexto = txtInp.value || "";
+      this.refreshListaConsolidadas();
+    });
+
+    estSel?.addEventListener("change", () => {
+      this.filterEstado = estSel.value || "";
+      this.refreshListaConsolidadas();
+    });
   },
 
-  async marcarDespachada(id) {
-    const { error } = await supabaseClient.from("consolidaciones_carga").update({ estado: "DESPACHADA" }).eq("id", id);
+  extractMissingColumn(errMessage = "") {
+    const match = String(errMessage).match(/Could not find the '([^']+)' column/i);
+    return match ? match[1] : null;
+  },
+
+  async writeConsolidacionRow(rowObj) {
+    const payload = { ...rowObj };
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const { data, error } = await supabaseClient
+        .from("consolidaciones")
+        .insert([payload])
+        .select()
+        .single();
+
+      if (!error) return { data, error: null };
+
+      const missingCol = this.extractMissingColumn(error.message);
+      if (missingCol && Object.prototype.hasOwnProperty.call(payload, missingCol)) {
+        delete payload[missingCol];
+        continue;
+      }
+
+      return { data: null, error };
+    }
+    return { data: null, error: { message: "No se pudo guardar la consolidación por columnas incompatibles." } };
+  },
+
+  async generarConsolidacion() {
+    if (typeof hasPerm === "function" && !hasPerm("consolidacion", "crear") && !hasPerm("despacho", "crear")) {
+      return showToast("Sin permiso para generar consolidación de carga", "error");
+    }
+
+    const vehiculo = (document.getElementById("cons-vehiculo")?.value || "").trim();
+    const chofer = (document.getElementById("cons-chofer")?.value || "").trim();
+    const zona = (document.getElementById("cons-zona")?.value || "").trim() || "General";
+    const facturaIds = Array.from(this.selectedFacturaIds);
+
+    if (!vehiculo) {
+      return showToast("Indica el vehículo o camión", "error");
+    }
+    if (!chofer) {
+      return showToast("Indica el nombre del chofer", "error");
+    }
+    if (!facturaIds.length) {
+      return showToast("Selecciona al menos una factura para consolidar", "error");
+    }
+
+    const facturasSeleccionadas = (AppState.facturas || []).filter(f => facturaIds.includes(Number(f.id)));
+    const clientesUnicos = new Set(facturasSeleccionadas.map(f => String(f.cliente_id ?? f.cliente_nombre ?? "")));
+    const totalUsd = facturasSeleccionadas.reduce((acc, f) => acc + Number(f.total_usd ?? f.total ?? 0), 0);
+    const ahoraIso = new Date().toISOString();
+    const numCons = `CONS-${Date.now().toString().slice(-6)}`;
+
+    const rowPayload = {
+      numero_consolidacion: numCons,
+      vehiculo,
+      camion: vehiculo,
+      chofer,
+      zona,
+      ruta: zona,
+      estado: "CONSOLIDADA",
+      fecha_consolidacion: ahoraIso.slice(0, 10),
+      hora_consolidacion: ahoraIso,
+      creado_en: ahoraIso,
+      facturas_ids: facturaIds,
+      total_clientes: clientesUnicos.size,
+      total_usd: totalUsd,
+      tasa_cambio: Number(AppState.tasaActual || 1)
+    };
+
+    const { data: savedCons, error } = await this.writeConsolidacionRow(rowPayload);
     if (error) return showToast(error.message, "error");
+
+    const consFinal = {
+      ...(savedCons || rowPayload),
+      facturas_ids: facturaIds,
+      _facturasSnapshot: facturasSeleccionadas
+    };
+
+    try {
+      await supabaseClient
+        .from("facturas")
+        .update({ consolidacion_id: savedCons.id, estado_despacho: "CONSOLIDADA" })
+        .in("id", facturaIds);
+    } catch (_) {}
+
+    this.selectedFacturaIds.clear();
+    this.lastConsolidacionDraft = consFinal;
+
+    if (typeof App !== "undefined" && App.reloadAll) {
+      await App.reloadAll();
+    } else {
+      AppState.consolidaciones = [consFinal, ...(AppState.consolidaciones || [])];
+      this.render(document.getElementById("main-content") || document.body);
+    }
+
+    showToast(`Consolidación ${numCons} generada`, "success");
+    this.imprimirConsolidacion(consFinal);
+  },
+
+  async marcarDespachada(consId) {
+    const cons = (AppState.consolidaciones || AppState.cargasConsolidadas || []).find(
+      c => Number(c.id) === Number(consId)
+    );
+    if (!cons) return;
+
+    const { error } = await supabaseClient
+      .from("consolidaciones")
+      .update({ estado: "DESPACHADA" })
+      .eq("id", cons.id);
+
+    if (error) return showToast(error.message, "error");
+
     showToast("Carga marcada como DESPACHADA", "success");
-    await App.reloadAll();
+    if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
+  },
+
+  imprimirConsolidacion(consIdOrDraft) {
+    let consObj = null;
+
+    if (typeof consIdOrDraft === "object" && consIdOrDraft !== null) {
+      consObj = consIdOrDraft;
+    } else {
+      const list = AppState.consolidaciones || AppState.cargasConsolidadas || [];
+      consObj = list.find(
+        c => String(c.id) === String(consIdOrDraft) || String(c.numero_consolidacion || c.codigo) === String(consIdOrDraft)
+      );
+      if (!consObj && this.lastConsolidacionDraft && String(this.lastConsolidacionDraft.id) === String(consIdOrDraft)) {
+        consObj = this.lastConsolidacionDraft;
+      }
+    }
+
+    if (!consObj) {
+      return showToast("No se encontraron los datos de la consolidación para imprimir", "error");
+    }
+
+    const data = this.buildConsolidacionSummary(consObj);
+
+    const skusRowsHtml = data.skusList.length
+      ? data.skusList.map(item => {
+          const empaquesExactos = item.unidadesTotal / item.upe;
+          const empaquesLabel =
+            item.upe > 1
+              ? `${empaquesExactos.toFixed(2).replace(/\.00$/, "")} ${escapeHtml(item.presentacion)}`
+              : `${item.unidadesTotal} ${escapeHtml(item.presentacion)}`;
+
+          return `
+            <tr>
+              <td>
+                <div class="sku-code">${escapeHtml(item.sku)}</div>
+                <div class="sku-name">${escapeHtml(item.nombre)}</div>
+              </td>
+              <td class="num"><strong>${item.unidadesTotal} und</strong></td>
+              <td class="num">${empaquesLabel}</td>
+              <td class="num">${item.llevaCasillero ? `${item.casillerosTotal} casilleros` : "-"}</td>
+            </tr>
+          `;
+        }).join("")
+      : `<tr><td colspan="4" class="empty">Sin SKUs detallados registrados.</td></tr>`;
+
+    const facturasRowsHtml = data.facturasCons.length
+      ? data.facturasCons.map(f => {
+          const cli = this.getClienteById(f.cliente_id) || {};
+          const nombreCli = cli.razon_social || cli.nombre || f.cliente_nombre || "Cliente";
+          const zonaCli = f.zona || cli.zona || data.ruta;
+          const montoUsd = Number(f.total_usd ?? f.total ?? 0);
+          return `
+            <tr>
+              <td><strong>${escapeHtml(f.numero_factura || f.numero_documento || f.numero || f.id)}</strong></td>
+              <td>${escapeHtml(nombreCli)}</td>
+              <td>${escapeHtml(zonaCli)}</td>
+              <td class="num">${fmtUSD(montoUsd)}</td>
+            </tr>
+          `;
+        }).join("")
+      : `<tr><td colspan="4" class="empty">Facturas consolidadas registradas en el sistema.</td></tr>`;
+
+    const totalBs = data.totalUsd * data.tasa;
+
+    const reportHtml = `
+      <!DOCTYPE html>
+      <html lang="es">
+      <head>
+        <meta charset="UTF-8" />
+        <title>Reporte de Consolidación - ${escapeHtml(data.numero)}</title>
+        <style>
+          * { box-sizing: border-box; }
+          body {
+            font-family: Arial, Helvetica, sans-serif;
+            color: #0f172a;
+            margin: 0;
+            padding: 24px;
+            background: #ffffff;
+            font-size: 12px;
+          }
+          .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            border-bottom: 2px solid #0f172a;
+            padding-bottom: 12px;
+            margin-bottom: 16px;
+            gap: 12px;
+          }
+          .title {
+            font-size: 18px;
+            font-weight: 800;
+            margin: 0 0 4px 0;
+          }
+          .subtitle {
+            color: #475569;
+            font-size: 11.5px;
+          }
+          .badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 6px;
+            background: #e2e8f0;
+            font-weight: 700;
+            font-size: 11px;
+          }
+          .meta-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            margin-bottom: 16px;
+          }
+          .meta-box {
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            padding: 8px 10px;
+            background: #f8fafc;
+          }
+          .meta-label {
+            font-size: 10px;
+            text-transform: uppercase;
+            color: #64748b;
+            font-weight: 700;
+            margin-bottom: 2px;
+          }
+          .meta-val {
+            font-size: 12.5px;
+            font-weight: 700;
+            color: #0f172a;
+          }
+          .kpis {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 10px;
+            margin-bottom: 18px;
+          }
+          .kpi {
+            border: 1px solid #94a3b8;
+            border-radius: 6px;
+            padding: 8px 10px;
+            text-align: center;
+          }
+          .kpi-num {
+            font-size: 15px;
+            font-weight: 800;
+            color: #0369a1;
+          }
+          .kpi-lbl {
+            font-size: 10px;
+            color: #475569;
+            margin-top: 2px;
+            font-weight: 600;
+          }
+          h3 {
+            font-size: 13px;
+            margin: 16px 0 8px 0;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            color: #1e293b;
+          }
+          table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 14px;
+          }
+          th, td {
+            border: 1px solid #cbd5e1;
+            padding: 7px 8px;
+            text-align: left;
+          }
+          th {
+            background: #f1f5f9;
+            font-size: 11px;
+            font-weight: 700;
+            color: #334155;
+          }
+          td.num, th.num {
+            text-align: right;
+            white-space: nowrap;
+          }
+          .sku-code { font-weight: 700; }
+          .sku-name { font-size: 11px; color: #475569; }
+          .empty { text-align: center; color: #64748b; padding: 14px; }
+          .footer-summary {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-top: 1.5px solid #0f172a;
+            padding-top: 10px;
+            margin-top: 12px;
+            font-weight: 700;
+          }
+          .no-print {
+            margin-bottom: 14px;
+            text-align: right;
+          }
+          .btn-print {
+            background: #0284c7;
+            color: #fff;
+            border: none;
+            padding: 8px 14px;
+            border-radius: 6px;
+            font-weight: 700;
+            cursor: pointer;
+          }
+          @media print {
+            body { padding: 0; }
+            .no-print { display: none !important; }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="no-print">
+          <button class="btn-print" onclick="window.print()">Imprimir / Guardar PDF</button>
+        </div>
+
+        <div class="header">
+          <div>
+            <div class="title">REPORTE DE CONSOLIDACIÓN DE CARGA — ${escapeHtml(data.numero)}</div>
+            <div class="subtitle">Fecha y hora de consolidación: <strong>${escapeHtml(data.fechaHora)}</strong></div>
+          </div>
+          <span class="badge">${escapeHtml(data.estado)}</span>
+        </div>
+
+        <div class="meta-grid">
+          <div class="meta-box">
+            <div class="meta-label">Vehículo / Camión</div>
+            <div class="meta-val">${escapeHtml(data.vehiculo)}</div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-label">Chofer</div>
+            <div class="meta-val">${escapeHtml(data.chofer)}</div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-label">Ruta / Zona</div>
+            <div class="meta-val">${escapeHtml(data.ruta)}</div>
+          </div>
+        </div>
+
+        <div class="kpis">
+          <div class="kpi">
+            <div class="kpi-num">${data.totalClientes}</div>
+            <div class="kpi-lbl">Total Clientes</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-num">${data.totalSkus}</div>
+            <div class="kpi-lbl">Total SKUs</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-num">${data.totalUnidades} und</div>
+            <div class="kpi-lbl">Unidades a Cargar</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-num">${data.totalCasilleros}</div>
+            <div class="kpi-lbl">Total Casilleros</div>
+          </div>
+        </div>
+
+        <h3>SKUs Consolidados a Despachar</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>SKU / Producto</th>
+              <th class="num">Cantidad (Unidades)</th>
+              <th class="num">Equivalencia Empaque</th>
+              <th class="num">Casilleros</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${skusRowsHtml}
+          </tbody>
+        </table>
+
+        <h3>Facturas Incluidas (${data.totalFacturas})</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Factura</th>
+              <th>Cliente</th>
+              <th>Zona</th>
+              <th class="num">Total $</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${facturasRowsHtml}
+          </tbody>
+        </table>
+
+        <div class="footer-summary">
+          <div>Hora emisión reporte: ${escapeHtml(new Date().toLocaleTimeString("es-VE"))}</div>
+          <div>Monto Consolidado: ${escapeHtml(fmtUSD(data.totalUsd))} · ${escapeHtml(fmtBs(totalBs))}</div>
+        </div>
+
+        <script>
+          window.addEventListener("load", () => {
+            setTimeout(() => window.print(), 200);
+          });
+        </script>
+      </body>
+      </html>
+    `;
+
+    const win = window.open("", "_blank", "width=920,height=700");
+    if (!win) {
+      return showToast("Permite las ventanas emergentes para abrir el reporte imprimible", "error");
+    }
+    win.document.open();
+    win.document.write(reportHtml);
+    win.document.close();
   }
 };
