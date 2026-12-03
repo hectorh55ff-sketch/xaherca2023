@@ -1,6 +1,28 @@
 const ProductosModule = {
   activeTab: "catalogo",
 
+  formatStockByPresentacion(p) {
+    const stockUnd = Number(p.stock_unidades || 0);
+    const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+    const pres = (p.presentacion || "unidad").toLowerCase();
+
+    if (pres === "unidad" || upe === 1) {
+      return {
+        principal: `${stockUnd} und`,
+        secundario: `${escapeHtml(pres)}`
+      };
+    }
+
+    const completos = Math.floor(stockUnd / upe);
+    const restoUnd = stockUnd % upe;
+    const plural = completos === 1 ? pres : `${pres}s`;
+
+    return {
+      principal: `${completos} ${escapeHtml(plural)}`,
+      secundario: restoUnd > 0 ? `+ ${restoUnd} und (${stockUnd} und total)` : `(${stockUnd} und total)`
+    };
+  },
+
   getCasilleroBalance(tipoId) {
     const tipo = AppState.tiposCasillero.find(t => t.id === tipoId);
     const vaciosAlmacen = Number((tipo && tipo.stock_almacen_vacios) || 0);
@@ -251,7 +273,7 @@ const ProductosModule = {
     }
     return list.map(p => {
       const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
-      const empaques = (Number(p.stock_unidades || 0) / upe).toFixed(2);
+      const stockFmt = this.formatStockByPresentacion(p);
       return `
         <tr>
           <td>
@@ -268,8 +290,8 @@ const ProductosModule = {
             <div>Dist: <strong>${fmtUSD(p.precio_distribuidor_usd)}</strong></div>
           </td>
           <td>
-            <div><strong>${p.stock_unidades} und</strong></div>
-            <div class="muted" style="font-size:0.76rem;">(${empaques} ${escapeHtml(p.presentacion)})</div>
+            <div><strong>${stockFmt.principal}</strong></div>
+            <div class="muted" style="font-size:0.76rem;">${stockFmt.secundario}</div>
           </td>
           <td>
             ${p.lleva_casillero
