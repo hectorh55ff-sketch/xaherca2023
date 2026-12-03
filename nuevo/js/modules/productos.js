@@ -783,14 +783,18 @@ const ProductosModule = {
           </form>
           <div class="table-responsive">
             <table>
-              <thead><tr><th>Categoría</th><th>Estado</th></tr></thead>
+              <thead><tr><th>Categoría</th><th>Estado</th><th>Acciones</th></tr></thead>
               <tbody>
-                ${AppState.categorias.map(c => `
+                ${AppState.categorias.length ? AppState.categorias.map(c => `
                   <tr>
                     <td><strong>${escapeHtml(c.nombre)}</strong></td>
                     <td><span class="badge badge-success">Activa</span></td>
+                    <td class="actions-cell">
+                      <button type="button" class="btn btn-outline btn-sm" onclick="ProductosModule.editCategoria(${c.id})">Editar</button>
+                      <button type="button" class="btn btn-danger btn-sm" onclick="ProductosModule.deleteCategoria(${c.id})">Eliminar</button>
+                    </td>
                   </tr>
-                `).join("")}
+                `).join("") : `<tr><td colspan="3" class="text-center muted">No hay categorías registradas.</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -832,7 +836,9 @@ const ProductosModule = {
 
     document.getElementById("form-categoria").addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (!hasPerm("productos", "crear")) return showToast("Sin permiso para crear categorías", "error");
       const nombre = document.getElementById("cat-nombre").value.trim();
+      if (!nombre) return;
       const { error } = await supabaseClient.from("categorias").insert([{ nombre }]);
       if (error) return showToast(error.message, "error");
       showToast("Categoría agregada", "success");
@@ -855,6 +861,42 @@ const ProductosModule = {
       showToast("Proveedor guardado", "success");
       await App.reloadAll();
     });
+  },
+
+  editCategoria(id) {
+    if (!hasPerm("productos", "editar")) return showToast("Sin permiso para editar categorías", "error");
+    const cat = AppState.categorias.find(c => c.id === id);
+    if (!cat) return;
+
+    openModal("Editar Categoría", `
+      <form id="form-edit-categoria">
+        <div class="form-group">
+          <label>Nombre de la Categoría</label>
+          <input type="text" id="edit-cat-nombre" value="${escapeHtml(cat.nombre)}" required />
+        </div>
+        <button type="submit" class="btn btn-primary">Guardar Cambios</button>
+      </form>
+    `);
+
+    document.getElementById("form-edit-categoria").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const nuevoNombre = document.getElementById("edit-cat-nombre").value.trim();
+      if (!nuevoNombre) return;
+      const { error } = await supabaseClient.from("categorias").update({ nombre: nuevoNombre }).eq("id", id);
+      if (error) return showToast(error.message, "error");
+      closeModal();
+      showToast("Categoría actualizada", "success");
+      await App.reloadAll();
+    });
+  },
+
+  async deleteCategoria(id) {
+    if (!hasPerm("productos", "eliminar")) return showToast("Sin permiso para eliminar categorías", "error");
+    if (!confirm("¿Eliminar esta categoría? Los productos asociados quedarán sin categoría.")) return;
+    const { error } = await supabaseClient.from("categorias").delete().eq("id", id);
+    if (error) return showToast(error.message, "error");
+    showToast("Categoría eliminada", "success");
+    await App.reloadAll();
   },
 
   editProv(id) {
