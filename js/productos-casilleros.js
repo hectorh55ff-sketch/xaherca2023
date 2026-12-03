@@ -60,6 +60,22 @@ function _esFacturaEliminadaCasillero(compra = null, item = null, mov = null) {
   return false;
 }
 
+function _productoTieneCasilleroEnCompra(prod, casillerosSql, mapaCasPorId, mapaCasPorNombre) {
+  if (!prod) return null;
+  if (prod.casillero_id !== undefined && prod.casillero_id !== null && String(prod.casillero_id).trim() !== '') {
+    const porId = mapaCasPorId.get(String(prod.casillero_id).trim());
+    if (porId) return porId;
+  }
+  const refNombre = String(prod.tipo_envase_retornable || '').trim().toLowerCase();
+  if (refNombre && mapaCasPorNombre.has(refNombre)) {
+    return mapaCasPorNombre.get(refNombre);
+  }
+  if (prod.envase_retornable && Array.isArray(casillerosSql) && casillerosSql.length === 1) {
+    return casillerosSql[0];
+  }
+  return null;
+}
+
 async function _obtenerDatosUsuarioSqlCasillero() {
   let nombre = 'Usuario';
   if (typeof _obtenerUsuarioActualNombre === 'function') {
@@ -464,7 +480,11 @@ async function cargarReporteCasillerosSql() {
     return;
   }
 
-  const mapaCas = new Map((casillerosSql || []).map(c => [String(c.id), c]));
+  const listaCas = casillerosSql || [];
+  const mapaCas = new Map(listaCas.map(c => [String(c.id), c]));
+  const mapaCasPorNombre = new Map(
+    listaCas.map(c => [String(c.nombre || '').trim().toLowerCase(), c])
+  );
 
   if (tipoReporte === 'clientes') {
     thead.innerHTML = `
@@ -479,7 +499,6 @@ async function cargarReporteCasillerosSql() {
       </tr>
     `;
 
-    // Fuente única unificada con Cuentas por Cobrar de Casilleros (incluye pagos en casilleros_pagos_clientes y cobros_facturas)
     const { data: vistaData, error: errVista } = await db
       .from('v_casilleros_cuentas_por_cobrar_clientes')
       .select('*');
@@ -491,7 +510,6 @@ async function cargarReporteCasillerosSql() {
 
     let filasVista = vistaData || [];
 
-    // Si hay filtro de fechas, acotamos a clientes/casilleros con movimientos o pagos en ese rango
     if (fechaDesde || fechaHasta) {
       let qMov = db.from('casilleros_movimientos_clientes').select('cliente_nombre, casillero_id, fecha_movimiento');
       let qPag = db.from('casilleros_pagos_clientes').select('cliente_nombre, casillero_id, fecha_pago');
@@ -793,9 +811,6 @@ async function cargarReporteCasillerosSql() {
       });
 
     const mapaProd = new Map((productosSql || []).map(p => [String(p.id), p]));
-    const casilleroPorNombre = new Map(
-      (casillerosSql || []).map(c => [String(c.nombre || '').trim().toLowerCase(), c])
-    );
 
     for (const it of (itemsSql || [])) {
       const compra = mapaCompras.get(String(it.compra_id));
@@ -807,9 +822,7 @@ async function cargarReporteCasillerosSql() {
       }
 
       const prod = mapaProd.get(String(it.producto_id));
-      if (!prod || !prod.envase_retornable || !prod.tipo_envase_retornable) continue;
-
-      const cas = casilleroPorNombre.get(String(prod.tipo_envase_retornable).trim().toLowerCase());
+      const cas = _productoTieneCasilleroEnCompra(prod, listaCas, mapaCas, mapaCasPorNombre);
       if (!cas) continue;
 
       const fechaCompra = String(compra.fecha_compra || '').slice(0, 10);
@@ -1279,28 +1292,25 @@ async function cargarCasilleros() {
     const idEsc = String(c.id).replace(/'/g, "\\'");
     const activo = Boolean(c.activo);
     const montoBs = Number(c.monto_bs || 0);
-    const enAlmacen = Number(c.stock_almacen || 0);
+    const almacen = Number(c.stock_almacen || 0);
     const enClientes = Number(c.en_clientes || 0);
-    const porPagar = Number(c.por_pagar_proveedor || 0);
-    const totalNeto = enAlmacen + enClientes - porPagar;
+    const porPagarProv = Number(c.por_pagar_proveedor || 0);
+    const totalNeto = almacen + enClientes - porPagarProv;
 
     return `
       <tr>
+        <td><strong>${_escapar(c.nombre)}</strong><br /><small style="color:#6b7280;">${_escapar(c.descripcion || '')}</small></td>
+        <td>${_escapar(c.codigo)}</td>
         <td>
-          <strong>${_escapar(c.nombre)}</strong>
-          ${c.descripcion ? `<br /><small style="color:#6b7280;">${_escapar(c.descripcion)}</small>` : ''}
-        </td>
-        <td style="color:#6b7280;">${_escapar(c.codigo)}</td>
-        <td>
-          <strong>${_formatearMontoBsCasillero(montoBs)}</strong><br />
-          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <strong>${_formatearMontoBsCasillero(montoBs)}</strong>
             <button type="button" class="btn-accion-admin btn-editar-usr" style="padding:3px 7px; font-size:11px;" onclick="abrirModalMontoBsCasillero('${idEsc}')">Editar Bs.</button>
-            <button type="button" class="btn-accion-admin btn-secundario-admin" style="padding:3px 7px; font-size:11px;" onclick="abrirModalHistorialMontoCasillero('${idEsc}')">Historial</button>
+            <button type="button" class="btn-accion-admin btn-secundario-admin" style="padding:3px 7px; font-size:11px;" onclick="abrirModalHistorialMontoCasillero('${idEsc}')">Hist.</button>
           </div>
         </td>
-        <td><strong>${enAlmacen} und.</strong></td>
-        <td><strong>${enClientes} und.</strong></td>
-        <td><strong>${porPagar} und.</strong></td>
+        <td>${almacen} und.</td>
+        <td>${enClientes} und.</td>
+        <td>${porPagarProv} und.</td>
         <td><strong>${totalNeto} und.</strong></td>
         <td><span class="${activo ? 'badge-estado-activo' : 'badge-estado-inactivo'}">${activo ? 'Activo' : 'Inactivo'}</span></td>
         <td>
@@ -1316,3 +1326,14 @@ async function cargarCasilleros() {
 
   await cargarReporteCasillerosSql();
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+  const fDesde = document.getElementById('rep-cas-desde');
+  const fHasta = document.getElementById('rep-cas-hasta');
+  if (fDesde && !fDesde.value) {
+    fDesde.value = _obtenerFechaHoyLocalFallback();
+  }
+  if (fHasta && !fHasta.value) {
+    fHasta.value = _obtenerFechaHoyLocalFallback();
+  }
+});
