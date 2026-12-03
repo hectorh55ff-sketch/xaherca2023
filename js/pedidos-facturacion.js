@@ -1687,7 +1687,8 @@ async function enviarPedidoPosAFacturacion() {
   const totalBs = Number((totalUsd * tasa).toFixed(4));
   const usuario = _usuarioActualPf();
   const condicion = document.getElementById('pf-pos-condicion')?.value || 'Crédito';
-  const obs = (document.getElementById('pf-pos-obs')?.value || '').trim() || null;
+  const obsRaw = (document.getElementById('pf-pos-obs')?.value || '').trim();
+  const obsFinal = [`Condición: ${condicion}`, obsRaw].filter(Boolean).join(' · ');
   const listaPrecio = _pfClienteActual.tipo_cliente || _pfClienteActual.lista_precio || 'normal';
 
   const numeroPedido = `PED-${String((_pfPedidosCache.length || 0) + 1).padStart(4, '0')}`;
@@ -1697,13 +1698,12 @@ async function enviarPedidoPosAFacturacion() {
     cliente_id: _pfClienteActual.id,
     cliente_nombre: _pfClienteActual.nombre || _pfClienteActual.razon_social || 'Cliente',
     lista_precio: listaPrecio,
-    condicion_pago: condicion,
     vendedor: usuario,
     creado_por: usuario,
     items: _pfItemsPedido,
     total_usd: totalUsd,
     total_bs: totalBs,
-    observaciones: obs,
+    observaciones: obsFinal || null,
     estado: 'pendiente_facturacion'
   });
 
