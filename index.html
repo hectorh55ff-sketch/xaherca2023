@@ -372,6 +372,7 @@
   <script src="js/clientes.js"></script>
   <script src="js/pedidos-facturacion.js"></script>
   <script src="js/consolidacion-carga.js"></script>
+  <script src="js/cobranzas.js"></script>
 
   <script>
     function mostrarSeccion(idSeccion) {
@@ -455,6 +456,26 @@
           hostCc.innerHTML = `
             <div style="padding:12px; border:1px solid #fecaca; background:#fef2f2; color:#991b1b; border-radius:6px;">
               No se cargó <strong>js/consolidacion-carga.js</strong>. Revisa que el archivo exista en <code>js/consolidacion-carga.js</code> y no tenga errores de sintaxis en la consola (F12).
+            </div>
+          `;
+        }
+      } else if (idSeccion === 'sec-cobranzas') {
+        const hostCb =
+          document.getElementById('contenedor-cobranzas') ||
+          document.getElementById('contenedor-cobranza');
+        const fnCargarCb =
+          typeof cargarModuloCobranzas === 'function'
+            ? cargarModuloCobranzas
+            : typeof cargarCobranzas === 'function'
+              ? cargarCobranzas
+              : null;
+
+        if (fnCargarCb) {
+          fnCargarCb();
+        } else if (hostCb) {
+          hostCb.innerHTML = `
+            <div style="padding:12px; border:1px solid #fecaca; background:#fef2f2; color:#991b1b; border-radius:6px;">
+              No se cargó <strong>js/cobranzas.js</strong>. Revisa que el archivo exista en <code>js/cobranzas.js</code> y no tenga errores de sintaxis en la consola (F12).
             </div>
           `;
         }
