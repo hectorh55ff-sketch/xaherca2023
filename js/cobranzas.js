@@ -1764,18 +1764,23 @@ async function _cargarSaldoExternoCasillerosCb() {
     }
   }
 
+  const dbCliente = _cbDb();
+  if (!dbCliente) return [];
+
   for (const vista of ['vista_saldo_casilleros_clientes', 'casilleros_saldo_clientes']) {
-    const filas = await _leerTablaCb(vista);
-    if (filas.length > 0) {
-      return filas.map(item => ({
-        cliente_id: item.cliente_id ?? item.id_cliente ?? null,
-        cliente_nombre: item.cliente_nombre ?? item.cliente ?? item.nombre ?? 'Cliente',
-        entregados: item.entregados ?? item.total_entregados ?? null,
-        devueltos: item.devueltos ?? item.total_devueltos ?? null,
-        cobrados: item.cobrados ?? item.total_cobrados ?? null,
-        saldo_pendiente: item.saldo_pendiente ?? item.saldo_en_cliente ?? item.pendientes ?? item.saldo ?? null
-      }));
-    }
+    try {
+      const { data, error } = await dbCliente.from(vista).select('*');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data.map(item => ({
+          cliente_id: item.cliente_id ?? item.id_cliente ?? null,
+          cliente_nombre: item.cliente_nombre ?? item.cliente ?? item.nombre ?? 'Cliente',
+          entregados: item.entregados ?? item.total_entregados ?? null,
+          devueltos: item.devueltos ?? item.total_devueltos ?? null,
+          cobrados: item.cobrados ?? item.total_cobrados ?? null,
+          saldo_pendiente: item.saldo_pendiente ?? item.saldo_en_cliente ?? item.pendientes ?? item.saldo ?? null
+        }));
+      }
+    } catch (_) {}
   }
 
   return [];
