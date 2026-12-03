@@ -124,7 +124,9 @@ async function guardarSku(event) {
   if (msg) msg.textContent = '';
 
   const casilleroRaw = document.getElementById('prod-envase-retornable')?.value || '';
-  const casilleroId = casilleroRaw ? (Number.isNaN(Number(casilleroRaw)) ? casilleroRaw : Number(casilleroRaw)) : null;
+  const casilleroId = casilleroRaw
+    ? (Number.isNaN(Number(casilleroRaw)) ? casilleroRaw : Number(casilleroRaw))
+    : null;
 
   let nombreTipoEnvase = null;
   if (casilleroId) {
