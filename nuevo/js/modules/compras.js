@@ -191,9 +191,29 @@ const ComprasModule = {
 
     container.innerHTML = `
       <div class="card">
-        <div class="card-header">
+        <div class="card-header" style="align-items:flex-start;">
           <h3 id="comp-form-title">Registrar Nueva Compra / Factura de Proveedor</h3>
-          <span class="muted" style="font-size:0.82rem;">Tasa ref.: <strong>${fmtTasa(tasa)}</strong></span>
+          <div style="display:flex; flex-direction:column; align-items:flex-end; gap:6px;">
+            <span class="muted" style="font-size:0.82rem;">Tasa ref.: <strong>${fmtTasa(tasa)}</strong></span>
+            <button
+              type="button"
+              id="btn-open-new-sku"
+              style="
+                background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+                color: #ffffff;
+                border: 1px solid #0284c7;
+                padding: 5px 12px;
+                border-radius: 6px;
+                font-size: 0.78rem;
+                font-weight: 600;
+                cursor: pointer;
+                box-shadow: 0 2px 6px rgba(2, 132, 199, 0.25);
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+              "
+            >+ Nuevo SKU</button>
+          </div>
         </div>
 
         <form id="form-compra">
@@ -227,10 +247,7 @@ const ComprasModule = {
 
           <div class="grid-4" style="background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:12px;">
             <div class="form-group" style="margin-bottom:0;">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-                <label style="margin-bottom:0;">Producto (SKU)</label>
-                <button type="button" class="btn btn-outline btn-sm" id="btn-open-new-sku" style="padding:2px 8px; font-size:0.74rem;">+ Nuevo SKU</button>
-              </div>
+              <label>Producto (SKU)</label>
               <select id="comp-item-prod">
                 ${this.renderProductoOptionsHtml()}
               </select>
