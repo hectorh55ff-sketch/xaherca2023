@@ -780,6 +780,18 @@ const PedidosModule = {
     this.refreshOrderPanelUI();
   },
 
+  normalizeCondicionForUI(rawVal = "") {
+    const s = String(rawVal).toUpperCase();
+    if (s.includes("CONT")) return "Contado";
+    return "Crédito";
+  },
+
+  normalizeCondicionForDB(rawVal = "") {
+    const s = String(rawVal).toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (s.includes("CONT")) return "CONTADO";
+    return "CREDITO";
+  },
+
   cargarPedidoEnFormulario(pedido) {
     this.editingPedidoId = pedido.id;
 
@@ -795,7 +807,8 @@ const PedidosModule = {
     if (cliSel) cliSel.value = pedido.cliente_id || "";
 
     const condSel = document.getElementById("ped-condicion");
-    if (condSel && pedido.condicion) condSel.value = pedido.condicion;
+    const rawCond = pedido.condicion_pago || pedido.condicion;
+    if (condSel && rawCond) condSel.value = this.normalizeCondicionForUI(rawCond);
 
     const numInp = document.getElementById("ped-num");
     if (numInp) numInp.value = pedido.numero_pedido || pedido.numero_documento || "";
@@ -855,6 +868,11 @@ const PedidosModule = {
     return match ? parseInt(match[1], 10) : null;
   },
 
+  extractCheckConstraint(errMessage = "") {
+    const match = String(errMessage).match(/violates check constraint "([^"]+)"/i);
+    return match ? match[1] : null;
+  },
+
   clampStringsInObject(obj, maxLen) {
     const out = { ...obj };
     for (const key of Object.keys(out)) {
@@ -868,8 +886,10 @@ const PedidosModule = {
   async writePedidoRow(rowObj, editId = null) {
     let payload = { ...rowObj };
     let currentMaxLen = 200;
+    const condCandidates = ["CREDITO", "CONTADO", "credito", "contado", "Crédito", "Contado"];
+    let condIdx = 0;
 
-    for (let attempt = 0; attempt < 16; attempt++) {
+    for (let attempt = 0; attempt < 20; attempt++) {
       const query = editId
         ? supabaseClient.from("pedidos").update(payload).eq("id", editId).select().single()
         : supabaseClient.from("pedidos").insert([payload]).select().single();
@@ -887,6 +907,8 @@ const PedidosModule = {
       if (notNullCol && payload[notNullCol] == null) {
         if (notNullCol.includes("fecha")) {
           payload[notNullCol] = new Date().toISOString().slice(0, 10);
+        } else if (notNullCol.includes("condicion")) {
+          payload[notNullCol] = "CREDITO";
         } else if (notNullCol.includes("total") || notNullCol.includes("tasa") || notNullCol.includes("saldo") || notNullCol.includes("id")) {
           payload[notNullCol] = 0;
         } else {
@@ -901,6 +923,25 @@ const PedidosModule = {
         currentMaxLen = Math.min(currentMaxLen, varcharLimit);
         payload = this.clampStringsInObject(payload, currentMaxLen);
         continue;
+      }
+
+      const checkName = this.extractCheckConstraint(error.message);
+      if (checkName && checkName.includes("condicion")) {
+        const currentVal = String(payload.condicion_pago ?? payload.condicion ?? "");
+        const isContado = currentVal.toUpperCase().includes("CONT");
+        if (condIdx < condCandidates.length) {
+          const baseCand = condCandidates[condIdx++];
+          const nextCond = isContado
+            ? baseCand.replace(/cred/i, "CONT").replace(/CRED/i, "CONTADO")
+            : baseCand;
+          if (Object.prototype.hasOwnProperty.call(payload, "condicion_pago")) {
+            payload.condicion_pago = nextCond;
+          }
+          if (Object.prototype.hasOwnProperty.call(payload, "condicion")) {
+            payload.condicion = nextCond;
+          }
+          continue;
+        }
       }
 
       return { data: null, error };
@@ -957,7 +998,8 @@ const PedidosModule = {
     }
 
     const cliId = parseInt(document.getElementById("ped-cli")?.value || "0", 10);
-    const condicion = String(document.getElementById("ped-condicion")?.value || "Crédito").slice(0, 20);
+    const condicionUI = document.getElementById("ped-condicion")?.value || "Crédito";
+    const condicionDB = this.normalizeCondicionForDB(condicionUI);
     const fechaPedido = document.getElementById("ped-fecha")?.value || new Date().toISOString().slice(0, 10);
     const obs = (document.getElementById("ped-obs")?.value || "").trim();
     const numManual = (document.getElementById("ped-num")?.value || "").trim().slice(0, 20);
@@ -985,7 +1027,8 @@ const PedidosModule = {
       numero_documento: numeroPedido,
       fecha_pedido: fechaPedido,
       fecha_emision: fechaPedido,
-      condicion,
+      condicion_pago: condicionDB,
+      condicion: condicionDB,
       total_usd: totalUsd,
       tasa_cambio: tasa,
       observacion: obs || null,
