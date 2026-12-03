@@ -19,6 +19,10 @@ let _pfItemsEdicionFacturacion = [];
 
 window.PF_EMAIL_ENDPOINT = window.PF_EMAIL_ENDPOINT || '';
 
+function _esPantallaMovilPf() {
+  return typeof window !== 'undefined' && window.innerWidth <= 768;
+}
+
 function _clienteDbPf() {
   try {
     if (typeof db !== 'undefined' && db && typeof db.from === 'function') {
@@ -668,7 +672,8 @@ function obtenerPlantillaPedidosFacturacion() {
 
   return `
     <style>
-      .pf-shell { border:1px solid #e5e7eb; box-shadow:none; padding:16px 18px; margin-bottom:0; background:#ffffff; border-radius:10px; }
+      .pf-shell, .pf-shell * { box-sizing:border-box; }
+      .pf-shell { border:1px solid #e5e7eb; box-shadow:none; padding:16px 18px; margin-bottom:0; background:#ffffff; border-radius:10px; max-width:100%; overflow-x:hidden; }
       .pf-subbar-card {
         background:#f8fafc;
         border:1px solid #e2e8f0;
@@ -720,6 +725,7 @@ function obtenerPlantillaPedidosFacturacion() {
         border:1px solid #e2e8f0;
         border-radius:10px;
         padding:14px;
+        max-width:100%;
       }
       .pf-deuda-card {
         background:#fff1f2;
@@ -886,13 +892,14 @@ function obtenerPlantillaPedidosFacturacion() {
       .pf-btn-emitir:hover { background:#166534; }
 
       .pf-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:10px; margin-bottom:12px; }
-      .pf-kpi { background:#f8fafc; border:1px solid #e2e8f0; border-radius:9px; padding:10px 12px; }
+      .pf-kpi { background:#f8fafc; border:1px solid #e2e8f0; border-radius:9px; padding:10px 12px; min-width:0; }
       .pf-kpi-lbl { font-size:11px; color:#64748b; display:block; }
-      .pf-kpi-val { font-size:16px; font-weight:800; color:#0f172a; margin-top:2px; display:block; }
+      .pf-kpi-val { font-size:16px; font-weight:800; color:#0f172a; margin-top:2px; display:block; word-break:break-word; }
       .pf-filtros { display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap; padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:12px; }
       .pf-filtros label { font-size:11px; margin-bottom:2px; color:#475569; display:block; }
-      .pf-filtros input, .pf-filtros select { padding:5px 8px; font-size:12px; height:31px; width:100%; box-sizing:border-box; }
-      .pf-table-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; border-radius:8px; }
+      .pf-filtros input, .pf-filtros select { padding:5px 8px; font-size:12px; height:31px; width:100%; }
+      .pf-btn-fila { display:flex; gap:6px; align-items:center; }
+      .pf-table-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; border-radius:8px; max-width:100%; }
       .pf-table { font-size:12px; width:100%; min-width:620px; border-collapse:collapse; }
       .pf-table th { font-size:11.5px; padding:7px 8px; white-space:nowrap; text-align:left; border-bottom:1px solid #e2e8f0; }
       .pf-table td { padding:6px 8px; line-height:1.28; vertical-align:middle; border-bottom:1px solid #f1f5f9; }
@@ -909,25 +916,56 @@ function obtenerPlantillaPedidosFacturacion() {
       .pf-modal-overlay { display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto; }
       .pf-modal-card { width:100%; max-width:860px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25); }
 
+      .pf-mobile-cards { display:none; }
+      .pf-m-card {
+        background:#ffffff;
+        border:1px solid #e2e8f0;
+        border-radius:10px;
+        padding:11px 12px;
+        margin-bottom:10px;
+      }
+      .pf-m-top {
+        display:flex;
+        justify-content:space-between;
+        align-items:flex-start;
+        gap:8px;
+        margin-bottom:8px;
+      }
+      .pf-m-grid {
+        display:grid;
+        grid-template-columns:repeat(2, minmax(0, 1fr));
+        gap:6px 10px;
+        font-size:12px;
+        margin-bottom:10px;
+      }
+      .pf-m-lbl { display:block; font-size:10.5px; color:#64748b; }
+      .pf-m-val { font-weight:700; color:#0f172a; word-break:break-word; }
+      .pf-m-btn { width:100%; height:36px; font-size:12.5px; font-weight:700; border-radius:8px; }
+
       @media (max-width: 768px) {
-        .pf-shell { padding:12px 10px; border-radius:8px; }
-        .pf-subbar-card { padding:10px; flex-direction:column; align-items:stretch; }
-        .pf-subnav { width:100%; }
-        .pf-subbtn { flex:1 1 auto; text-align:center; padding:9px 12px; font-size:12.5px; }
-        .pf-panel { padding:11px; }
+        .pf-shell { padding:10px; border-radius:8px; }
+        .pf-subbar-card { padding:9px 10px; flex-direction:column; align-items:stretch; gap:8px; }
+        .pf-subnav { width:100%; display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); }
+        .pf-subbtn { width:100%; text-align:center; padding:9px 10px; font-size:12.5px; }
+        .pf-panel { padding:10px; }
         .pf-kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
-        .pf-kpi { padding:9px 10px; }
-        .pf-kpi-val { font-size:14.5px; }
-        .pf-filtros { flex-direction:column; align-items:stretch; padding:10px; gap:8px; }
-        .pf-filtros > div { flex:1 1 100% !important; min-width:0 !important; }
+        .pf-kpi { padding:8px 9px; }
+        .pf-kpi-val { font-size:14px; }
+        .pf-filtros { flex-direction:column; align-items:stretch; padding:9px; gap:8px; }
+        .pf-filtros > div { flex:1 1 100% !important; min-width:0 !important; width:100%; }
         .pf-filtros input, .pf-filtros select { height:36px; font-size:13px; }
-        .pf-filtros button { flex:1 1 0; height:36px !important; font-size:12px !important; }
-        .pf-table { min-width:560px; font-size:11.5px; }
+        .pf-btn-fila { width:100%; }
+        .pf-btn-fila button { flex:1 1 0; height:36px !important; font-size:12px !important; }
+
+        .pf-fac-desktop-only { display:none !important; }
+        .pf-mobile-cards { display:block !important; }
+
+        .pf-table { min-width:540px; font-size:11.5px; }
         .pf-table th, .pf-table td { padding:6px; }
         .pf-actions .btn-accion-admin { height:30px !important; padding:4px 9px !important; font-size:11px !important; }
         .pf-totales-box { flex-direction:column; align-items:flex-start; gap:6px; }
-        .pf-modal-overlay { padding:10px; align-items:flex-start; }
-        .pf-modal-card { max-height:94vh; padding:12px; }
+        .pf-modal-overlay { padding:8px; align-items:flex-start; }
+        .pf-modal-card { max-height:94vh; padding:11px; }
       }
     </style>
 
@@ -944,7 +982,7 @@ function obtenerPlantillaPedidosFacturacion() {
           ` : ''}
         </div>
 
-        <div style="font-size:12px; color:#475569;">
+        <div style="font-size:11.5px; color:#475569; line-height:1.4; word-break:break-word;">
           <strong>Usuario:</strong> ${_escaparPf(infoUsr.nombre)} ·
           <strong>Rol:</strong> ${_escaparPf(esAdmin ? 'Administrador' : (infoUsr.rol || 'Vendedor'))} ·
           <strong>Tasa:</strong> ${_bsPf(_obtenerTasaActivaPf(), 4)}
@@ -1108,7 +1146,7 @@ function obtenerPlantillaPedidosFacturacion() {
               <label for="pf-filtro-ped-hasta">Hasta</label>
               <input id="pf-filtro-ped-hasta" type="date" value="${_escaparPf(hoyIso)}" onchange="renderizarTablaPedidosPf()" />
             </div>
-            <div style="display:flex; gap:6px; align-items:center;">
+            <div class="pf-btn-fila">
               <button type="button" class="btn-accion-admin btn-primary-admin pf-btn-sm" style="height:31px;" onclick="filtrarPedidosSoloHoyPf()">
                 Solo Hoy
               </button>
@@ -1165,7 +1203,7 @@ function obtenerPlantillaPedidosFacturacion() {
           <div style="font-weight:700; margin-bottom:6px; color:#0f172a; font-size:13px;">
             Pedidos Enviados por Vendedores (Evaluar, Modificar o Aprobar en Administración)
           </div>
-          <div class="pf-table-wrap" style="margin-bottom:16px;">
+          <div class="pf-table-wrap pf-fac-desktop-only" style="margin-bottom:16px;">
             <table class="pf-table">
               <thead>
                 <tr>
@@ -1183,6 +1221,7 @@ function obtenerPlantillaPedidosFacturacion() {
               </tbody>
             </table>
           </div>
+          <div id="pf-cola-facturacion-mobile" class="pf-mobile-cards" style="margin-bottom:14px;"></div>
 
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
             <div style="font-weight:700; color:#0f172a; font-size:13px;">
@@ -1203,7 +1242,7 @@ function obtenerPlantillaPedidosFacturacion() {
               <label for="pf-filtro-fac-hasta">Hasta</label>
               <input id="pf-filtro-fac-hasta" type="date" value="${_escaparPf(hoyIso)}" onchange="renderizarTablaFacturasPf()" />
             </div>
-            <div style="display:flex; gap:6px; align-items:center;">
+            <div class="pf-btn-fila">
               <button type="button" class="btn-accion-admin btn-primary-admin pf-btn-sm" style="height:31px;" onclick="filtrarFacturasSoloHoyPf()">
                 Solo Hoy
               </button>
@@ -1213,7 +1252,7 @@ function obtenerPlantillaPedidosFacturacion() {
             </div>
           </div>
 
-          <div class="pf-table-wrap">
+          <div class="pf-table-wrap pf-fac-desktop-only">
             <table class="pf-table">
               <thead>
                 <tr>
@@ -1232,6 +1271,7 @@ function obtenerPlantillaPedidosFacturacion() {
               </tbody>
             </table>
           </div>
+          <div id="pf-facturas-mobile" class="pf-mobile-cards"></div>
         ` : ''}
       </div>
     </div>
@@ -1271,8 +1311,8 @@ function obtenerPlantillaPedidosFacturacion() {
         </div>
 
         <div style="margin-top:12px; display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
-          <button type="button" class="btn-accion-admin btn-eliminar-usr pf-btn-sm" onclick="rechazarPedidoEvaluacionPf()">Rechazar Pedido</button>
-          <button type="button" class="btn-accion-admin btn-activar-usr pf-btn-sm" onclick="aprobarYFacturarPedidoPf()">Aprobar y Emitir Factura</button>
+          <button type="button" class="btn-accion-admin btn-eliminar-usr pf-btn-sm" style="height:34px;" onclick="rechazarPedidoEvaluacionPf()">Rechazar Pedido</button>
+          <button type="button" class="btn-accion-admin btn-activar-usr pf-btn-sm" style="height:34px;" onclick="aprobarYFacturarPedidoPf()">Aprobar y Emitir Factura</button>
         </div>
       </div>
     </div>
@@ -1851,6 +1891,7 @@ async function eliminarPedidoPf(pedidoId) {
 function renderizarColaFacturacionPf() {
   if (!_esAdministradorPf()) return;
   const tbody = document.getElementById('pf-tabla-cola-facturacion');
+  const mobileWrap = document.getElementById('pf-cola-facturacion-mobile');
   const elCola = document.getElementById('pf-kpi-fac-cola');
   if (!tbody) return;
 
@@ -1863,6 +1904,9 @@ function renderizarColaFacturacionPf() {
 
   if (cola.length === 0) {
     tbody.innerHTML = '<tr><td colspan="7">No hay pedidos pendientes por evaluar en facturación.</td></tr>';
+    if (mobileWrap) {
+      mobileWrap.innerHTML = '<div class="pf-m-card"><span class="pf-mini">No hay pedidos pendientes por evaluar en facturación.</span></div>';
+    }
     return;
   }
 
@@ -1893,6 +1937,41 @@ function renderizarColaFacturacionPf() {
       </tr>
     `;
   }).join('');
+
+  if (mobileWrap) {
+    mobileWrap.innerHTML = cola.map(p => {
+      const idJs = _escaparJsStrPf(p.id);
+      const items = _itemsDesdePedidoPf(p);
+      const undTot = items.reduce((a, b) => a + _unidadesRealesItemPf(b), 0);
+      const fechaTxt = _fechaHoraPf(p.fecha_creacion || p.created_at || p.fecha);
+      const nro = p.numero_pedido || `PED-${p.id}`;
+      const vend = p.vendedor || p.creado_por || '—';
+      const lista = _etiquetaEscalaPf(p.lista_precio || 'normal');
+      const totalUsd = _parsearNumeroPf(p.total_usd, 0);
+      const totalBs = _parsearNumeroPf(p.total_bs, 0);
+
+      return `
+        <div class="pf-m-card">
+          <div class="pf-m-top">
+            <div>
+              <div style="font-size:13.5px; font-weight:800; color:#0f172a;">${_escaparPf(nro)} · ${_escaparPf(p.cliente_nombre || 'Cliente')}</div>
+              <span class="pf-mini">${_escaparPf(fechaTxt)}</span>
+            </div>
+            <span class="pf-badge-pendiente">Pendiente</span>
+          </div>
+          <div class="pf-m-grid">
+            <div><span class="pf-m-lbl">Vendedor</span><span class="pf-m-val">${_escaparPf(vend)}</span></div>
+            <div><span class="pf-m-lbl">Lista</span><span class="pf-m-val">${_escaparPf(lista)}</span></div>
+            <div><span class="pf-m-lbl">Ítems</span><span class="pf-m-val">${undTot} und. (${items.length})</span></div>
+            <div><span class="pf-m-lbl">Total</span><span class="pf-m-val" style="color:#15803d;">${_usdPf(totalUsd)} <span class="pf-mini" style="display:inline;">(${_bsPf(totalBs, 2)})</span></span></div>
+          </div>
+          <button type="button" class="btn-accion-admin btn-activar-usr pf-m-btn" onclick="abrirModalEvaluarPedidoPf('${idJs}')">
+            Evaluar / Facturar
+          </button>
+        </div>
+      `;
+    }).join('');
+  }
 }
 
 function filtrarFacturasSoloHoyPf() {
@@ -1919,6 +1998,7 @@ function limpiarFiltrosFacturasPf() {
 function renderizarTablaFacturasPf() {
   if (!_esAdministradorPf()) return;
   const tbody = document.getElementById('pf-tabla-facturas');
+  const mobileWrap = document.getElementById('pf-facturas-mobile');
   if (!tbody) return;
 
   const hoy = _fechaLocalIsoPf(new Date());
@@ -1981,6 +2061,9 @@ function renderizarTablaFacturasPf() {
 
   if (filtradas.length === 0) {
     tbody.innerHTML = '<tr><td colspan="8">No hay facturas para el rango de fecha seleccionado.</td></tr>';
+    if (mobileWrap) {
+      mobileWrap.innerHTML = '<div class="pf-m-card"><span class="pf-mini">No hay facturas para el rango de fecha seleccionado.</span></div>';
+    }
     return;
   }
 
@@ -2006,6 +2089,37 @@ function renderizarTablaFacturasPf() {
       </tr>
     `;
   }).join('');
+
+  if (mobileWrap) {
+    mobileWrap.innerHTML = filtradas.map(fac => {
+      const idJs = _escaparJsStrPf(fac.id);
+      const nroFac = fac.numero_factura || `FAC-${fac.id}`;
+      const fechaTxt = _fechaHoraPf(fac.fecha_emision || fac.fecha_creacion || fac.created_at);
+      const pedRef = fac.numero_pedido || (fac.pedido_id ? `PED-${fac.pedido_id}` : '—');
+      const aprobadoPor = fac.aprobado_por || fac.creado_por || '—';
+      const totalUsd = _parsearNumeroPf(fac.total_usd, 0);
+      const totalBs = _parsearNumeroPf(fac.total_bs, 0);
+
+      return `
+        <div class="pf-m-card">
+          <div class="pf-m-top">
+            <div>
+              <div style="font-size:13.5px; font-weight:800; color:#0f172a;">${_escaparPf(nroFac)} · ${_escaparPf(fac.cliente_nombre || 'Cliente')}</div>
+              <span class="pf-mini">${_escaparPf(fechaTxt)} · Ref: ${_escaparPf(pedRef)}</span>
+            </div>
+            ${_badgeEstadoFacturaPf(fac.estado)}
+          </div>
+          <div class="pf-m-grid">
+            <div><span class="pf-m-lbl">Aprobado por</span><span class="pf-m-val">${_escaparPf(aprobadoPor)}</span></div>
+            <div><span class="pf-m-lbl">Total</span><span class="pf-m-val" style="color:#15803d;">${_usdPf(totalUsd)} <span class="pf-mini" style="display:inline;">(${_bsPf(totalBs, 2)})</span></span></div>
+          </div>
+          <button type="button" class="btn-accion-admin btn-editar-usr pf-m-btn" onclick="verDetalleFacturaPf('${idJs}')">
+            Ver Detalle
+          </button>
+        </div>
+      `;
+    }).join('');
+  }
 }
 
 function abrirModalEvaluarPedidoPf(pedidoId) {
