@@ -22,9 +22,28 @@ const ConsolidacionModule = {
     return detList.filter(d => Number(d.factura_id) === Number(facturaId));
   },
 
+  getConsolidacionesList() {
+    const baseList = AppState.consolidaciones || AppState.cargasConsolidadas || [];
+    let localList = [];
+    try {
+      localList = JSON.parse(localStorage.getItem("cons_local_backup") || "[]");
+    } catch (_) {
+      localList = [];
+    }
+
+    const merged = [...baseList];
+    const existingIds = new Set(baseList.map(c => String(c.id)));
+    localList.forEach(item => {
+      if (!existingIds.has(String(item.id))) {
+        merged.unshift(item);
+      }
+    });
+    return merged;
+  },
+
   getFacturasDisponibles() {
     const facturas = AppState.facturas || [];
-    const consolidaciones = AppState.consolidaciones || AppState.cargasConsolidadas || [];
+    const consolidaciones = this.getConsolidacionesList();
 
     const idsYaConsolidados = new Set();
     consolidaciones.forEach(cons => {
@@ -120,7 +139,10 @@ const ConsolidacionModule = {
 
       items.forEach(item => {
         const prod = this.getProductoById(item.producto_id) || {};
-        const upe = Math.max(1, Number(item.unidades_por_empaque || prod.unidades_por_empaque || 1));
+        const upe = Math.max(
+          1,
+          Number(item.unidades_por_empaque || prod.unidades_por_empaque || 1)
+        );
         const undTotales =
           item.unidades_totales !== undefined && item.unidades_totales !== null
             ? Number(item.unidades_totales)
@@ -274,7 +296,7 @@ const ConsolidacionModule = {
   },
 
   renderCargasConsolidadasListHtml() {
-    const listAll = AppState.consolidaciones || AppState.cargasConsolidadas || [];
+    const listAll = this.getConsolidacionesList();
     const q = (this.filterTexto || "").trim().toLowerCase();
     const estFilter = (this.filterEstado || "").trim().toUpperCase();
 
@@ -354,11 +376,11 @@ const ConsolidacionModule = {
                   <button
                     type="button"
                     class="btn btn-outline btn-sm"
-                    onclick="ConsolidacionModule.imprimirConsolidacion(${cons.id})"
+                    onclick="ConsolidacionModule.imprimirConsolidacion('${escapeHtml(String(cons.id))}')"
                     style="font-weight:600;"
                   >🖨️ Imprimir Reporte</button>
                   ${estado !== "DESPACHADA" && estado !== "ANULADA"
-                    ? `<button type="button" class="btn btn-primary btn-sm" onclick="ConsolidacionModule.marcarDespachada(${cons.id})">Marcar Despachada</button>`
+                    ? `<button type="button" class="btn btn-primary btn-sm" onclick="ConsolidacionModule.marcarDespachada('${escapeHtml(String(cons.id))}')">Marcar Despachada</button>`
                     : ""}
                 </div>
               </div>
@@ -500,25 +522,51 @@ const ConsolidacionModule = {
   },
 
   async writeConsolidacionRow(rowObj) {
-    const payload = { ...rowObj };
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const { data, error } = await supabaseClient
-        .from("consolidaciones")
-        .insert([payload])
-        .select()
-        .single();
+    const candidateTables = ["consolidaciones", "cargas_consolidadas", "consolidacion_carga"];
 
-      if (!error) return { data, error: null };
+    for (const tableName of candidateTables) {
+      let payload = { ...rowObj };
 
-      const missingCol = this.extractMissingColumn(error.message);
-      if (missingCol && Object.prototype.hasOwnProperty.call(payload, missingCol)) {
-        delete payload[missingCol];
-        continue;
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const { data, error } = await supabaseClient
+          .from(tableName)
+          .insert([payload])
+          .select()
+          .single();
+
+        if (!error) return { data, tableName, error: null, localFallback: false };
+
+        const msg = String(error.message || "");
+        const missingTable =
+          error.code === "PGRST205" ||
+          /could not find the table/i.test(msg);
+
+        if (missingTable) {
+          break;
+        }
+
+        const missingCol = this.extractMissingColumn(msg);
+        if (missingCol && Object.prototype.hasOwnProperty.call(payload, missingCol)) {
+          delete payload[missingCol];
+          continue;
+        }
+
+        return { data: null, tableName, error, localFallback: false };
       }
-
-      return { data: null, error };
     }
-    return { data: null, error: { message: "No se pudo guardar la consolidación por columnas incompatibles." } };
+
+    const localRow = {
+      ...rowObj,
+      id: Date.now(),
+      _localOnly: true
+    };
+    try {
+      const prevLocal = JSON.parse(localStorage.getItem("cons_local_backup") || "[]");
+      prevLocal.unshift(localRow);
+      localStorage.setItem("cons_local_backup", JSON.stringify(prevLocal.slice(0, 100)));
+    } catch (_) {}
+
+    return { data: localRow, tableName: null, error: null, localFallback: true };
   },
 
   async generarConsolidacion() {
@@ -564,7 +612,7 @@ const ConsolidacionModule = {
       tasa_cambio: Number(AppState.tasaActual || 1)
     };
 
-    const { data: savedCons, error } = await this.writeConsolidacionRow(rowPayload);
+    const { data: savedCons, error, localFallback } = await this.writeConsolidacionRow(rowPayload);
     if (error) return showToast(error.message, "error");
 
     const consFinal = {
@@ -573,42 +621,69 @@ const ConsolidacionModule = {
       _facturasSnapshot: facturasSeleccionadas
     };
 
-    try {
-      await supabaseClient
-        .from("facturas")
-        .update({ consolidacion_id: savedCons.id, estado_despacho: "CONSOLIDADA" })
-        .in("id", facturaIds);
-    } catch (_) {}
+    if (!localFallback && savedCons?.id) {
+      try {
+        await supabaseClient
+          .from("facturas")
+          .update({ consolidacion_id: savedCons.id, estado_despacho: "CONSOLIDADA" })
+          .in("id", facturaIds);
+      } catch (_) {}
+    }
 
     this.selectedFacturaIds.clear();
     this.lastConsolidacionDraft = consFinal;
 
-    if (typeof App !== "undefined" && App.reloadAll) {
+    if (!localFallback && typeof App !== "undefined" && App.reloadAll) {
       await App.reloadAll();
     } else {
       AppState.consolidaciones = [consFinal, ...(AppState.consolidaciones || [])];
-      this.render(document.getElementById("main-content") || document.body);
+      const targetContainer = document.getElementById("main-content") || document.querySelector(".module-container") || document.body;
+      this.render(targetContainer);
     }
 
-    showToast(`Consolidación ${numCons} generada`, "success");
+    showToast(
+      localFallback
+        ? `Consolidación ${numCons} generada en modo local (crea public.consolidaciones en Supabase para persistir en nube)`
+        : `Consolidación ${numCons} generada`,
+      "success"
+    );
     this.imprimirConsolidacion(consFinal);
   },
 
   async marcarDespachada(consId) {
-    const cons = (AppState.consolidaciones || AppState.cargasConsolidadas || []).find(
-      c => Number(c.id) === Number(consId)
+    const cons = this.getConsolidacionesList().find(
+      c => String(c.id) === String(consId)
     );
     if (!cons) return;
 
-    const { error } = await supabaseClient
-      .from("consolidaciones")
-      .update({ estado: "DESPACHADA" })
-      .eq("id", cons.id);
+    if (!cons._localOnly) {
+      const { error } = await supabaseClient
+        .from("consolidaciones")
+        .update({ estado: "DESPACHADA" })
+        .eq("id", cons.id);
 
-    if (error) return showToast(error.message, "error");
+      if (error && error.code !== "PGRST205") {
+        return showToast(error.message, "error");
+      }
+    }
+
+    try {
+      const prevLocal = JSON.parse(localStorage.getItem("cons_local_backup") || "[]");
+      const updatedLocal = prevLocal.map(item =>
+        String(item.id) === String(cons.id) ? { ...item, estado: "DESPACHADA" } : item
+      );
+      localStorage.setItem("cons_local_backup", JSON.stringify(updatedLocal));
+    } catch (_) {}
+
+    AppState.consolidaciones = (AppState.consolidaciones || []).map(item =>
+      String(item.id) === String(cons.id) ? { ...item, estado: "DESPACHADA" } : item
+    );
 
     showToast("Carga marcada como DESPACHADA", "success");
-    if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
+    this.refreshListaConsolidadas();
+    if (!cons._localOnly && typeof App !== "undefined" && App.reloadAll) {
+      await App.reloadAll();
+    }
   },
 
   imprimirConsolidacion(consIdOrDraft) {
@@ -617,7 +692,7 @@ const ConsolidacionModule = {
     if (typeof consIdOrDraft === "object" && consIdOrDraft !== null) {
       consObj = consIdOrDraft;
     } else {
-      const list = AppState.consolidaciones || AppState.cargasConsolidadas || [];
+      const list = this.getConsolidacionesList();
       consObj = list.find(
         c => String(c.id) === String(consIdOrDraft) || String(c.numero_consolidacion || c.codigo) === String(consIdOrDraft)
       );
