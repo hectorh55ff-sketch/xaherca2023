@@ -19,6 +19,13 @@
 
   window.PF_EMAIL_ENDPOINT = window.PF_EMAIL_ENDPOINT || '';
 
+  function _clienteDbPf() {
+    if (typeof db !== 'undefined' && db && typeof db.from === 'function') return db;
+    if (window.db && typeof window.db.from === 'function') return window.db;
+    if (window.supabaseClient && typeof window.supabaseClient.from === 'function') return window.supabaseClient;
+    return null;
+  }
+
   function _escaparPf(valor) {
     if (typeof window._escapar === 'function') return window._escapar(valor);
     return String(valor ?? '')
@@ -27,6 +34,14 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function _escaparJsStrPf(valor) {
+    return String(valor ?? '')
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, '&#39;')
+      .replace(/"/g, '&quot;')
+      .replace(/\r?\n/g, ' ');
   }
 
   function _usdPf(num) {
@@ -1136,14 +1151,12 @@
     const cats = Array.from(categoriasSet);
 
     if (catWrap) {
-      catWrap.innerHTML = cats.map(c => {
-        const cEsc = _escaparPf(c).replace(/'/g, "\\'");
-        return `
-          <button type="button" class="pf-cat-btn ${pfState.categoriaFiltro === c ? 'activo' : ''}" onclick="window.__pfSetCategoria('${cEsc}')">
-            ${_escaparPf(c)}
-          </button>
-        `;
-      }).join('');
+      catWrap.innerHTML = cats.map((c, idx) => `
+        <button type="button" class="pf-cat-btn ${pfState.categoriaFiltro === c ? 'activo' : ''}" onclick="window.__pfSetCategoriaIdx(${idx})">
+          ${_escaparPf(c)}
+        </button>
+      `).join('');
+      window.__pfCategoriasLista = cats;
     }
 
     const q = (document.getElementById('pf-pos-buscar')?.value || '').trim().toLowerCase();
@@ -1161,9 +1174,9 @@
       const sel = pfState.productoSeleccionado && String(pfState.productoSeleccionado.id) === String(p.id);
       const precio = _precioProductoPorEscalaPf(p, tipoCli);
       const stock = _stockProductoPf(p);
-      const idEsc = String(p.id).replace(/'/g, "\\'");
+      const idJs = _escaparJsStrPf(p.id);
       return `
-        <div class="pf-prod-card ${sel ? 'seleccionado' : ''}" onclick="seleccionarProductoPosPf('${idEsc}')">
+        <div class="pf-prod-card ${sel ? 'seleccionado' : ''}" onclick="seleccionarProductoPosPf('${idJs}')">
           <div class="pf-prod-meta">
             <span>${_escaparPf(_skuProductoPf(p))}</span>
             <span>Stock: ${stock}</span>
@@ -1179,8 +1192,9 @@
     todWrap.innerHTML = filtrados.map(pintarTarjeta).join('') || '<span class="pf-mini">No hay productos que coincidan.</span>';
   }
 
-  window.__pfSetCategoria = function (cat) {
-    pfState.categoriaFiltro = cat || 'Todo';
+  window.__pfSetCategoriaIdx = function (idx) {
+    const lista = Array.isArray(window.__pfCategoriasLista) ? window.__pfCategoriasLista : ['Todo'];
+    pfState.categoriaFiltro = lista[idx] || 'Todo';
     renderizarCatalogoProductosPosPf();
   };
 
@@ -1300,6 +1314,12 @@
       return;
     }
 
+    const clienteDb = _clienteDbPf();
+    if (!clienteDb) {
+      alert('No se encontró la conexión activa de base de datos.');
+      return;
+    }
+
     const totalUsd = Number(
       pfState.itemsPedido.reduce((acc, it) => acc + Number(it.cantidad || 0) * Number(it.precio_unitario_usd || 0), 0).toFixed(4)
     );
@@ -1312,7 +1332,7 @@
 
     const numeroPedido = `PED-${String((pfState.pedidosCache.length || 0) + 1).padStart(4, '0')}`;
 
-    const { error } = await window.db.from('pedidos').insert({
+    const { error } = await clienteDb.from('pedidos').insert({
       numero_pedido: numeroPedido,
       cliente_id: pfState.clienteActual.id,
       cliente_nombre: pfState.clienteActual.nombre || pfState.clienteActual.razon_social || 'Cliente',
@@ -1411,7 +1431,7 @@
     }
 
     tbody.innerHTML = filtrados.map(p => {
-      const idEsc = String(p.id).replace(/'/g, "\\'");
+      const idJs = _escaparJsStrPf(p.id);
       const items = _itemsDesdePedidoPf(p);
       const undTot = items.reduce((a, b) => a + Number(b.cantidad || 0), 0);
       const fechaTxt = _fechaHoraPf(p.fecha_creacion || p.created_at || p.fecha);
@@ -1432,8 +1452,8 @@
           <td>${_badgeEstadoPedidoPf(p.estado)}</td>
           <td>
             <div class="pf-actions">
-              <button type="button" class="btn-accion-admin btn-editar-usr" onclick="abrirModalEvaluarPedidoPf('${idEsc}')">Revisar</button>
-              <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarPedidoPf('${idEsc}')">Borrar</button>
+              <button type="button" class="btn-accion-admin btn-editar-usr" onclick="abrirModalEvaluarPedidoPf('${idJs}')">Revisar</button>
+              <button type="button" class="btn-accion-admin btn-eliminar-usr" onclick="eliminarPedidoPf('${idJs}')">Borrar</button>
             </div>
           </td>
         </tr>
@@ -1443,7 +1463,9 @@
 
   async function eliminarPedidoPf(pedidoId) {
     if (!confirm('¿Eliminar este pedido de SQL?')) return;
-    const { error } = await window.db.from('pedidos').delete().eq('id', pedidoId);
+    const clienteDb = _clienteDbPf();
+    if (!clienteDb) return;
+    const { error } = await clienteDb.from('pedidos').delete().eq('id', pedidoId);
     if (error) {
       alert('Error eliminando pedido: ' + error.message);
       return;
@@ -1469,7 +1491,7 @@
     }
 
     tbody.innerHTML = cola.map(p => {
-      const idEsc = String(p.id).replace(/'/g, "\\'");
+      const idJs = _escaparJsStrPf(p.id);
       const items = _itemsDesdePedidoPf(p);
       const undTot = items.reduce((a, b) => a + Number(b.cantidad || 0), 0);
       const fechaTxt = _fechaHoraPf(p.fecha_creacion || p.created_at || p.fecha);
@@ -1489,7 +1511,7 @@
           <td style="text-align:right;">${_bsPf(totalBs, 2)}</td>
           <td>
             <div class="pf-actions">
-              <button type="button" class="btn-accion-admin btn-activar-usr" onclick="abrirModalEvaluarPedidoPf('${idEsc}')">Evaluar / Facturar</button>
+              <button type="button" class="btn-accion-admin btn-activar-usr" onclick="abrirModalEvaluarPedidoPf('${idJs}')">Evaluar / Facturar</button>
             </div>
           </td>
         </tr>
@@ -1566,7 +1588,7 @@
     }
 
     tbody.innerHTML = filtradas.map(fac => {
-      const idEsc = String(fac.id).replace(/'/g, "\\'");
+      const idJs = _escaparJsStrPf(fac.id);
       const nroFac = fac.numero_factura || `FAC-${fac.id}`;
       const fechaTxt = _fechaHoraPf(fac.fecha_emision || fac.fecha_creacion || fac.created_at);
       const pedRef = fac.numero_pedido || (fac.pedido_id ? `PED-${fac.pedido_id}` : '—');
@@ -1582,7 +1604,7 @@
           <td style="text-align:right;">${_bsPf(fac.total_bs || 0, 2)}</td>
           <td>${_badgeEstadoFacturaPf(fac.estado)}</td>
           <td>
-            <button type="button" class="btn-accion-admin btn-editar-usr pf-btn-sm" onclick="verDetalleFacturaPf('${idEsc}')">Ver</button>
+            <button type="button" class="btn-accion-admin btn-editar-usr pf-btn-sm" onclick="verDetalleFacturaPf('${idJs}')">Ver</button>
           </td>
         </tr>
       `;
@@ -1650,8 +1672,10 @@
   async function rechazarPedidoEvaluacionPf() {
     if (!pfState.pedidoEditandoFacturacion) return;
     if (!confirm('¿Rechazar este pedido?')) return;
+    const clienteDb = _clienteDbPf();
+    if (!clienteDb) return;
 
-    const { error } = await window.db
+    const { error } = await clienteDb
       .from('pedidos')
       .update({ estado: 'rechazado' })
       .eq('id', pfState.pedidoEditandoFacturacion.id);
@@ -1666,6 +1690,9 @@
   }
 
   async function _descontarStockProductosFacturaPf(items) {
+    const clienteDb = _clienteDbPf();
+    if (!clienteDb) return;
+
     for (const it of items) {
       if (!it?.producto_id) continue;
       const cant = Math.abs(Number(it.cantidad || 0));
@@ -1678,7 +1705,7 @@
       const stockActual = _stockProductoPf(prod);
       const nuevoStock = Math.max(0, stockActual - cant);
 
-      await window.db
+      await clienteDb
         .from('productos')
         .update({ [campoStock]: nuevoStock })
         .eq('id', prod.id);
@@ -1687,6 +1714,11 @@
 
   async function aprobarYFacturarPedidoPf() {
     if (!pfState.pedidoEditandoFacturacion) return;
+    const clienteDb = _clienteDbPf();
+    if (!clienteDb) {
+      alert('No se encontró la conexión activa de base de datos.');
+      return;
+    }
 
     const ped = pfState.pedidoEditandoFacturacion;
     const items = pfState.itemsEdicionFacturacion;
@@ -1702,7 +1734,7 @@
     const despAct = _calcularCasillerosEnDespachoPf(items);
     const totalCasPend = pendPrev + despAct;
 
-    const { error: errFac } = await window.db.from('facturas').insert({
+    const { error: errFac } = await clienteDb.from('facturas').insert({
       numero_factura: numeroFactura,
       pedido_id: ped.id,
       numero_pedido: ped.numero_pedido || null,
@@ -1730,7 +1762,7 @@
 
     await _descontarStockProductosFacturaPf(items);
 
-    await window.db
+    await clienteDb
       .from('pedidos')
       .update({ estado: 'aprobado_facturado' })
       .eq('id', ped.id);
@@ -1801,9 +1833,9 @@
 
   async function _leerTablaSeguraPf(tabla) {
     try {
-      const clienteSupabase = window.db || window.supabaseClient || window.supabase;
-      if (!clienteSupabase || typeof clienteSupabase.from !== 'function') return [];
-      const { data, error } = await clienteSupabase.from(tabla).select('*');
+      const clienteDb = _clienteDbPf();
+      if (!clienteDb) return [];
+      const { data, error } = await clienteDb.from(tabla).select('*');
       if (error) return [];
       return Array.isArray(data) ? data : [];
     } catch (_) {
