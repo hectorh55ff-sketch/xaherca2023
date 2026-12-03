@@ -5,9 +5,11 @@ let _cbCobros = [];
 let _cbMovCasilleros = [];
 let _cbClientes = [];
 let _cbProductos = [];
+let _cbSaldoExternoCasilleros = [];
 let _cbSubpestana = 'analisis';
 let _cbFacturaAbonoActiva = null;
 let _cbErroresCarga = [];
+let _cbClienteElegidoManual = false;
 const _cbClientesExpandidos = new Set();
 
 const _CB_TIPOS_PAGO = [
@@ -303,6 +305,7 @@ function _cbResumenCasillerosPorCliente() {
         devueltos: 0,
         cobrados: 0,
         pendientes: 0,
+        saldo_oficial_ext: null,
         monto_cobrado_usd: 0,
         monto_cobrado_bs: 0
       });
@@ -336,8 +339,33 @@ function _cbResumenCasillerosPorCliente() {
     }
   }
 
+  for (const ext of _cbSaldoExternoCasilleros) {
+    const row = asegurar(ext.cliente_id, ext.cliente_nombre);
+    if (ext.entregados !== undefined && ext.entregados !== null) {
+      row.entregados = Math.max(row.entregados, Math.max(0, Math.round(_cbNum(ext.entregados, 0))));
+    }
+    if (ext.devueltos !== undefined && ext.devueltos !== null) {
+      row.devueltos = Math.max(row.devueltos, Math.max(0, Math.round(_cbNum(ext.devueltos, 0))));
+    }
+    if (ext.cobrados !== undefined && ext.cobrados !== null) {
+      row.cobrados = Math.max(row.cobrados, Math.max(0, Math.round(_cbNum(ext.cobrados, 0))));
+    }
+    if (ext.saldo_pendiente !== undefined && ext.saldo_pendiente !== null) {
+      const sp = Math.max(0, Math.round(_cbNum(ext.saldo_pendiente, 0)));
+      row.saldo_oficial_ext = (row.saldo_oficial_ext ?? 0) + sp;
+    }
+  }
+
   const lista = Array.from(mapa.values()).map(r => {
-    r.pendientes = Math.max(0, r.entregados - r.devueltos - r.cobrados);
+    const calculado = Math.max(0, r.entregados - r.devueltos - r.cobrados);
+    if (r.saldo_oficial_ext !== null) {
+      r.pendientes = r.saldo_oficial_ext;
+      if (r.pendientes > 0 && r.entregados < r.pendientes + r.devueltos + r.cobrados) {
+        r.entregados = r.pendientes + r.devueltos + r.cobrados;
+      }
+    } else {
+      r.pendientes = calculado;
+    }
     return r;
   });
 
@@ -602,7 +630,7 @@ function obtenerPlantillaCobranzas() {
             <div class="cb-form-grid">
               <div>
                 <label for="cb-cas-cliente">Cliente *</label>
-                <select id="cb-cas-cliente" onchange="autocompletarCasillerosClienteCb()">
+                <select id="cb-cas-cliente" onchange="onSeleccionClienteCasilleroCb()">
                   <option value="">-- Selecciona cliente --</option>
                 </select>
               </div>
@@ -1198,45 +1226,72 @@ function _poblarSelectClientesCasillerosCb() {
   const sel = document.getElementById('cb-cas-cliente');
   if (!sel) return;
   const actual = sel.value;
+  const resumen = _cbResumenCasillerosPorCliente();
 
   const mapa = new Map();
+  for (const r of resumen) {
+    const idKey = r.cliente_id != null && String(r.cliente_id).trim() !== ''
+      ? String(r.cliente_id)
+      : `nom:${_cbNormNombre(r.cliente_nombre)}`;
+    mapa.set(idKey, { id: idKey, nombre: r.cliente_nombre, pendientes: r.pendientes });
+  }
   for (const c of _cbClientes) {
-    if (c.id != null) mapa.set(String(c.id), c.nombre || c.razon_social || `Cliente ${c.id}`);
+    if (c.id != null) {
+      const idStr = String(c.id);
+      const nom = c.nombre || c.razon_social || `Cliente ${c.id}`;
+      const rMatch = resumen.find(r => String(r.cliente_id) === idStr || _cbNormNombre(r.cliente_nombre) === _cbNormNombre(nom));
+      if (!mapa.has(idStr)) {
+        mapa.set(idStr, { id: idStr, nombre: nom, pendientes: rMatch ? rMatch.pendientes : 0 });
+      }
+    }
   }
   for (const f of _cbFacturas) {
-    if (f.cliente_id != null) mapa.set(String(f.cliente_id), f.cliente_nombre || `Cliente ${f.cliente_id}`);
-  }
-  for (const r of _cbResumenCasillerosPorCliente()) {
-    if (r.cliente_id != null && !mapa.has(String(r.cliente_id))) {
-      mapa.set(String(r.cliente_id), r.cliente_nombre);
+    if (f.cliente_id != null) {
+      const idStr = String(f.cliente_id);
+      const nom = f.cliente_nombre || `Cliente ${f.cliente_id}`;
+      if (!mapa.has(idStr)) {
+        mapa.set(idStr, { id: idStr, nombre: nom, pendientes: 0 });
+      }
     }
   }
 
-  const opciones = Array.from(mapa.entries())
-    .map(([id, nombre]) => ({ id, nombre }))
-    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  const opciones = Array.from(mapa.values())
+    .sort((a, b) => b.pendientes - a.pendientes || a.nombre.localeCompare(b.nombre, 'es'));
 
   sel.innerHTML = '<option value="">-- Selecciona cliente --</option>' +
-    opciones.map(o => `<option value="${_cbEsc(o.id)}">${_cbEsc(o.nombre)}</option>`).join('');
+    opciones.map(o => `<option value="${_cbEsc(o.id)}">${_cbEsc(o.nombre)}${o.pendientes > 0 ? ` (${o.pendientes} pend.)` : ''}</option>`).join('');
 
-  if (actual && opciones.some(o => String(o.id) === String(actual))) {
+  if (_cbClienteElegidoManual && actual && opciones.some(o => String(o.id) === String(actual))) {
     sel.value = actual;
-  } else if (opciones.length > 0 && !actual) {
-    sel.value = opciones[0].id;
+  } else {
+    const conPend = opciones.find(o => o.pendientes > 0);
+    if (conPend) {
+      sel.value = conPend.id;
+    } else if (actual && opciones.some(o => String(o.id) === String(actual))) {
+      sel.value = actual;
+    } else if (opciones.length > 0) {
+      sel.value = opciones[0].id;
+    }
   }
+}
+
+function onSeleccionClienteCasilleroCb() {
+  _cbClienteElegidoManual = true;
+  autocompletarCasillerosClienteCb();
 }
 
 function autocompletarCasillerosClienteCb() {
   const sel = document.getElementById('cb-cas-cliente');
   const cliId = sel?.value || '';
-  const cliNombre = sel?.selectedOptions?.[0]?.textContent || '';
+  const rawTexto = sel?.selectedOptions?.[0]?.textContent || '';
+  const cliNombre = rawTexto.replace(/\s*\(\d+\s*pend\.\)\s*$/i, '').trim();
   const cantEl = document.getElementById('cb-cas-cant');
 
   if (!cliId && !cliNombre) return;
 
   const lista = _cbResumenCasillerosPorCliente();
   const res = lista.find(r =>
-    (cliId && String(r.cliente_id) === String(cliId)) ||
+    (cliId && (String(r.cliente_id) === String(cliId) || `nom:${_cbNormNombre(r.cliente_nombre)}` === String(cliId))) ||
     (cliNombre && _cbNormNombre(r.cliente_nombre) === _cbNormNombre(cliNombre))
   );
 
@@ -1282,7 +1337,8 @@ function sincronizarCasilleroUsdABsCb() {
 async function registrarMovimientoCasilleroCb() {
   const cliSel = document.getElementById('cb-cas-cliente');
   const cliId = cliSel?.value || '';
-  const cliNombre = cliSel?.selectedOptions?.[0]?.textContent || '';
+  const rawTexto = cliSel?.selectedOptions?.[0]?.textContent || '';
+  const cliNombre = rawTexto.replace(/\s*\(\d+\s*pend\.\)\s*$/i, '').trim();
   const tipoMov = document.getElementById('cb-cas-tipo-mov')?.value || 'cobro_casillero';
   const cant = Math.max(0, Math.round(_cbNum(document.getElementById('cb-cas-cant')?.value, 0)));
   const precioUsd = Math.max(0, _cbNum(document.getElementById('cb-cas-precio-usd')?.value, 0));
@@ -1292,7 +1348,7 @@ async function registrarMovimientoCasilleroCb() {
   const montoBs = tipoMov === 'cobro_casillero' ? Math.max(0, _cbNum(document.getElementById('cb-cas-monto-bs')?.value, montoUsd * tasa)) : 0;
   const ref = (document.getElementById('cb-cas-ref')?.value || '').trim();
 
-  if (!cliId) {
+  if (!cliId && !cliNombre) {
     alert('Selecciona un cliente.');
     return;
   }
@@ -1311,7 +1367,9 @@ async function registrarMovimientoCasilleroCb() {
     return;
   }
 
-  const cliNumId = Number.isFinite(Number(cliId)) ? Number(cliId) : null;
+  const cliNumId = cliId && !String(cliId).startsWith('nom:') && Number.isFinite(Number(cliId))
+    ? Number(cliId)
+    : null;
   const recibo = _cbSiguienteRecibo('CAS');
   const payload = {
     recibo_codigo: recibo,
@@ -1342,6 +1400,7 @@ async function registrarMovimientoCasilleroCb() {
     return;
   }
 
+  _cbClienteElegidoManual = false;
   const msgEl = document.getElementById('cb-msg');
   if (msgEl) msgEl.textContent = `Movimiento de casilleros ${recibo} guardado para ${cliNombre}.`;
 
@@ -1686,6 +1745,42 @@ async function _leerTablaCb(tabla) {
   }
 }
 
+async function _cargarSaldoExternoCasillerosCb() {
+  const candidatos = [
+    window.saldosCasillerosClientes,
+    window.reporteCasillerosClientes,
+    window.casillerosPorCliente
+  ];
+  for (const arr of candidatos) {
+    if (Array.isArray(arr) && arr.length > 0) {
+      return arr.map(item => ({
+        cliente_id: item.cliente_id ?? item.id_cliente ?? null,
+        cliente_nombre: item.cliente_nombre ?? item.cliente ?? item.nombre ?? 'Cliente',
+        entregados: item.entregados ?? item.total_entregados ?? null,
+        devueltos: item.devueltos ?? item.total_devueltos ?? null,
+        cobrados: item.cobrados ?? item.total_cobrados ?? null,
+        saldo_pendiente: item.saldo_pendiente ?? item.saldo_en_cliente ?? item.pendientes ?? item.saldo ?? null
+      }));
+    }
+  }
+
+  for (const vista of ['vista_saldo_casilleros_clientes', 'casilleros_saldo_clientes']) {
+    const filas = await _leerTablaCb(vista);
+    if (filas.length > 0) {
+      return filas.map(item => ({
+        cliente_id: item.cliente_id ?? item.id_cliente ?? null,
+        cliente_nombre: item.cliente_nombre ?? item.cliente ?? item.nombre ?? 'Cliente',
+        entregados: item.entregados ?? item.total_entregados ?? null,
+        devueltos: item.devueltos ?? item.total_devueltos ?? null,
+        cobrados: item.cobrados ?? item.total_cobrados ?? null,
+        saldo_pendiente: item.saldo_pendiente ?? item.saldo_en_cliente ?? item.pendientes ?? item.saldo ?? null
+      }));
+    }
+  }
+
+  return [];
+}
+
 async function cargarCobranzas() {
   const host =
     document.getElementById('contenedor-cobranzas') ||
@@ -1697,12 +1792,13 @@ async function cargarCobranzas() {
 
   _cbErroresCarga = [];
 
-  const [facturas, cobros, movCas, clientes, productos] = await Promise.all([
+  const [facturas, cobros, movCas, clientes, productos, saldoExt] = await Promise.all([
     _leerTablaCb('facturas'),
     _leerTablaCb('cobros_facturas'),
     _leerTablaCb('movimientos_casilleros'),
     _leerTablaCb('clientes'),
-    _leerTablaCb('productos')
+    _leerTablaCb('productos'),
+    _cargarSaldoExternoCasillerosCb()
   ]);
 
   _cbFacturas = [...facturas].sort((a, b) => new Date(b.created_at || b.fecha_emision || 0).getTime() - new Date(a.created_at || a.fecha_emision || 0).getTime());
@@ -1710,6 +1806,7 @@ async function cargarCobranzas() {
   _cbMovCasilleros = [...movCas].sort((a, b) => new Date(b.fecha_registro || 0).getTime() - new Date(a.fecha_registro || 0).getTime());
   _cbClientes = clientes;
   _cbProductos = productos;
+  _cbSaldoExternoCasilleros = saldoExt;
 
   const errEl = document.getElementById('cb-err');
   if (errEl) {
@@ -1738,6 +1835,7 @@ Object.assign(window, {
   recalcularPagoDesdeUsdCb,
   recalcularPagoDesdeBsCb,
   guardarCobroFacturaCb,
+  onSeleccionClienteCasilleroCb,
   autocompletarCasillerosClienteCb,
   toggleCamposPagoCasilleroCb,
   recalcularMontoCasilleroCb,
