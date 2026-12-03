@@ -400,15 +400,7 @@ const PedidosModule = {
     const tasa = Number(AppState.tasaActual || 1);
 
     container.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
-        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-          <button
-            type="button"
-            id="btn-ped-nuevo-cliente"
-            style="background:#0284c7; color:#ffffff; border:none; padding:7px 14px; border-radius:6px; font-size:0.82rem; font-weight:600; cursor:pointer;"
-          >+ Agregar Nuevo Cliente</button>
-        </div>
-
+      <div style="display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem;">
           <span class="muted">Tasa: <strong>${fmtTasa(tasa)}</strong></span>
           <select id="ped-currency-mode" style="padding:5px 8px; border-radius:6px; border:1px solid #cbd5e1; font-size:0.78rem;">
@@ -635,10 +627,6 @@ const PedidosModule = {
     const searchInp = document.getElementById("ped-search-q");
     const currSel = document.getElementById("ped-currency-mode");
 
-    document.getElementById("btn-ped-nuevo-cliente")?.addEventListener("click", () => {
-      this.openNuevoClienteModal();
-    });
-
     currSel?.addEventListener("change", () => {
       this.displayCurrency = currSel.value || "AMBAS";
       this.refreshCatalogUI();
@@ -684,77 +672,6 @@ const PedidosModule = {
     document.getElementById("form-pedido")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       await this.guardarPedido();
-    });
-  },
-
-  openNuevoClienteModal() {
-    if (typeof hasPerm === "function" && !hasPerm("clientes", "crear")) {
-      return showToast("Sin permiso para crear clientes", "error");
-    }
-
-    openModal("Agregar Nuevo Cliente", `
-      <form id="form-quick-cliente">
-        <div class="grid-2">
-          <div class="form-group">
-            <label>Razón Social / Nombre</label>
-            <input type="text" id="qcli-nombre" required />
-          </div>
-          <div class="form-group">
-            <label>RIF / Cédula</label>
-            <input type="text" id="qcli-rif" placeholder="J-00000000-0" />
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="form-group">
-            <label>Teléfono</label>
-            <input type="text" id="qcli-tel" />
-          </div>
-          <div class="form-group">
-            <label>Lista de Precios</label>
-            <select id="qcli-tipo-precio">
-              <option value="normal">Normal</option>
-              <option value="mayorista">Mayorista</option>
-              <option value="distribuidor">Distribuidor</option>
-            </select>
-          </div>
-        </div>
-        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
-          <button type="button" class="btn btn-outline" onclick="closeModal()">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Guardar y Seleccionar</button>
-        </div>
-      </form>
-    `);
-
-    document.getElementById("form-quick-cliente").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const payload = {
-        razon_social: document.getElementById("qcli-nombre").value.trim(),
-        rif: document.getElementById("qcli-rif").value.trim().slice(0, 20) || "00000",
-        telefono: document.getElementById("qcli-tel").value.trim().slice(0, 20) || null,
-        tipo_precio: document.getElementById("qcli-tipo-precio").value
-      };
-
-      const { data, error } = await supabaseClient.from("clientes").insert([payload]).select().single();
-      if (error) return showToast(error.message, "error");
-
-      if (typeof App !== "undefined" && App.reloadAll) {
-        await App.reloadAll();
-      } else {
-        AppState.clientes = [...(AppState.clientes || []), data];
-      }
-
-      const cliSel = document.getElementById("ped-cli");
-      if (cliSel) {
-        cliSel.innerHTML = `<option value="">-- Seleccionar cliente --</option>` +
-          (AppState.clientes || []).map(c => `<option value="${c.id}">${escapeHtml(c.razon_social || c.nombre || "Cliente")}</option>`).join("");
-        cliSel.value = data.id;
-      }
-
-      closeModal();
-      showToast("Cliente creado y seleccionado", "success");
-      this.recalculateDraftPricesForCliente();
-      this.refreshCatalogUI();
-      this.refreshOrderPanelUI();
     });
   },
 
