@@ -1,6 +1,11 @@
 const PedidosModule = {
   itemsDraft: [],
   editingPedidoId: null,
+  selectedProdId: null,
+  showPhotos: false,
+  displayCurrency: "AMBAS",
+  selectedCategoryId: "",
+  recentProdIds: [],
 
   getClienteNivelPrecio(cli) {
     if (!cli) return "normal";
@@ -30,6 +35,21 @@ const PedidosModule = {
     return Number(prod.precio_normal_usd ?? prod.precio_mayorista_usd ?? prod.precio_distribuidor_usd ?? 0);
   },
 
+  getClienteDeudaUsd(cliId) {
+    if (!cliId) return 0;
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
+    if (cli && (cli.saldo_cxc_usd !== undefined || cli.deuda_usd !== undefined || cli.saldo_pendiente_usd !== undefined)) {
+      return Number(cli.saldo_cxc_usd ?? cli.deuda_usd ?? cli.saldo_pendiente_usd ?? 0);
+    }
+    const facturas = (AppState.facturas || []).filter(
+      f => Number(f.cliente_id) === Number(cliId) && String(f.estado || "").toUpperCase() !== "ANULADA"
+    );
+    return facturas.reduce((acc, f) => {
+      const saldo = f.saldo_cxc_usd !== undefined && f.saldo_cxc_usd !== null ? Number(f.saldo_cxc_usd) : Number(f.total_usd || 0);
+      return acc + Math.max(0, saldo);
+    }, 0);
+  },
+
   getClienteCasillerosPendientes(cliId) {
     if (!cliId) return 0;
     const movs = (AppState.movimientosCasilleros || []).filter(
@@ -48,12 +68,22 @@ const PedidosModule = {
     }, 0);
   },
 
-  renderClienteContextBar(cliId) {
+  formatPriceBadge(usdVal) {
+    const tasa = Number(AppState.tasaActual || 1);
+    const usd = Number(usdVal || 0);
+    if (this.displayCurrency === "BS") return fmtBs(usd * tasa);
+    if (this.displayCurrency === "AMBAS") return `${fmtUSD(usd)} · ${fmtBs(usd * tasa)}`;
+    return fmtUSD(usd);
+  },
+
+  renderClienteCard(cliId) {
     const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
+    const condicion = (document.getElementById("ped-condicion")?.value || "Crédito");
+
     if (!cli) {
       return `
-        <div id="ped-cli-context" style="background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px; padding:10px 14px; margin-bottom:14px; color:#64748b; font-size:0.84rem;">
-          Selecciona un <strong>Cliente</strong> para ver automáticamente su lista de precios (Normal / Mayorista / Distribuidor) y estado de casilleros.
+        <div id="ped-cli-card" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; margin-bottom:14px; color:#64748b; font-size:0.84rem;">
+          Selecciona un <strong>Cliente</strong> para consultar su RIF, lista de precios, deuda y casilleros en calle.
         </div>
       `;
     }
@@ -63,40 +93,41 @@ const PedidosModule = {
       nivel === "distribuidor" ? "Distribuidor" :
       nivel === "mayorista" ? "Mayorista" : "Normal";
 
-    const badgeBg =
-      nivel === "distribuidor" ? "#e0e7ff" :
-      nivel === "mayorista" ? "#dcfce7" : "#e0f2fe";
-    const badgeColor =
-      nivel === "distribuidor" ? "#3730a3" :
-      nivel === "mayorista" ? "#15803d" : "#0369a1";
-
-    const casPend = this.getClienteCasillerosPendientes(cli.id);
+    const deudaUsd = this.getClienteDeudaUsd(cli.id);
+    const casCalle = Math.max(0, this.getClienteCasillerosPendientes(cli.id));
 
     return `
-      <div id="ped-cli-context" style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:8px; padding:10px 14px; margin-bottom:14px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; font-size:0.84rem;">
-        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
-          <strong>${escapeHtml(cli.razon_social || cli.nombre || "Cliente")}</strong>
-          ${cli.rif ? `<span class="muted">• RIF: ${escapeHtml(cli.rif)}</span>` : ""}
-          ${cli.telefono ? `<span class="muted">• Tel: ${escapeHtml(cli.telefono)}</span>` : ""}
-          <span style="background:${badgeBg}; color:${badgeColor}; padding:2px 8px; border-radius:999px; font-weight:700; font-size:0.75rem;">
-            Lista: ${nivelLabel}
-          </span>
-        </div>
+      <div id="ped-cli-card" style="background:#fff1f2; border:1px solid #fecdd3; border-radius:10px; padding:12px 14px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
         <div>
-          Casilleros en cliente: <strong>${Math.max(0, casPend)}</strong>
+          <div style="font-size:0.98rem; font-weight:700; color:#0f172a;">${escapeHtml(cli.razon_social || cli.nombre || "Cliente")}</div>
+          <div style="font-size:0.78rem; color:#475569; margin-top:2px;">
+            RIF: <strong>${escapeHtml(cli.rif || "00000")}</strong> · Lista: <strong>${nivelLabel}</strong>
+          </div>
+          <div style="margin-top:8px;">
+            <span style="display:inline-block; background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 9px; border-radius:999px; font-size:0.73rem; font-weight:600;">
+              Condición seleccionada: ${escapeHtml(condicion)}
+            </span>
+          </div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:0.95rem; font-weight:700; color:#be123c;">Deuda: ${fmtUSD(deudaUsd)}</div>
+          <div style="font-size:0.78rem; color:#475569; margin-top:2px;">Casilleros en calle: <strong>${casCalle}</strong></div>
         </div>
       </div>
     `;
   },
 
-  renderProductoOptionsHtml(selectedId = "", cliId = "") {
-    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
-    const catId = document.getElementById("ped-flt-cat")?.value || "";
-    const q = (document.getElementById("ped-flt-q")?.value || "").trim().toLowerCase();
+  getFilteredCatalogProducts() {
+    const q = (document.getElementById("ped-search-q")?.value || "").trim().toLowerCase();
+    const catFilter = this.selectedCategoryId;
 
-    const productos = (AppState.productos || []).filter(p => {
+    return (AppState.productos || []).filter(p => {
       if (p.activo === false) return false;
-      if (catId && String(p.categoria_id) !== String(catId)) return false;
+      if (catFilter === "__SIN_CAT__") {
+        if (p.categoria_id) return false;
+      } else if (catFilter) {
+        if (String(p.categoria_id) !== String(catFilter)) return false;
+      }
       if (q) {
         const sku = String(p.sku || "").toLowerCase();
         const nom = String(p.nombre || "").toLowerCase();
@@ -104,239 +135,463 @@ const PedidosModule = {
       }
       return true;
     });
+  },
+
+  renderProductTile(p, cli) {
+    const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+    const stockUnd = Number(p.stock_unidades || 0);
+    const agotado = stockUnd <= 0;
+    const precio = this.getPrecioPorCliente(p, cli);
+    const presLabel = p.presentacion || "bto";
+    const skuCode = String(p.sku || "SKU").trim();
+    const initials = skuCode.slice(0, 4).toUpperCase();
+    const isSelected = Number(this.selectedProdId) === Number(p.id);
+
+    const visualBlock = this.showPhotos
+      ? `<div style="height:54px; display:flex; align-items:center; justify-content:center; margin:6px 0; background:#f8fafc; border-radius:6px; overflow:hidden; border:1px solid #f1f5f9;">
+           <img src="${escapeHtml(p.imagen_url || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='48'%3E%3Crect width='64' height='48' fill='%23eef2ff'/%3E%3Ctext x='50%25' y='58%25' font-size='11' font-family='sans-serif' text-anchor='middle' fill='%234f46e5'%3E" + encodeURIComponent(initials) + "%3C/text%3E%3C/svg%3E")}" alt="${escapeHtml(skuCode)}" style="max-height:100%; max-width:100%; object-fit:contain;" />
+         </div>`
+      : `<div style="background:#eef2ff; color:#3730a3; font-weight:700; font-size:0.86rem; letter-spacing:0.5px; text-align:center; padding:8px 6px; border-radius:6px; margin:6px 0;">
+           ${escapeHtml(initials)}
+         </div>`;
 
     return `
-      <option value="">-- Seleccionar SKU (${productos.length} disponibles) --</option>
-      ${productos.map(p => {
-        const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
-        const precio = this.getPrecioPorCliente(p, cli);
-        const stockUnd = Number(p.stock_unidades || 0);
-        const isSel = String(p.id) === String(selectedId) ? "selected" : "";
-        return `
-          <option
-            value="${p.id}"
-            data-precio="${precio}"
-            data-upe="${upe}"
-            ${isSel}
-          >${escapeHtml(p.sku)} — ${escapeHtml(p.nombre)} (${escapeHtml(p.presentacion || "emp")} x${upe}) • ${fmtUSD(precio)} • Stock: ${stockUnd} und</option>
-        `;
-      }).join("")}
+      <div
+        role="button"
+        tabindex="0"
+        onclick="PedidosModule.onSelectProductTile(${p.id})"
+        style="
+          background:#ffffff;
+          border:1.5px solid ${isSelected ? "#0284c7" : "#e2e8f0"};
+          border-radius:10px;
+          padding:9px 10px;
+          cursor:pointer;
+          display:flex;
+          flex-direction:column;
+          justify-content:space-between;
+          transition:transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+          box-shadow:${isSelected ? "0 0 0 2px rgba(2,132,199,0.18)" : "0 1px 2px rgba(15,23,42,0.04)"};
+        "
+      >
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:0.68rem;">
+            <span style="color:#64748b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(skuCode)}</span>
+            ${agotado
+              ? `<span style="background:#fee2e2; color:#b91c1c; font-weight:700; padding:1px 6px; border-radius:999px;">Agotado</span>`
+              : `<span style="color:#64748b; white-space:nowrap;">Stock: ${stockUnd} (${upe}/${escapeHtml(presLabel)})</span>`}
+          </div>
+
+          ${visualBlock}
+
+          <div style="font-size:0.8rem; font-weight:700; color:#0f172a; line-height:1.25; margin-bottom:6px; word-break:break-word;">
+            ${escapeHtml(p.nombre)}
+          </div>
+        </div>
+
+        <div style="background:#f8fafc; border-top:1px solid #f1f5f9; border-radius:6px; padding:5px 6px; text-align:center; font-size:0.8rem; font-weight:700; color:#0284c7;">
+          ${this.formatPriceBadge(precio)} / ${escapeHtml(presLabel)}
+        </div>
+      </div>
+    `;
+  },
+
+  renderCatalogGridHtml() {
+    const cliId = document.getElementById("ped-cli")?.value || "";
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
+    const filtered = this.getFilteredCatalogProducts();
+
+    const recientesList = this.recentProdIds
+      .map(id => filtered.find(p => Number(p.id) === Number(id)))
+      .filter(Boolean)
+      .slice(0, 4);
+
+    const gridStyle = "display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px;";
+
+    const recientesHtml = recientesList.length
+      ? `
+        <div style="margin-bottom:14px;">
+          <div style="font-size:0.7rem; font-weight:700; letter-spacing:0.06em; color:#64748b; text-transform:uppercase; margin-bottom:7px;">RECIENTES</div>
+          <div style="${gridStyle}">
+            ${recientesList.map(p => this.renderProductTile(p, cli)).join("")}
+          </div>
+        </div>
+      `
+      : "";
+
+    const productosHtml = filtered.length
+      ? `<div style="${gridStyle}">${filtered.map(p => this.renderProductTile(p, cli)).join("")}</div>`
+      : `<div style="text-align:center; padding:24px; color:#64748b; background:#f8fafc; border-radius:8px; border:1px dashed #cbd5e1;">No hay productos que coincidan con el filtro.</div>`;
+
+    return `
+      <div id="ped-catalog-container">
+        ${recientesHtml}
+        <div>
+          <div style="font-size:0.7rem; font-weight:700; letter-spacing:0.06em; color:#64748b; text-transform:uppercase; margin-bottom:7px;">PRODUCTOS</div>
+          ${productosHtml}
+        </div>
+      </div>
+    `;
+  },
+
+  renderCategoryPillsHtml() {
+    const categorias = AppState.categorias || [];
+    const pillBase = "border:1px solid #e2e8f0; padding:4px 12px; border-radius:999px; font-size:0.76rem; font-weight:600; cursor:pointer; transition:all 0.12s ease;";
+    const activeStyle = "background:#d946ef; color:#ffffff; border-color:#d946ef;";
+    const inactiveStyle = "background:#f8fafc; color:#334155;";
+
+    return `
+      <div id="ped-cat-pills" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+        <button type="button" data-cat="" style="${pillBase} ${this.selectedCategoryId === "" ? activeStyle : inactiveStyle}">Todo</button>
+        ${categorias.map(c => {
+          const isAct = String(this.selectedCategoryId) === String(c.id);
+          return `<button type="button" data-cat="${c.id}" style="${pillBase} ${isAct ? activeStyle : inactiveStyle}">${escapeHtml(c.nombre)}</button>`;
+        }).join("")}
+        <button type="button" data-cat="__SIN_CAT__" style="${pillBase} ${this.selectedCategoryId === "__SIN_CAT__" ? activeStyle : inactiveStyle}">Sin Categoría</button>
+      </div>
+    `;
+  },
+
+  renderSelectedProductBoxHtml() {
+    const p = (AppState.productos || []).find(x => Number(x.id) === Number(this.selectedProdId));
+    const cliId = document.getElementById("ped-cli")?.value || "";
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
+
+    if (!p) {
+      return `
+        <div id="ped-selected-box" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; margin-bottom:12px;">
+          <div style="font-size:0.68rem; font-weight:700; letter-spacing:0.06em; color:#64748b; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
+          <div style="font-size:0.8rem; color:#64748b; margin-top:4px;">Toca un cuadrito de producto para cargarlo aquí.</div>
+        </div>
+      `;
+    }
+
+    const precio = this.getPrecioPorCliente(p, cli);
+    const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+
+    return `
+      <div id="ped-selected-box" style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:10px; padding:10px 12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <div>
+          <div style="font-size:0.66rem; font-weight:700; letter-spacing:0.06em; color:#0369a1; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
+          <div style="font-size:0.85rem; font-weight:700; color:#0f172a; margin-top:2px;">${escapeHtml(p.sku)} — ${escapeHtml(p.nombre)}</div>
+          <div style="font-size:0.74rem; color:#475569;">${escapeHtml(p.presentacion || "emp")} x${upe} · Precio: <strong>${fmtUSD(precio)}</strong></div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" onclick="PedidosModule.addProductToDraft(${p.id}, 1)">+1</button>
+      </div>
+    `;
+  },
+
+  renderCasilleroBannerHtml() {
+    const cliId = document.getElementById("ped-cli")?.value || "";
+    const pendientePrev = cliId ? Math.max(0, this.getClienteCasillerosPendientes(cliId)) : 0;
+
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
+    const enDespacho = this.itemsDraft.reduce((acc, item) => {
+      const p = prodMap[Number(item.producto_id)] || {};
+      const llevaCas = Boolean(p.lleva_casillero ?? item.lleva_casillero);
+      if (!llevaCas) return acc;
+      return acc + Math.max(0, Math.floor(Number(item.cantidad || 0)));
+    }, 0);
+
+    const totalPend = pendientePrev + enDespacho;
+
+    return `
+      <div id="ped-cas-banner" style="background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; border-radius:8px; padding:9px 12px; font-size:0.78rem; font-weight:600; margin-bottom:12px;">
+        Casillero pendiente: ${pendientePrev} · Casillero en este despacho: ${enDespacho} = Total casillero pendiente: ${totalPend}
+      </div>
+    `;
+  },
+
+  renderDraftItemsTableHtml() {
+    if (!this.itemsDraft.length) {
+      return `
+        <div id="ped-draft-table-wrap" style="border:1px solid #e2e8f0; border-radius:8px; overflow-x:auto; margin-bottom:12px;">
+          <table style="margin:0;">
+            <thead>
+              <tr>
+                <th>SKU</th>
+                <th>FEFO</th>
+                <th>CANT.</th>
+                <th>PRECIO</th>
+                <th>SUBTOTAL</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td colspan="6" style="text-align:center; padding:18px 10px; color:#64748b; font-size:0.8rem;">
+                  Aún no hay productos añadidos al pedido.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
+
+    return `
+      <div id="ped-draft-table-wrap" style="border:1px solid #e2e8f0; border-radius:8px; overflow-x:auto; margin-bottom:12px;">
+        <table style="margin:0;">
+          <thead>
+            <tr>
+              <th>SKU</th>
+              <th>FEFO</th>
+              <th>CANT.</th>
+              <th>PRECIO</th>
+              <th>SUBTOTAL</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            ${this.itemsDraft.map((item, idx) => {
+              const p = prodMap[Number(item.producto_id)] || {};
+              const cant = Number(item.cantidad || 0);
+              const precio = Number(item.precio_unitario_usd || 0);
+              const sub = cant * precio;
+              return `
+                <tr>
+                  <td>
+                    <div style="font-weight:700; font-size:0.78rem;">${escapeHtml(p.sku || item.sku || "")}</div>
+                    <div style="font-size:0.7rem; color:#64748b; max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.nombre || item.nombre || "")}</div>
+                  </td>
+                  <td style="font-size:0.72rem; color:#64748b;">${escapeHtml(item.fefo || p.fefo || "-")}</td>
+                  <td>
+                    <div style="display:inline-flex; align-items:center; gap:4px;">
+                      <button type="button" class="btn btn-outline btn-sm" style="padding:0 6px; line-height:1.4;" onclick="PedidosModule.stepDraftQty(${idx}, -1)">-</button>
+                      <strong style="font-size:0.78rem;">${cant}</strong>
+                      <button type="button" class="btn btn-outline btn-sm" style="padding:0 6px; line-height:1.4;" onclick="PedidosModule.stepDraftQty(${idx}, 1)">+</button>
+                    </div>
+                  </td>
+                  <td style="font-size:0.76rem;">${fmtUSD(precio)}</td>
+                  <td style="font-size:0.78rem;"><strong>${fmtUSD(sub)}</strong></td>
+                  <td>
+                    <button type="button" class="btn btn-danger btn-sm" style="padding:1px 6px; font-size:0.7rem;" onclick="PedidosModule.removeDraftItem(${idx})">×</button>
+                  </td>
+                </tr>
+              `;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    `;
+  },
+
+  renderTotalBoxHtml() {
+    const tasa = Number(AppState.tasaActual || 1);
+    const totalUsd = this.itemsDraft.reduce(
+      (acc, item) => acc + Number(item.cantidad || 0) * Number(item.precio_unitario_usd || 0),
+      0
+    );
+    const totalBs = totalUsd * tasa;
+
+    return `
+      <div id="ped-total-box" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; margin-bottom:12px;">
+        <div style="font-size:0.68rem; font-weight:700; letter-spacing:0.06em; color:#64748b; text-transform:uppercase;">TOTAL PEDIDO</div>
+        <div style="font-size:1.15rem; font-weight:800; color:#0f172a; margin-top:4px;">
+          ${fmtUSD(totalUsd)} <span style="font-weight:600; color:#475569;">· ${fmtBs(totalBs)}</span>
+        </div>
+      </div>
     `;
   },
 
   render(container) {
     const clientes = AppState.clientes || [];
-    const categorias = AppState.categorias || [];
     const tasa = Number(AppState.tasaActual || 1);
 
     container.innerHTML = `
-      <div class="card">
-        <div class="card-header" style="align-items:flex-start;">
-          <div>
-            <h3 id="ped-form-title">Tomar Pedido de Preventa</h3>
-            <span class="muted" style="font-size:0.8rem;">Selecciona cliente, filtra por categoría/SKU y arma el pedido rápido</span>
-          </div>
-          <div style="text-align:right; font-size:0.82rem;">
-            <div>Tasa del día: <strong>${fmtTasa(tasa)}</strong></div>
-            <div class="muted" style="font-size:0.75rem;">Precios calculados en $ y Bs.</div>
-          </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <button
+            type="button"
+            id="btn-ped-nuevo-cliente"
+            style="background:#0284c7; color:#ffffff; border:none; padding:7px 14px; border-radius:6px; font-size:0.82rem; font-weight:600; cursor:pointer;"
+          >+ Agregar Nuevo Cliente</button>
+
+          <button
+            type="button"
+            id="btn-ped-ir-facturacion"
+            style="background:#b45309; color:#ffffff; border:none; padding:7px 14px; border-radius:6px; font-size:0.82rem; font-weight:600; cursor:pointer;"
+          >Ir a Facturación</button>
         </div>
 
-        <form id="form-pedido">
-          <div class="grid-4">
-            <div class="form-group">
-              <label>Cliente</label>
-              <select id="ped-cli" required>
-                <option value="">-- Seleccionar cliente --</option>
-                ${clientes.map(c => `<option value="${c.id}">${escapeHtml(c.razon_social || c.nombre || "Cliente")}</option>`).join("")}
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label>N° Pedido / Control</label>
-              <input type="text" id="ped-num" placeholder="Auto o manual (Ej: PED-001)" />
-            </div>
-
-            <div class="form-group">
-              <label>Fecha del Pedido</label>
-              <input type="date" id="ped-fecha" value="${new Date().toISOString().slice(0, 10)}" required />
-            </div>
-
-            <div class="form-group">
-              <label>Observación / Ruta</label>
-              <input type="text" id="ped-obs" placeholder="Ej: Entrega en la mañana..." />
-            </div>
-          </div>
-
-          ${this.renderClienteContextBar("")}
-
-          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px; margin-bottom:14px;">
-            <div class="grid-2" style="margin-bottom:10px;">
-              <div class="form-group" style="margin-bottom:0;">
-                <label>Filtrar Categoría</label>
-                <select id="ped-flt-cat">
-                  <option value="">Todas las categorías</option>
-                  ${categorias.map(cat => `<option value="${cat.id}">${escapeHtml(cat.nombre)}</option>`).join("")}
-                </select>
-              </div>
-              <div class="form-group" style="margin-bottom:0;">
-                <label>Buscar por SKU o Nombre</label>
-                <input type="text" id="ped-flt-q" placeholder="Escribe SKU o nombre para filtrar..." />
-              </div>
-            </div>
-
-            <div class="grid-4" style="align-items:end;">
-              <div class="form-group" style="margin-bottom:0;">
-                <label>Producto (SKU)</label>
-                <select id="ped-item-prod">
-                  ${this.renderProductoOptionsHtml()}
-                </select>
-              </div>
-
-              <div class="form-group" style="margin-bottom:0;">
-                <label>Cantidad (Empaques / Und)</label>
-                <input type="number" min="0.01" step="0.01" id="ped-item-cant" value="1" />
-              </div>
-
-              <div class="form-group" style="margin-bottom:0;">
-                <label>Precio Unit. ($)</label>
-                <input type="number" min="0" step="0.0001" id="ped-item-precio" value="0" />
-              </div>
-
-              <div class="form-group" style="margin-bottom:0;">
-                <button
-                  type="button"
-                  id="btn-add-ped-item"
-                  style="
-                    width:100%;
-                    background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
-                    color:#ffffff;
-                    border:1px solid #0284c7;
-                    padding:8px 12px;
-                    border-radius:6px;
-                    font-weight:600;
-                    font-size:0.84rem;
-                    cursor:pointer;
-                    box-shadow:0 2px 6px rgba(2,132,199,0.22);
-                  "
-                >+ Agregar al Pedido</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="table-responsive" style="margin-bottom:14px;">
-            <table>
-              <thead>
-                <tr>
-                  <th>SKU / PRODUCTO</th>
-                  <th>PRESENTACIÓN</th>
-                  <th>CANTIDAD</th>
-                  <th>UNIDADES TOT.</th>
-                  <th>PRECIO UNIT. ($)</th>
-                  <th>SUBTOTAL ($ / BS.)</th>
-                  <th>CASILLERO</th>
-                  <th>ACCIÓN</th>
-                </tr>
-              </thead>
-              <tbody id="tbody-ped-items">
-                ${this.renderDraftItemsRows()}
-              </tbody>
-            </table>
-          </div>
-
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-            <div id="ped-totales-box" style="font-size:0.92rem;">
-              ${this.renderTotalesHtml()}
-            </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button type="submit" class="btn btn-primary" id="btn-save-pedido">Guardar Pedido</button>
-              <button type="button" class="btn btn-outline" id="btn-reset-pedido">Limpiar</button>
-            </div>
-          </div>
-        </form>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem;">
+          <span class="muted">Tasa: <strong>${fmtTasa(tasa)}</strong></span>
+          <select id="ped-currency-mode" style="padding:5px 8px; border-radius:6px; border:1px solid #cbd5e1; font-size:0.78rem;">
+            <option value="USD" ${this.displayCurrency === "USD" ? "selected" : ""}>$ Dólares</option>
+            <option value="BS" ${this.displayCurrency === "BS" ? "selected" : ""}>Bs. Bolívares</option>
+            <option value="AMBAS" ${this.displayCurrency === "AMBAS" ? "selected" : ""}>$ y Bs.</option>
+          </select>
+          <button
+            type="button"
+            id="btn-ped-toggle-fotos"
+            style="background:${this.showPhotos ? "#0f172a" : "#ffffff"}; color:${this.showPhotos ? "#ffffff" : "#334155"}; border:1px solid #cbd5e1; padding:5px 10px; border-radius:6px; font-size:0.78rem; font-weight:600; cursor:pointer;"
+          >${this.showPhotos ? "Ocultar fotos" : "Mostrar fotos"}</button>
+        </div>
       </div>
 
-      ${this.renderHistorialPedidosCard()}
+      <form id="form-pedido">
+        <div style="display:grid; grid-template-columns:minmax(0, 1.65fr) minmax(300px, 1fr); gap:16px; align-items:start;" class="ped-main-grid">
+          <div class="card" style="margin-bottom:0;">
+            <div class="grid-2">
+              <div class="form-group">
+                <label>Cliente</label>
+                <select id="ped-cli" required>
+                  <option value="">-- Seleccionar cliente --</option>
+                  ${clientes.map(c => `<option value="${c.id}">${escapeHtml(c.razon_social || c.nombre || "Cliente")}</option>`).join("")}
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label>Condición</label>
+                <select id="ped-condicion">
+                  <option value="Crédito">Crédito</option>
+                  <option value="Contado">Contado</option>
+                </select>
+              </div>
+            </div>
+
+            ${this.renderClienteCard("")}
+
+            ${this.renderCategoryPillsHtml()}
+
+            <div style="display:flex; gap:8px; margin-bottom:14px;">
+              <input
+                type="text"
+                id="ped-search-q"
+                placeholder="Buscar productos por nombre o SKU..."
+                style="flex:1;"
+              />
+              <button type="button" class="btn btn-dark" id="btn-ped-clear-search">Limpiar</button>
+            </div>
+
+            ${this.renderCatalogGridHtml()}
+          </div>
+
+          <div class="card" style="margin-bottom:0;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <h3 id="ped-form-title" style="margin:0; font-size:1rem;">Resumen de Pedido</h3>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-reset-pedido">Limpiar</button>
+            </div>
+
+            <div class="grid-2" style="margin-bottom:10px;">
+              <div class="form-group" style="margin-bottom:0;">
+                <label style="font-size:0.75rem;">N° Pedido</label>
+                <input type="text" id="ped-num" placeholder="Auto (PED-...)" />
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label style="font-size:0.75rem;">Fecha</label>
+                <input type="date" id="ped-fecha" value="${new Date().toISOString().slice(0, 10)}" required />
+              </div>
+            </div>
+
+            ${this.renderSelectedProductBoxHtml()}
+            ${this.renderDraftItemsTableHtml()}
+            ${this.renderCasilleroBannerHtml()}
+
+            <div class="form-group">
+              <label style="font-size:0.75rem;">Observaciones del Vendedor</label>
+              <input type="text" id="ped-obs" placeholder="Ej: Revisar envases en calle, entregar temprano..." />
+            </div>
+
+            ${this.renderTotalBoxHtml()}
+
+            <button
+              type="submit"
+              id="btn-save-pedido"
+              style="
+                width:100%;
+                background:#16a34a;
+                color:#ffffff;
+                border:none;
+                padding:11px 16px;
+                border-radius:8px;
+                font-size:0.9rem;
+                font-weight:700;
+                cursor:pointer;
+                box-shadow:0 2px 6px rgba(22,163,74,0.25);
+              "
+            >Enviar Pedido a Facturación</button>
+          </div>
+        </div>
+      </form>
+
+      <div style="margin-top:18px;">
+        ${this.renderHistorialPedidosCard()}
+      </div>
     `;
 
     this.bindFormularioEvents();
     this.bindHistorialPedidosEvents();
   },
 
-  renderDraftItemsRows() {
-    if (!this.itemsDraft.length) {
-      return `<tr><td colspan="8" class="text-center muted">Aún no has agregado productos a este pedido.</td></tr>`;
+  refreshCatalogUI() {
+    const pillsEl = document.getElementById("ped-cat-pills");
+    if (pillsEl) pillsEl.outerHTML = this.renderCategoryPillsHtml();
+
+    const gridEl = document.getElementById("ped-catalog-container");
+    if (gridEl) gridEl.outerHTML = this.renderCatalogGridHtml();
+
+    this.bindCategoryPillEvents();
+  },
+
+  refreshOrderPanelUI() {
+    const cliId = document.getElementById("ped-cli")?.value || "";
+    const cliCardEl = document.getElementById("ped-cli-card");
+    if (cliCardEl) cliCardEl.outerHTML = this.renderClienteCard(cliId);
+
+    const selBoxEl = document.getElementById("ped-selected-box");
+    if (selBoxEl) selBoxEl.outerHTML = this.renderSelectedProductBoxHtml();
+
+    const tblWrapEl = document.getElementById("ped-draft-table-wrap");
+    if (tblWrapEl) tblWrapEl.outerHTML = this.renderDraftItemsTableHtml();
+
+    const casBannerEl = document.getElementById("ped-cas-banner");
+    if (casBannerEl) casBannerEl.outerHTML = this.renderCasilleroBannerHtml();
+
+    const totBoxEl = document.getElementById("ped-total-box");
+    if (totBoxEl) totBoxEl.outerHTML = this.renderTotalBoxHtml();
+  },
+
+  onSelectProductTile(prodId) {
+    const p = (AppState.productos || []).find(x => Number(x.id) === Number(prodId));
+    if (!p) return;
+    this.selectedProdId = p.id;
+    this.addProductToDraft(p.id, 1);
+  },
+
+  addProductToDraft(prodId, qtyToAdd = 1) {
+    const p = (AppState.productos || []).find(x => Number(x.id) === Number(prodId));
+    if (!p) return;
+
+    const cliId = document.getElementById("ped-cli")?.value || "";
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
+    const precio = this.getPrecioPorCliente(p, cli);
+    const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+    const addQty = Math.max(0.01, Number(qtyToAdd || 1));
+
+    const existingIdx = this.itemsDraft.findIndex(x => Number(x.producto_id) === Number(p.id));
+    if (existingIdx >= 0) {
+      this.itemsDraft[existingIdx].cantidad = Number((Number(this.itemsDraft[existingIdx].cantidad || 0) + addQty).toFixed(2));
+      this.itemsDraft[existingIdx].precio_unitario_usd = precio;
+    } else {
+      this.itemsDraft.push({
+        producto_id: p.id,
+        sku: p.sku || "",
+        nombre: p.nombre || "",
+        presentacion: p.presentacion || "unidad",
+        unidades_por_empaque: upe,
+        cantidad: addQty,
+        precio_unitario_usd: precio,
+        lleva_casillero: Boolean(p.lleva_casillero),
+        tipo_casillero_id: p.tipo_casillero_id || null
+      });
     }
 
-    const tasa = Number(AppState.tasaActual || 1);
-    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
-    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [Number(t.id), t.nombre]));
+    this.recentProdIds = [p.id, ...this.recentProdIds.filter(id => Number(id) !== Number(p.id))].slice(0, 6);
 
-    return this.itemsDraft.map((item, idx) => {
-      const p = prodMap[Number(item.producto_id)] || {};
-      const upe = Math.max(1, Number(item.unidades_por_empaque || p.unidades_por_empaque || 1));
-      const cant = Number(item.cantidad || 0);
-      const precio = Number(item.precio_unitario_usd || 0);
-      const undTot = Math.round(cant * upe);
-      const subUsd = cant * precio;
-      const subBs = subUsd * tasa;
-
-      const llevaCas = Boolean(p.lleva_casillero ?? item.lleva_casillero);
-      const casNombre = casMap[Number(p.tipo_casillero_id || item.tipo_casillero_id)] || "Retornable";
-      const casCant = llevaCas ? Math.floor(cant) : 0;
-
-      return `
-        <tr>
-          <td><strong>${escapeHtml(p.sku || "")}</strong> — ${escapeHtml(p.nombre || item.nombre || "Producto")}</td>
-          <td>${escapeHtml(p.presentacion || item.presentacion || "unidad")} (${upe} und)</td>
-          <td>
-            <div style="display:inline-flex; align-items:center; gap:5px;">
-              <button type="button" class="btn btn-outline btn-sm" style="padding:1px 7px;" onclick="PedidosModule.stepDraftQty(${idx}, -1)">-</button>
-              <strong>${cant}</strong>
-              <button type="button" class="btn btn-outline btn-sm" style="padding:1px 7px;" onclick="PedidosModule.stepDraftQty(${idx}, 1)">+</button>
-            </div>
-          </td>
-          <td><strong>${undTot}</strong> und</td>
-          <td>${fmtUSD(precio)}</td>
-          <td>
-            <div><strong>${fmtUSD(subUsd)}</strong></div>
-            <div class="muted" style="font-size:0.75rem;">${fmtBs(subBs)}</div>
-          </td>
-          <td>
-            ${llevaCas
-              ? `<span class="badge badge-warning">${casCant} ${escapeHtml(casNombre)}</span>`
-              : `<span class="muted">-</span>`}
-          </td>
-          <td>
-            <button type="button" class="btn btn-danger btn-sm" onclick="PedidosModule.removeDraftItem(${idx})">Quitar</button>
-          </td>
-        </tr>
-      `;
-    }).join("");
-  },
-
-  renderTotalesHtml() {
-    const tasa = Number(AppState.tasaActual || 1);
-    const totalUsd = this.itemsDraft.reduce(
-      (acc, item) => acc + Number(item.cantidad || 0) * Number(item.precio_unitario_usd || 0),
-      0
-    );
-    const totalUnd = this.itemsDraft.reduce((acc, item) => {
-      const upe = Math.max(1, Number(item.unidades_por_empaque || 1));
-      return acc + Math.round(Number(item.cantidad || 0) * upe);
-    }, 0);
-
-    return `
-      <span>Ítems: <strong>${this.itemsDraft.length}</strong> (${totalUnd} und)</span>
-      <span style="margin-left:14px;">Total Pedido: <strong>${fmtUSD(totalUsd)}</strong> <span class="muted">(${fmtBs(totalUsd * tasa)})</span></span>
-    `;
-  },
-
-  refreshDraftUI() {
-    const tbody = document.getElementById("tbody-ped-items");
-    if (tbody) tbody.innerHTML = this.renderDraftItemsRows();
-    const totBox = document.getElementById("ped-totales-box");
-    if (totBox) totBox.innerHTML = this.renderTotalesHtml();
+    this.refreshCatalogUI();
+    this.refreshOrderPanelUI();
   },
 
   stepDraftQty(index, delta) {
@@ -348,27 +603,12 @@ const PedidosModule = {
       return;
     }
     item.cantidad = Number(nextVal.toFixed(2));
-    this.refreshDraftUI();
+    this.refreshOrderPanelUI();
   },
 
   removeDraftItem(index) {
     this.itemsDraft.splice(index, 1);
-    this.refreshDraftUI();
-  },
-
-  syncProductSelectAndPrice(keepSelectedId = "") {
-    const cliId = document.getElementById("ped-cli")?.value || "";
-    const prodSel = document.getElementById("ped-item-prod");
-    const precioInp = document.getElementById("ped-item-precio");
-    if (!prodSel) return;
-
-    const currentId = keepSelectedId || prodSel.value;
-    prodSel.innerHTML = this.renderProductoOptionsHtml(currentId, cliId);
-
-    const opt = prodSel.options[prodSel.selectedIndex];
-    if (opt && opt.value && precioInp) {
-      precioInp.value = Number(opt.dataset.precio || 0);
-    }
+    this.refreshOrderPanelUI();
   },
 
   recalculateDraftPricesForCliente() {
@@ -384,69 +624,74 @@ const PedidosModule = {
         precio_unitario_usd: this.getPrecioPorCliente(prod, cli)
       };
     });
+  },
 
-    this.refreshDraftUI();
+  bindCategoryPillEvents() {
+    document.querySelectorAll("#ped-cat-pills button[data-cat]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        this.selectedCategoryId = btn.dataset.cat || "";
+        this.refreshCatalogUI();
+      });
+    });
   },
 
   bindFormularioEvents() {
     const cliSel = document.getElementById("ped-cli");
-    const catFlt = document.getElementById("ped-flt-cat");
-    const qFlt = document.getElementById("ped-flt-q");
-    const prodSel = document.getElementById("ped-item-prod");
-    const precioInp = document.getElementById("ped-item-precio");
+    const condSel = document.getElementById("ped-condicion");
+    const searchInp = document.getElementById("ped-search-q");
+    const currSel = document.getElementById("ped-currency-mode");
+
+    document.getElementById("btn-ped-nuevo-cliente")?.addEventListener("click", () => {
+      this.openNuevoClienteModal();
+    });
+
+    document.getElementById("btn-ped-ir-facturacion")?.addEventListener("click", () => {
+      if (typeof FacturacionModule !== "undefined" && FacturacionModule.render) {
+        const main = document.getElementById("main-view") || document.getElementById("app-view") || document.querySelector("main");
+        if (main) FacturacionModule.render(main);
+      } else if (typeof App !== "undefined" && typeof App.navigate === "function") {
+        App.navigate("facturacion");
+      } else {
+        showToast("Abre la pestaña Facturación en el menú lateral", "info");
+      }
+    });
+
+    currSel?.addEventListener("change", () => {
+      this.displayCurrency = currSel.value || "AMBAS";
+      this.refreshCatalogUI();
+    });
+
+    document.getElementById("btn-ped-toggle-fotos")?.addEventListener("click", () => {
+      this.showPhotos = !this.showPhotos;
+      const btn = document.getElementById("btn-ped-toggle-fotos");
+      if (btn) {
+        btn.textContent = this.showPhotos ? "Ocultar fotos" : "Mostrar fotos";
+        btn.style.background = this.showPhotos ? "#0f172a" : "#ffffff";
+        btn.style.color = this.showPhotos ? "#ffffff" : "#334155";
+      }
+      this.refreshCatalogUI();
+    });
 
     cliSel?.addEventListener("change", () => {
-      const ctxEl = document.getElementById("ped-cli-context");
-      if (ctxEl) {
-        ctxEl.outerHTML = this.renderClienteContextBar(cliSel.value);
-      }
-      this.syncProductSelectAndPrice();
       this.recalculateDraftPricesForCliente();
+      this.refreshCatalogUI();
+      this.refreshOrderPanelUI();
     });
 
-    catFlt?.addEventListener("change", () => this.syncProductSelectAndPrice());
-    qFlt?.addEventListener("input", () => this.syncProductSelectAndPrice());
-
-    prodSel?.addEventListener("change", () => {
-      const opt = prodSel.options[prodSel.selectedIndex];
-      if (precioInp) {
-        precioInp.value = opt && opt.value ? Number(opt.dataset.precio || 0) : 0;
-      }
+    condSel?.addEventListener("change", () => {
+      this.refreshOrderPanelUI();
     });
 
-    document.getElementById("btn-add-ped-item")?.addEventListener("click", () => {
-      const prodId = parseInt(prodSel?.value || "0", 10);
-      const cant = parseFloat(document.getElementById("ped-item-cant")?.value || "0");
-      const precio = parseFloat(precioInp?.value || "0");
+    this.bindCategoryPillEvents();
 
-      if (!prodId || cant <= 0) {
-        return showToast("Selecciona un producto y una cantidad mayor a cero", "error");
-      }
+    searchInp?.addEventListener("input", () => {
+      this.refreshCatalogUI();
+    });
 
-      const p = (AppState.productos || []).find(x => Number(x.id) === prodId);
-      const upe = Math.max(1, Number(p?.unidades_por_empaque || 1));
-
-      const existingIdx = this.itemsDraft.findIndex(x => Number(x.producto_id) === prodId);
-      if (existingIdx >= 0) {
-        this.itemsDraft[existingIdx].cantidad = Number((Number(this.itemsDraft[existingIdx].cantidad || 0) + cant).toFixed(2));
-        this.itemsDraft[existingIdx].precio_unitario_usd = precio >= 0 ? precio : this.itemsDraft[existingIdx].precio_unitario_usd;
-      } else {
-        this.itemsDraft.push({
-          producto_id: prodId,
-          nombre: p?.nombre || "",
-          presentacion: p?.presentacion || "unidad",
-          unidades_por_empaque: upe,
-          cantidad: cant,
-          precio_unitario_usd: precio >= 0 ? precio : 0,
-          lleva_casillero: Boolean(p?.lleva_casillero),
-          tipo_casillero_id: p?.tipo_casillero_id || null
-        });
-      }
-
-      const cantInp = document.getElementById("ped-item-cant");
-      if (cantInp) cantInp.value = 1;
-
-      this.refreshDraftUI();
+    document.getElementById("btn-ped-clear-search")?.addEventListener("click", () => {
+      if (searchInp) searchInp.value = "";
+      this.selectedCategoryId = "";
+      this.refreshCatalogUI();
     });
 
     document.getElementById("btn-reset-pedido")?.addEventListener("click", () => {
@@ -459,27 +704,97 @@ const PedidosModule = {
     });
   },
 
+  openNuevoClienteModal() {
+    if (typeof hasPerm === "function" && !hasPerm("clientes", "crear")) {
+      return showToast("Sin permiso para crear clientes", "error");
+    }
+
+    openModal("Agregar Nuevo Cliente", `
+      <form id="form-quick-cliente">
+        <div class="grid-2">
+          <div class="form-group">
+            <label>Razón Social / Nombre</label>
+            <input type="text" id="qcli-nombre" required />
+          </div>
+          <div class="form-group">
+            <label>RIF / Cédula</label>
+            <input type="text" id="qcli-rif" placeholder="J-00000000-0" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="form-group">
+            <label>Teléfono</label>
+            <input type="text" id="qcli-tel" />
+          </div>
+          <div class="form-group">
+            <label>Lista de Precios</label>
+            <select id="qcli-tipo-precio">
+              <option value="normal">Normal</option>
+              <option value="mayorista">Mayorista</option>
+              <option value="distribuidor">Distribuidor</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
+          <button type="button" class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar y Seleccionar</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById("form-quick-cliente").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const payload = {
+        razon_social: document.getElementById("qcli-nombre").value.trim(),
+        rif: document.getElementById("qcli-rif").value.trim() || "00000",
+        telefono: document.getElementById("qcli-tel").value.trim() || null,
+        tipo_precio: document.getElementById("qcli-tipo-precio").value
+      };
+
+      const { data, error } = await supabaseClient.from("clientes").insert([payload]).select().single();
+      if (error) return showToast(error.message, "error");
+
+      if (typeof App !== "undefined" && App.reloadAll) {
+        await App.reloadAll();
+      } else {
+        AppState.clientes = [...(AppState.clientes || []), data];
+      }
+
+      const cliSel = document.getElementById("ped-cli");
+      if (cliSel) {
+        cliSel.innerHTML = `<option value="">-- Seleccionar cliente --</option>` +
+          (AppState.clientes || []).map(c => `<option value="${c.id}">${escapeHtml(c.razon_social || c.nombre || "Cliente")}</option>`).join("");
+        cliSel.value = data.id;
+      }
+
+      closeModal();
+      showToast("Cliente creado y seleccionado", "success");
+      this.recalculateDraftPricesForCliente();
+      this.refreshCatalogUI();
+      this.refreshOrderPanelUI();
+    });
+  },
+
   resetFormulario() {
     this.editingPedidoId = null;
+    this.selectedProdId = null;
     this.itemsDraft = [];
+    this.selectedCategoryId = "";
 
     const form = document.getElementById("form-pedido");
     if (form) form.reset();
 
     const titleEl = document.getElementById("ped-form-title");
-    if (titleEl) titleEl.textContent = "Tomar Pedido de Preventa";
+    if (titleEl) titleEl.textContent = "Resumen de Pedido";
 
     const saveBtn = document.getElementById("btn-save-pedido");
-    if (saveBtn) saveBtn.textContent = "Guardar Pedido";
+    if (saveBtn) saveBtn.textContent = "Enviar Pedido a Facturación";
 
     const fechaInp = document.getElementById("ped-fecha");
     if (fechaInp) fechaInp.value = new Date().toISOString().slice(0, 10);
 
-    const ctxEl = document.getElementById("ped-cli-context");
-    if (ctxEl) ctxEl.outerHTML = this.renderClienteContextBar("");
-
-    this.syncProductSelectAndPrice("");
-    this.refreshDraftUI();
+    this.refreshCatalogUI();
+    this.refreshOrderPanelUI();
   },
 
   cargarPedidoEnFormulario(pedido) {
@@ -487,7 +802,7 @@ const PedidosModule = {
 
     const titleEl = document.getElementById("ped-form-title");
     if (titleEl) {
-      titleEl.textContent = `Editando Pedido #${pedido.numero_pedido || pedido.numero_documento || pedido.id}`;
+      titleEl.textContent = `Editando #${pedido.numero_pedido || pedido.numero_documento || pedido.id}`;
     }
 
     const saveBtn = document.getElementById("btn-save-pedido");
@@ -496,8 +811,8 @@ const PedidosModule = {
     const cliSel = document.getElementById("ped-cli");
     if (cliSel) cliSel.value = pedido.cliente_id || "";
 
-    const ctxEl = document.getElementById("ped-cli-context");
-    if (ctxEl) ctxEl.outerHTML = this.renderClienteContextBar(pedido.cliente_id || "");
+    const condSel = document.getElementById("ped-condicion");
+    if (condSel && pedido.condicion) condSel.value = pedido.condicion;
 
     const numInp = document.getElementById("ped-num");
     if (numInp) numInp.value = pedido.numero_pedido || pedido.numero_documento || "";
@@ -524,6 +839,7 @@ const PedidosModule = {
           : (undTot / upe);
         return {
           producto_id: d.producto_id,
+          sku: p?.sku || "",
           nombre: p?.nombre || "",
           presentacion: p?.presentacion || "unidad",
           unidades_por_empaque: upe,
@@ -537,8 +853,8 @@ const PedidosModule = {
       this.itemsDraft = [];
     }
 
-    this.syncProductSelectAndPrice("");
-    this.refreshDraftUI();
+    this.refreshCatalogUI();
+    this.refreshOrderPanelUI();
   },
 
   async guardarPedido() {
