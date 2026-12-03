@@ -1316,4 +1316,3 @@ async function cargarCasilleros() {
 
   await cargarReporteCasillerosSql();
 }
-Guarda ambos archivos (`js/cobranzas.js` y `js/productos-casilleros.js`), recarga con **`Ctrl + F5`** y haz una prueba registrando un cobro de casilleros para confirmar que ambos módulos muestran exactamente los mismos números[cite: 10, 11]. ¿Qué resultado te muestra en pantalla al probarlo?
