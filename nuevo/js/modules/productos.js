@@ -76,9 +76,7 @@ const ProductosModule = {
     const bs = usd * Number(tasa || AppState.tasaActual || 1);
     if (moneda === "USD") return `<span><strong>${fmtUSD(usd)}</strong></span>`;
     if (moneda === "BS") return `<span><strong>${fmtBs(bs)}</strong></span>`;
-    return `
-      <div><strong>${fmtUSD(usd)}</strong> <span class="bs-sub">/ ${fmtBs(bs)}</span></div>
-    `;
+    return `<span><strong>${fmtUSD(usd)}</strong> <span class="bs-sub">${fmtBs(bs)}</span></span>`;
   },
 
   openPrintPriceListModal() {
@@ -117,7 +115,7 @@ const ProductosModule = {
           </label>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:10px;">
-          <button type="submit" class="btn btn-primary">Generar Lista (Carta Vertical)</button>
+          <button type="submit" class="btn btn-primary">Generar Lista Compacta (Carta)</button>
         </div>
       </form>
     `);
@@ -168,11 +166,11 @@ const ProductosModule = {
       distribuidor: "Cliente Distribuidor"
     };
 
-    const placeholderImg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Crect width='28' height='28' rx='4' fill='%23f1f5f9'/%3E%3Ctext x='50%25' y='58%25' font-size='8' font-family='sans-serif' text-anchor='middle' fill='%2364748b'%3ESKU%3C/text%3E%3C/svg%3E";
+    const placeholderImg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Crect width='20' height='20' rx='3' fill='%23f1f5f9'/%3E%3Ctext x='50%25' y='62%25' font-size='6.5' font-family='sans-serif' text-anchor='middle' fill='%2364748b'%3ESKU%3C/text%3E%3C/svg%3E";
 
     const priceHeaders = opts.tipoCliente === "todos"
-      ? `<th class="num">Normal</th><th class="num">Mayorista</th><th class="num">Distribuidor</th>`
-      : `<th class="num">Precio ${escapeHtml(clienteLabelMap[opts.tipoCliente] || "")}</th>`;
+      ? `<th class="num">Norm.</th><th class="num">May.</th><th class="num">Dist.</th>`
+      : `<th class="num">Precio</th>`;
 
     const sectionsHtml = grupos.length
       ? grupos.map(g => {
@@ -182,7 +180,7 @@ const ProductosModule = {
             const imgSrc = escapeHtml(p.imagen_url || placeholderImg);
             const casText = p.lleva_casillero
               ? `<span class="cas-pill">${escapeHtml(casMap[p.tipo_casillero_id] || "Ret.")}</span>`
-              : `<span class="muted">—</span>`;
+              : ``;
 
             const priceCells = opts.tipoCliente === "todos"
               ? `
@@ -203,12 +201,12 @@ const ProductosModule = {
             return `
               <tr>
                 <td class="img-col"><img src="${imgSrc}" alt="${escapeHtml(p.sku)}" class="thumb" /></td>
-                <td>
+                <td class="prod-col">
                   <span class="sku-code">${escapeHtml(p.sku)}</span>
                   <span class="sku-name">${escapeHtml(p.nombre)}</span>
+                  <span class="sub-info">${escapeHtml(p.presentacion)}x${upe}</span>
+                  ${casText}
                 </td>
-                <td class="pres-col">${escapeHtml(p.presentacion)} <span class="sub-info">(${upe})</span></td>
-                <td class="cas-col">${casText}</td>
                 ${priceCells}
               </tr>
             `;
@@ -224,10 +222,8 @@ const ProductosModule = {
               <table>
                 <thead>
                   <tr>
-                    <th style="width:34px;">Img</th>
-                    <th>SKU / Producto</th>
-                    <th style="width:92px;">Pres.</th>
-                    <th style="width:74px;">Envase</th>
+                    <th style="width:22px;"></th>
+                    <th>Producto</th>
                     ${priceHeaders}
                   </tr>
                 </thead>
@@ -254,154 +250,157 @@ const ProductosModule = {
         <style>
           @page {
             size: letter portrait;
-            margin: 9mm 8mm;
+            margin: 6mm 6mm;
           }
           * { box-sizing: border-box; margin: 0; padding: 0; }
           body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             background: #f8fafc;
             color: #1e293b;
-            padding: 10px;
-            line-height: 1.25;
-            font-size: 11px;
+            padding: 6px;
+            line-height: 1.15;
+            font-size: 9.5px;
           }
           .sheet {
             width: 100%;
-            max-width: 794px;
+            max-width: 816px;
             margin: 0 auto;
             background: #ffffff;
-            border-radius: 8px;
-            padding: 12px 14px;
+            border-radius: 6px;
+            padding: 8px 10px;
             border: 1px solid #e2e8f0;
           }
           .doc-header {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            gap: 10px;
-            padding-bottom: 8px;
+            gap: 8px;
+            padding-bottom: 5px;
             border-bottom: 1.5px solid #cbd5e1;
-            margin-bottom: 10px;
+            margin-bottom: 7px;
           }
           .brand-box {
             display: flex;
             align-items: center;
-            gap: 9px;
+            gap: 7px;
           }
           .brand-logo {
-            width: 38px;
-            height: 38px;
+            width: 28px;
+            height: 28px;
             object-fit: contain;
-            border-radius: 6px;
+            border-radius: 4px;
             border: 1px solid #e2e8f0;
             background: #f8fafc;
-            padding: 2px;
+            padding: 1px;
           }
           .brand-logo-fallback {
-            width: 38px;
-            height: 38px;
-            border-radius: 6px;
+            width: 28px;
+            height: 28px;
+            border-radius: 4px;
             background: linear-gradient(135deg, #e0f2fe, #dcfce7);
             color: #0f172a;
             display: flex;
             align-items: center;
             justify-content: center;
             font-weight: 700;
-            font-size: 0.85rem;
+            font-size: 0.72rem;
             border: 1px solid #cbd5e1;
           }
-          .brand-name { font-size: 0.98rem; font-weight: 700; color: #0f172a; }
-          .brand-meta { font-size: 0.72rem; color: #64748b; }
-          .list-meta { text-align: right; font-size: 0.72rem; color: #475569; }
-          .list-title { font-size: 0.86rem; font-weight: 700; color: #0f172a; }
+          .brand-name { font-size: 0.85rem; font-weight: 700; color: #0f172a; }
+          .brand-meta { font-size: 0.65rem; color: #64748b; }
+          .list-meta { text-align: right; font-size: 0.65rem; color: #475569; }
+          .list-title { font-size: 0.76rem; font-weight: 700; color: #0f172a; }
+          .cats-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 6px;
+            align-items: start;
+          }
           .cat-block {
             border: 1px solid;
-            border-radius: 7px;
-            padding: 6px 8px;
-            margin-bottom: 8px;
+            border-radius: 5px;
+            padding: 4px 5px;
           }
           .cat-header {
             display: flex;
             align-items: center;
-            gap: 6px;
-            padding-bottom: 4px;
-            margin-bottom: 4px;
+            gap: 4px;
+            padding-bottom: 2px;
+            margin-bottom: 3px;
             border-bottom: 1px solid;
             break-after: avoid;
           }
-          .cat-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-          .cat-title { font-size: 0.8rem; font-weight: 700; }
+          .cat-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; }
+          .cat-title { font-size: 0.7rem; font-weight: 700; }
           .cat-count {
             margin-left: auto;
-            font-size: 0.66rem;
+            font-size: 0.58rem;
             font-weight: 700;
-            padding: 1px 6px;
+            padding: 0 5px;
             border-radius: 999px;
           }
-          table { width: 100%; border-collapse: collapse; background: #ffffff; border-radius: 5px; overflow: hidden; }
+          table { width: 100%; border-collapse: collapse; background: #ffffff; border-radius: 3px; overflow: hidden; }
           th {
             text-align: left;
-            font-size: 0.65rem;
+            font-size: 0.56rem;
             text-transform: uppercase;
-            letter-spacing: 0.02em;
             color: #64748b;
             background: #f8fafc;
-            padding: 3px 5px;
+            padding: 2px 3px;
             border-bottom: 1px solid #e2e8f0;
           }
           td {
-            padding: 3px 5px;
+            padding: 2px 3px;
             border-bottom: 1px solid #f1f5f9;
             vertical-align: middle;
-            font-size: 0.74rem;
+            font-size: 0.65rem;
           }
           tr { break-inside: avoid; }
           tr:last-child td { border-bottom: none; }
-          .img-col { padding: 2px 4px; }
+          .img-col { padding: 1px 2px; width: 22px; }
           .thumb {
-            width: 24px;
-            height: 24px;
+            width: 18px;
+            height: 18px;
             object-fit: cover;
-            border-radius: 4px;
+            border-radius: 3px;
             border: 1px solid #e2e8f0;
             display: block;
           }
-          .sku-code { font-size: 0.68rem; font-weight: 700; color: #64748b; margin-right: 4px; }
+          .prod-col { word-break: break-word; }
+          .sku-code { font-size: 0.58rem; font-weight: 700; color: #64748b; margin-right: 2px; }
           .sku-name { font-weight: 600; color: #0f172a; }
-          .pres-col { white-space: nowrap; font-size: 0.71rem; }
-          .sub-info { font-size: 0.67rem; color: #64748b; }
-          .cas-col { white-space: nowrap; }
+          .sub-info { font-size: 0.57rem; color: #64748b; margin-left: 2px; }
           .cas-pill {
             display: inline-block;
-            font-size: 0.64rem;
-            padding: 1px 5px;
-            border-radius: 4px;
+            font-size: 0.54rem;
+            padding: 0 3px;
+            border-radius: 3px;
             background: #fef3c7;
             color: #92400e;
             font-weight: 600;
+            margin-left: 2px;
           }
-          .bs-sub { font-size: 0.67rem; color: #475569; font-weight: 400; }
+          .bs-sub { font-size: 0.57rem; color: #475569; font-weight: 400; display: block; }
           .num { text-align: right; white-space: nowrap; }
           th.num { text-align: right; }
-          .muted { color: #94a3b8; }
-          .empty-state { text-align: center; padding: 20px; color: #64748b; }
+          .empty-state { text-align: center; padding: 16px; color: #64748b; }
           .doc-footer {
-            margin-top: 8px;
-            padding-top: 6px;
+            margin-top: 6px;
+            padding-top: 4px;
             border-top: 1px solid #e2e8f0;
             display: flex;
             justify-content: space-between;
-            font-size: 0.68rem;
+            font-size: 0.6rem;
             color: #64748b;
           }
-          .no-print { margin-bottom: 8px; display: flex; justify-content: flex-end; }
+          .no-print { margin-bottom: 6px; display: flex; justify-content: flex-end; }
           .btn-print {
             background: #0f172a;
             color: #fff;
             border: none;
-            padding: 6px 12px;
-            border-radius: 6px;
-            font-size: 0.76rem;
+            padding: 4px 10px;
+            border-radius: 5px;
+            font-size: 0.7rem;
             font-weight: 600;
             cursor: pointer;
           }
@@ -438,7 +437,9 @@ const ProductosModule = {
             </div>
           </header>
 
-          ${sectionsHtml}
+          <div class="cats-grid">
+            ${sectionsHtml}
+          </div>
 
           <footer class="doc-footer">
             <span>Precios sujetos a cambio • Tasa ref.: ${fmtTasa(tasa)}</span>
