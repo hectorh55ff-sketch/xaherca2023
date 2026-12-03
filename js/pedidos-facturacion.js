@@ -890,9 +890,10 @@ function obtenerPlantillaPedidosFacturacion() {
       .pf-kpi-lbl { font-size:11px; color:#64748b; display:block; }
       .pf-kpi-val { font-size:16px; font-weight:800; color:#0f172a; margin-top:2px; display:block; }
       .pf-filtros { display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap; padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:12px; }
-      .pf-filtros label { font-size:11px; margin-bottom:2px; color:#475569; }
-      .pf-filtros input, .pf-filtros select { padding:5px 8px; font-size:12px; height:31px; }
-      .pf-table { font-size:12px; width:100%; border-collapse:collapse; }
+      .pf-filtros label { font-size:11px; margin-bottom:2px; color:#475569; display:block; }
+      .pf-filtros input, .pf-filtros select { padding:5px 8px; font-size:12px; height:31px; width:100%; box-sizing:border-box; }
+      .pf-table-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; border-radius:8px; }
+      .pf-table { font-size:12px; width:100%; min-width:620px; border-collapse:collapse; }
       .pf-table th { font-size:11.5px; padding:7px 8px; white-space:nowrap; text-align:left; border-bottom:1px solid #e2e8f0; }
       .pf-table td { padding:6px 8px; line-height:1.28; vertical-align:middle; border-bottom:1px solid #f1f5f9; }
       .pf-mini { font-size:10.5px; color:#64748b; display:block; margin-top:2px; }
@@ -905,6 +906,29 @@ function obtenerPlantillaPedidosFacturacion() {
       .pf-badge-pendiente { display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; border-radius:999px; font-weight:700; padding:2px 7px; font-size:10.5px; }
       .pf-badge-emitida { display:inline-block; background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; border-radius:999px; font-weight:700; padding:2px 7px; font-size:10.5px; }
       .pf-totales-box { background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; margin-top:10px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+      .pf-modal-overlay { display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto; }
+      .pf-modal-card { width:100%; max-width:860px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25); }
+
+      @media (max-width: 768px) {
+        .pf-shell { padding:12px 10px; border-radius:8px; }
+        .pf-subbar-card { padding:10px; flex-direction:column; align-items:stretch; }
+        .pf-subnav { width:100%; }
+        .pf-subbtn { flex:1 1 auto; text-align:center; padding:9px 12px; font-size:12.5px; }
+        .pf-panel { padding:11px; }
+        .pf-kpis { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+        .pf-kpi { padding:9px 10px; }
+        .pf-kpi-val { font-size:14.5px; }
+        .pf-filtros { flex-direction:column; align-items:stretch; padding:10px; gap:8px; }
+        .pf-filtros > div { flex:1 1 100% !important; min-width:0 !important; }
+        .pf-filtros input, .pf-filtros select { height:36px; font-size:13px; }
+        .pf-filtros button { flex:1 1 0; height:36px !important; font-size:12px !important; }
+        .pf-table { min-width:560px; font-size:11.5px; }
+        .pf-table th, .pf-table td { padding:6px; }
+        .pf-actions .btn-accion-admin { height:30px !important; padding:4px 9px !important; font-size:11px !important; }
+        .pf-totales-box { flex-direction:column; align-items:flex-start; gap:6px; }
+        .pf-modal-overlay { padding:10px; align-items:flex-start; }
+        .pf-modal-card { max-height:94vh; padding:12px; }
+      }
     </style>
 
     <div class="card pf-shell">
@@ -998,7 +1022,7 @@ function obtenerPlantillaPedidosFacturacion() {
 
             <div id="pf-pos-envase-hint" style="font-size:11.5px; color:#64748b; margin-bottom:8px;"></div>
 
-            <div style="overflow-x:auto;">
+            <div class="pf-table-wrap">
               <table class="pf-table">
                 <thead>
                   <tr>
@@ -1094,7 +1118,7 @@ function obtenerPlantillaPedidosFacturacion() {
             </div>
           </div>
 
-          <div style="overflow-x:auto;">
+          <div class="pf-table-wrap">
             <table class="pf-table">
               <thead>
                 <tr>
@@ -1141,7 +1165,7 @@ function obtenerPlantillaPedidosFacturacion() {
           <div style="font-weight:700; margin-bottom:6px; color:#0f172a; font-size:13px;">
             Pedidos Enviados por Vendedores (Evaluar, Modificar o Aprobar en Administración)
           </div>
-          <div style="overflow-x:auto; margin-bottom:16px;">
+          <div class="pf-table-wrap" style="margin-bottom:16px;">
             <table class="pf-table">
               <thead>
                 <tr>
@@ -1189,7 +1213,7 @@ function obtenerPlantillaPedidosFacturacion() {
             </div>
           </div>
 
-          <div style="overflow-x:auto;">
+          <div class="pf-table-wrap">
             <table class="pf-table">
               <thead>
                 <tr>
@@ -1213,8 +1237,8 @@ function obtenerPlantillaPedidosFacturacion() {
     </div>
 
     <!-- MODAL EVALUACIÓN / MODIFICACIÓN / APROBACIÓN EN FACTURACIÓN -->
-    <div id="pf-modal-evaluar-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
-      <div class="card" style="width:100%; max-width:860px; max-height:92vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+    <div id="pf-modal-evaluar-overlay" class="pf-modal-overlay">
+      <div class="card pf-modal-card">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:10px;">
           <div>
             <h4 id="pf-titulo-evaluar" style="margin:0; font-size:17px;">Evaluar Pedido en Facturación</h4>
@@ -1225,7 +1249,7 @@ function obtenerPlantillaPedidosFacturacion() {
 
         <div id="pf-eval-info-cliente" style="margin-top:10px; font-size:12px; color:#334155;"></div>
 
-        <div style="overflow-x:auto; margin-top:10px;">
+        <div class="pf-table-wrap" style="margin-top:10px;">
           <table class="pf-table">
             <thead>
               <tr>
@@ -1254,8 +1278,8 @@ function obtenerPlantillaPedidosFacturacion() {
     </div>
 
     <!-- MODAL DETALLE DE FACTURA -->
-    <div id="pf-modal-factura-overlay" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; justify-content:center; align-items:center; padding:16px; overflow-y:auto;">
-      <div class="card" style="width:100%; max-width:780px; max-height:90vh; overflow-y:auto; margin:auto; border-radius:12px; box-shadow:0 20px 40px rgba(0,0,0,0.25);">
+    <div id="pf-modal-factura-overlay" class="pf-modal-overlay">
+      <div class="card pf-modal-card" style="max-width:780px; max-height:90vh;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border-bottom:1px solid #e5e7eb; padding-bottom:10px;">
           <div>
             <h4 id="pf-titulo-factura-det" style="margin:0; font-size:17px;">Detalle de Factura</h4>
@@ -2182,35 +2206,37 @@ function verDetalleFacturaPf(facturaId) {
     : (typeof fac.items === 'string' ? (() => { try { return JSON.parse(fac.items); } catch (_) { return []; } })() : []);
 
   cuerpo.innerHTML = `
-    <table class="pf-table">
-      <thead>
-        <tr>
-          <th>SKU / Producto</th>
-          <th style="text-align:right;">Cant.</th>
-          <th style="text-align:right;">Und. Reales</th>
-          <th style="text-align:right;">Unit. USD</th>
-          <th style="text-align:right;">Subtotal USD</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${items.map(it => {
-          const c = _parsearNumeroPf(it.cantidad, 0);
-          const undR = _unidadesRealesItemPf(it);
-          const u = _parsearNumeroPf(it.precio_unitario_usd, 0);
-          const s = _parsearNumeroPf(it.subtotal_usd ?? c * u, 0);
-          const modoLbl = it.modo_venta === 'unidad' ? 'Unidad' : 'Bulto';
-          return `
-            <tr>
-              <td><strong>${_escaparPf(it.sku || '')}</strong> · ${_escaparPf(it.nombre || '')} <span class="pf-mini">(${modoLbl})</span></td>
-              <td style="text-align:right;">${c}</td>
-              <td style="text-align:right;">${undR} und.</td>
-              <td style="text-align:right;">${_usdPf(u)}</td>
-              <td style="text-align:right;"><strong>${_usdPf(s)}</strong></td>
-            </tr>
-          `;
-        }).join('')}
-      </tbody>
-    </table>
+    <div class="pf-table-wrap">
+      <table class="pf-table">
+        <thead>
+          <tr>
+            <th>SKU / Producto</th>
+            <th style="text-align:right;">Cant.</th>
+            <th style="text-align:right;">Und. Reales</th>
+            <th style="text-align:right;">Unit. USD</th>
+            <th style="text-align:right;">Subtotal USD</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map(it => {
+            const c = _parsearNumeroPf(it.cantidad, 0);
+            const undR = _unidadesRealesItemPf(it);
+            const u = _parsearNumeroPf(it.precio_unitario_usd, 0);
+            const s = _parsearNumeroPf(it.subtotal_usd ?? c * u, 0);
+            const modoLbl = it.modo_venta === 'unidad' ? 'Unidad' : 'Bulto';
+            return `
+              <tr>
+                <td><strong>${_escaparPf(it.sku || '')}</strong> · ${_escaparPf(it.nombre || '')} <span class="pf-mini">(${modoLbl})</span></td>
+                <td style="text-align:right;">${c}</td>
+                <td style="text-align:right;">${undR} und.</td>
+                <td style="text-align:right;">${_usdPf(u)}</td>
+                <td style="text-align:right;"><strong>${_usdPf(s)}</strong></td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
     <div class="pf-totales-box">
       <span><strong>Aprobado por:</strong> ${_escaparPf(fac.aprobado_por || fac.creado_por || '—')}</span>
       <span><strong>Total:</strong> ${_usdPf(_parsearNumeroPf(fac.total_usd, 0))} · ${_bsPf(_parsearNumeroPf(fac.total_bs, 0), 2)}</span>
