@@ -321,16 +321,16 @@ const PedidosModule = {
   renderDraftItemsTableHtml() {
     if (!this.itemsDraft.length) {
       return `
-        <div id="ped-draft-table-wrap" style="border:1px solid #e2e8f0; border-radius:8px; overflow-x:auto; margin-bottom:12px;">
-          <table style="margin:0;">
+        <div id="ped-draft-table-wrap" style="border:1px solid #e2e8f0; border-radius:10px; overflow:hidden; margin-bottom:12px; background:#ffffff;">
+          <table style="margin:0; width:100%; border-collapse:collapse;">
             <thead>
-              <tr>
-                <th>SKU</th>
-                <th>TIPO</th>
-                <th>CANT.</th>
-                <th>PRECIO</th>
-                <th>SUBTOTAL</th>
-                <th></th>
+              <tr style="background:#f8fafc; border-bottom:1px solid #e2e8f0;">
+                <th style="padding:8px 8px; font-size:0.7rem; text-align:left; color:#64748b;">SKU</th>
+                <th style="padding:8px 6px; font-size:0.7rem; text-align:left; color:#64748b;">TIPO</th>
+                <th style="padding:8px 6px; font-size:0.7rem; text-align:center; color:#64748b;">CANT.</th>
+                <th style="padding:8px 6px; font-size:0.7rem; text-align:right; color:#64748b;">PRECIO</th>
+                <th style="padding:8px 6px; font-size:0.7rem; text-align:right; color:#64748b;">SUBTOTAL</th>
+                <th style="padding:8px 4px; width:26px;"></th>
               </tr>
             </thead>
             <tbody>
@@ -348,16 +348,26 @@ const PedidosModule = {
     const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
 
     return `
-      <div id="ped-draft-table-wrap" style="border:1px solid #e2e8f0; border-radius:8px; overflow-x:auto; margin-bottom:12px;">
-        <table style="margin:0;">
+      <div id="ped-draft-table-wrap" style="border:1px solid #e2e8f0; border-radius:10px; overflow:hidden; margin-bottom:12px; background:#ffffff;">
+        <style>
+          .ped-qty-input::-webkit-outer-spin-button,
+          .ped-qty-input::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+          }
+          .ped-qty-input {
+            -moz-appearance: textfield;
+          }
+        </style>
+        <table style="margin:0; width:100%; border-collapse:collapse;">
           <thead>
-            <tr>
-              <th>SKU</th>
-              <th>TIPO</th>
-              <th>CANT.</th>
-              <th>PRECIO</th>
-              <th>SUBTOTAL</th>
-              <th></th>
+            <tr style="background:#f8fafc; border-bottom:1px solid #e2e8f0;">
+              <th style="padding:8px 8px; font-size:0.7rem; text-align:left; color:#64748b;">SKU</th>
+              <th style="padding:8px 6px; font-size:0.7rem; text-align:left; color:#64748b;">TIPO</th>
+              <th style="padding:8px 6px; font-size:0.7rem; text-align:center; color:#64748b;">CANT.</th>
+              <th style="padding:8px 6px; font-size:0.7rem; text-align:right; color:#64748b;">PRECIO</th>
+              <th style="padding:8px 6px; font-size:0.7rem; text-align:right; color:#64748b;">SUBTOTAL</th>
+              <th style="padding:8px 4px; width:26px;"></th>
             </tr>
           </thead>
           <tbody>
@@ -374,40 +384,64 @@ const PedidosModule = {
                 ? `
                   <select
                     onchange="PedidosModule.setDraftModoVenta(${idx}, this.value)"
-                    style="padding:2px 5px; border-radius:5px; border:1px solid #cbd5e1; font-size:0.72rem; background:#fff;"
+                    style="
+                      min-width:86px;
+                      padding:4px 6px;
+                      border-radius:6px;
+                      border:1px solid #cbd5e1;
+                      font-size:0.73rem;
+                      font-weight:600;
+                      color:#1e293b;
+                      background:#f8fafc;
+                      cursor:pointer;
+                    "
                     title="Cambiar entre ${escapeHtml(presLabel)} (x${upe}) o Unidad individual"
                   >
                     <option value="EMPAQUE" ${modo !== "UNIDAD" ? "selected" : ""}>${escapeHtml(presLabel)} (x${upe})</option>
                     <option value="UNIDAD" ${modo === "UNIDAD" ? "selected" : ""}>Unidad</option>
                   </select>
                 `
-                : `<span style="font-size:0.72rem; color:#64748b;">${escapeHtml(presLabel)}</span>`;
+                : `<span style="display:inline-block; background:#f1f5f9; color:#475569; padding:3px 7px; border-radius:6px; font-size:0.72rem; font-weight:600;">${escapeHtml(presLabel)}</span>`;
 
               return `
-                <tr>
-                  <td>
-                    <div style="font-weight:700; font-size:0.78rem;">${escapeHtml(p.sku || item.sku || "")}</div>
-                    <div style="font-size:0.7rem; color:#64748b; max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.nombre || item.nombre || "")}</div>
+                <tr style="border-bottom:1px solid #f1f5f9;">
+                  <td style="padding:8px 8px; vertical-align:middle;">
+                    <div style="font-weight:700; font-size:0.78rem; color:#0f172a; line-height:1.2;">${escapeHtml(p.sku || item.sku || "")}</div>
+                    <div style="font-size:0.7rem; color:#64748b; max-width:118px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:1px;">${escapeHtml(p.nombre || item.nombre || "")}</div>
                   </td>
-                  <td>${tipoControl}</td>
-                  <td>
-                    <div style="display:inline-flex; align-items:center; gap:3px;">
-                      <button type="button" class="btn btn-outline btn-sm" style="padding:0 5px; line-height:1.35;" onclick="PedidosModule.stepDraftQty(${idx}, -1)">-</button>
+                  <td style="padding:8px 6px; vertical-align:middle;">${tipoControl}</td>
+                  <td style="padding:8px 6px; vertical-align:middle; text-align:center; white-space:nowrap;">
+                    <div style="display:inline-flex; align-items:center; background:#f8fafc; border:1px solid #cbd5e1; border-radius:7px; padding:1px;">
+                      <button
+                        type="button"
+                        onclick="PedidosModule.stepDraftQty(${idx}, -1)"
+                        style="width:22px; height:24px; border:none; background:transparent; color:#334155; font-weight:700; font-size:0.85rem; cursor:pointer; border-radius:5px;"
+                      >-</button>
                       <input
                         type="number"
                         min="0"
                         step="any"
+                        class="ped-qty-input"
                         value="${cant}"
                         onchange="PedidosModule.setDraftQtyManual(${idx}, this.value)"
-                        style="width:62px; padding:2px 5px; border:1px solid #cbd5e1; border-radius:5px; font-size:0.78rem; font-weight:700; text-align:center;"
+                        style="width:52px; height:24px; border:none; border-left:1px solid #e2e8f0; border-right:1px solid #e2e8f0; background:#ffffff; color:#0f172a; font-size:0.78rem; font-weight:700; text-align:center; outline:none;"
                       />
-                      <button type="button" class="btn btn-outline btn-sm" style="padding:0 5px; line-height:1.35;" onclick="PedidosModule.stepDraftQty(${idx}, 1)">+</button>
+                      <button
+                        type="button"
+                        onclick="PedidosModule.stepDraftQty(${idx}, 1)"
+                        style="width:22px; height:24px; border:none; background:transparent; color:#334155; font-weight:700; font-size:0.85rem; cursor:pointer; border-radius:5px;"
+                      >+</button>
                     </div>
                   </td>
-                  <td style="font-size:0.76rem;">${fmtUSD(precio)}</td>
-                  <td style="font-size:0.78rem;"><strong>${fmtUSD(sub)}</strong></td>
-                  <td>
-                    <button type="button" class="btn btn-danger btn-sm" style="padding:1px 6px; font-size:0.7rem;" onclick="PedidosModule.removeDraftItem(${idx})">×</button>
+                  <td style="padding:8px 6px; vertical-align:middle; text-align:right; font-size:0.76rem; color:#334155; white-space:nowrap;">${fmtUSD(precio)}</td>
+                  <td style="padding:8px 6px; vertical-align:middle; text-align:right; font-size:0.78rem; font-weight:700; color:#0f172a; white-space:nowrap;">${fmtUSD(sub)}</td>
+                  <td style="padding:8px 4px; vertical-align:middle; text-align:center;">
+                    <button
+                      type="button"
+                      onclick="PedidosModule.removeDraftItem(${idx})"
+                      style="width:20px; height:20px; border:none; border-radius:999px; background:#fee2e2; color:#dc2626; font-weight:700; font-size:0.75rem; line-height:1; cursor:pointer;"
+                      title="Quitar producto"
+                    >×</button>
                   </td>
                 </tr>
               `;
@@ -458,7 +492,7 @@ const PedidosModule = {
       </div>
 
       <form id="form-pedido">
-        <div style="display:grid; grid-template-columns:minmax(0, 1.65fr) minmax(300px, 1fr); gap:16px; align-items:start;" class="ped-main-grid">
+        <div style="display:grid; grid-template-columns:minmax(0, 1.55fr) minmax(360px, 1.05fr); gap:16px; align-items:start;" class="ped-main-grid">
           <div class="card" style="margin-bottom:0;">
             <div class="grid-2">
               <div class="form-group">
