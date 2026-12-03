@@ -471,7 +471,7 @@ const PedidosModule = {
             <div class="grid-2" style="margin-bottom:10px;">
               <div class="form-group" style="margin-bottom:0;">
                 <label style="font-size:0.75rem;">N° Pedido</label>
-                <input type="text" id="ped-num" placeholder="Auto (PED-...)" />
+                <input type="text" id="ped-num" maxlength="20" placeholder="Auto (PED-...)" />
               </div>
               <div class="form-group" style="margin-bottom:0;">
                 <label style="font-size:0.75rem;">Fecha</label>
@@ -729,8 +729,8 @@ const PedidosModule = {
       e.preventDefault();
       const payload = {
         razon_social: document.getElementById("qcli-nombre").value.trim(),
-        rif: document.getElementById("qcli-rif").value.trim() || "00000",
-        telefono: document.getElementById("qcli-tel").value.trim() || null,
+        rif: document.getElementById("qcli-rif").value.trim().slice(0, 20) || "00000",
+        telefono: document.getElementById("qcli-tel").value.trim().slice(0, 20) || null,
         tipo_precio: document.getElementById("qcli-tipo-precio").value
       };
 
@@ -850,9 +850,26 @@ const PedidosModule = {
     return match ? match[1] : null;
   },
 
+  extractVarcharLimit(errMessage = "") {
+    const match = String(errMessage).match(/value too long for type character varying\((\d+)\)/i);
+    return match ? parseInt(match[1], 10) : null;
+  },
+
+  clampStringsInObject(obj, maxLen) {
+    const out = { ...obj };
+    for (const key of Object.keys(out)) {
+      if (typeof out[key] === "string" && out[key].length > maxLen) {
+        out[key] = out[key].slice(0, maxLen);
+      }
+    }
+    return out;
+  },
+
   async writePedidoRow(rowObj, editId = null) {
-    const payload = { ...rowObj };
-    for (let attempt = 0; attempt < 12; attempt++) {
+    let payload = { ...rowObj };
+    let currentMaxLen = 200;
+
+    for (let attempt = 0; attempt < 16; attempt++) {
       const query = editId
         ? supabaseClient.from("pedidos").update(payload).eq("id", editId).select().single()
         : supabaseClient.from("pedidos").insert([payload]).select().single();
@@ -873,21 +890,29 @@ const PedidosModule = {
         } else if (notNullCol.includes("total") || notNullCol.includes("tasa") || notNullCol.includes("saldo") || notNullCol.includes("id")) {
           payload[notNullCol] = 0;
         } else {
-          payload[notNullCol] = AppState.user?.nombre || AppState.user?.email || "Vendedor";
+          const fallbackVal = String(AppState.user?.nombre || AppState.user?.email || "Vendedor");
+          payload[notNullCol] = fallbackVal.slice(0, Math.min(20, currentMaxLen));
         }
+        continue;
+      }
+
+      const varcharLimit = this.extractVarcharLimit(error.message);
+      if (varcharLimit) {
+        currentMaxLen = Math.min(currentMaxLen, varcharLimit);
+        payload = this.clampStringsInObject(payload, currentMaxLen);
         continue;
       }
 
       return { data: null, error };
     }
-    return { data: null, error: { message: "No se pudo guardar el pedido por incompatibilidad de columnas." } };
+    return { data: null, error: { message: "No se pudo guardar el pedido por incompatibilidad de esquema." } };
   },
 
   async insertDetalleRows(rowsList) {
     if (!rowsList.length) return;
     let payloadRows = rowsList.map(r => ({ ...r }));
 
-    for (let attempt = 0; attempt < 10; attempt++) {
+    for (let attempt = 0; attempt < 14; attempt++) {
       const { error } = await supabaseClient.from("pedidos_detalle").insert(payloadRows);
       if (!error) return;
 
@@ -910,6 +935,12 @@ const PedidosModule = {
         continue;
       }
 
+      const varcharLimit = this.extractVarcharLimit(error.message);
+      if (varcharLimit) {
+        payloadRows = payloadRows.map(r => this.clampStringsInObject(r, varcharLimit));
+        continue;
+      }
+
       return;
     }
   },
@@ -926,12 +957,12 @@ const PedidosModule = {
     }
 
     const cliId = parseInt(document.getElementById("ped-cli")?.value || "0", 10);
-    const condicion = document.getElementById("ped-condicion")?.value || "Crédito";
+    const condicion = String(document.getElementById("ped-condicion")?.value || "Crédito").slice(0, 20);
     const fechaPedido = document.getElementById("ped-fecha")?.value || new Date().toISOString().slice(0, 10);
     const obs = (document.getElementById("ped-obs")?.value || "").trim();
-    const numManual = (document.getElementById("ped-num")?.value || "").trim();
+    const numManual = (document.getElementById("ped-num")?.value || "").trim().slice(0, 20);
     const tasa = Number(AppState.tasaActual || 1);
-    const vendedorNombre = AppState.user?.nombre || AppState.user?.full_name || AppState.user?.email || "Vendedor";
+    const vendedorNombre = String(AppState.user?.nombre || AppState.user?.full_name || AppState.user?.email || "Vendedor").slice(0, 20);
 
     if (!cliId) {
       return showToast("Selecciona un cliente para el pedido", "error");
@@ -945,7 +976,8 @@ const PedidosModule = {
       0
     );
 
-    const numeroPedido = numManual || `PED-${Date.now().toString().slice(-6)}`;
+    const autoNum = `PED-${Date.now().toString().slice(-8)}`;
+    const numeroPedido = (numManual || autoNum).slice(0, 20);
 
     const baseRow = {
       cliente_id: cliId,
