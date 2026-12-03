@@ -6,6 +6,84 @@ const _cacheCuentasPorPagarCompras = {
   vencidas: []
 };
 
+function _obtenerFechaHoyLocalFallback() {
+  const dt = new Date();
+  const yyyy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function _sumarDiasAFecha(fechaStr, dias) {
+  const base = String(fechaStr || _obtenerFechaHoyLocalFallback()).slice(0, 10);
+  const partes = base.split('-').map(Number);
+  if (partes.length !== 3 || partes.some(Number.isNaN)) return base;
+  const dt = new Date(Date.UTC(partes[0], partes[1] - 1, partes[2] + Number(dias || 0)));
+  const yyyy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function _diasEntreFechas(desdeStr, hastaStr) {
+  if (!desdeStr || !hastaStr) return 0;
+  const a = String(desdeStr).slice(0, 10).split('-').map(Number);
+  const b = String(hastaStr).slice(0, 10).split('-').map(Number);
+  if (a.length !== 3 || b.length !== 3 || a.some(Number.isNaN) || b.some(Number.isNaN)) return 0;
+  const utcA = Date.UTC(a[0], a[1] - 1, a[2]);
+  const utcB = Date.UTC(b[0], b[1] - 1, b[2]);
+  return Math.round((utcB - utcA) / 86400000);
+}
+
+function _obtenerHoraActualTexto() {
+  const dt = new Date();
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const min = String(dt.getMinutes()).padStart(2, '0');
+  const ss = String(dt.getSeconds()).padStart(2, '0');
+  return `${hh}:${min}:${ss}`;
+}
+
+function _obtenerFechaHoraActualTexto() {
+  return `${_obtenerFechaHoyLocalFallback()} ${_obtenerHoraActualTexto()}`;
+}
+
+function _obtenerClaveBorradorSesion() {
+  if (typeof usuarioActual !== 'undefined' && usuarioActual) {
+    const idOrEmail = usuarioActual.id || usuarioActual.email || usuarioActual.nombre;
+    if (idOrEmail) return String(idOrEmail).trim();
+  }
+  if (!window._sessionBorradorCompraId) {
+    window._sessionBorradorCompraId = 'sess-' + Math.random().toString(36).slice(2, 10);
+  }
+  return window._sessionBorradorCompraId;
+}
+
+function _resolverVinculoCasilleroCompra(prod) {
+  if (!prod) return { esRetornable: false, casilleroId: null, nombreCasillero: null };
+  const tieneCasId = prod.casillero_id !== undefined && prod.casillero_id !== null && String(prod.casillero_id).trim() !== '';
+  const nombreRef = String(prod.tipo_envase_retornable || '').trim();
+  const esRet = Boolean(prod.envase_retornable) || tieneCasId || Boolean(nombreRef);
+  if (!esRet) return { esRetornable: false, casilleroId: null, nombreCasillero: null };
+  return {
+    esRetornable: true,
+    casilleroId: tieneCasId ? String(prod.casillero_id).trim() : null,
+    nombreCasillero: nombreRef || null
+  };
+}
+
+async function _buscarCasilleroCompraMatch(vinculo) {
+  if (!vinculo || !vinculo.esRetornable) return null;
+  if (vinculo.casilleroId) {
+    const { data } = await db.from('casilleros').select('*').eq('id', vinculo.casilleroId).maybeSingle();
+    if (data) return data;
+  }
+  if (vinculo.nombreCasillero) {
+    const { data } = await db.from('casilleros').select('*').ilike('nombre', vinculo.nombreCasillero).maybeSingle();
+    if (data) return data;
+  }
+  return null;
+}
+
 function obtenerPlantillaSubpestanaCompras() {
   return `
     <div class="card" style="box-shadow:none; border:1px solid #e5e7eb;">
@@ -586,10 +664,21 @@ async function _existeDocumentoCompraActivo(numeroDocumento) {
 }
 
 async function _cargarBorradorCompraSql() {
-  const { data, error } = await db
+  const clave = _obtenerClaveBorradorSesion();
+  let { data, error } = await db
     .from('compra_items_borrador')
     .select('*')
+    .eq('sesion_key', clave)
     .order('id', { ascending: true });
+
+  if (error) {
+    const fallback = await db
+      .from('compra_items_borrador')
+      .select('*')
+      .order('id', { ascending: true });
+    data = fallback.data;
+    error = fallback.error;
+  }
 
   if (error) {
     alert('No se pudo leer el borrador desde SQL (verifica la tabla compra_items_borrador): ' + error.message);
@@ -601,11 +690,19 @@ async function _cargarBorradorCompraSql() {
 
 async function _guardarItemBorradorSql(item) {
   const rawUserId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
-  const userId = _esUuidValido(rawUserId) ? rawUserId.trim() : null;
+  const userId = typeof _esUuidValido === 'function' && _esUuidValido(rawUserId) ? rawUserId.trim() : null;
+  const clave = _obtenerClaveBorradorSesion();
 
-  const { error } = await db
+  let { error } = await db
     .from('compra_items_borrador')
-    .insert({ ...item, creado_por: userId });
+    .insert({ ...item, sesion_key: clave, creado_por: userId });
+
+  if (error) {
+    const fallback = await db
+      .from('compra_items_borrador')
+      .insert({ ...item, creado_por: userId });
+    error = fallback.error;
+  }
 
   if (error) {
     alert('Error al guardar el ítem en SQL (compra_items_borrador): ' + error.message);
@@ -628,10 +725,19 @@ async function _quitarItemBorradorSql(uid) {
 }
 
 async function _limpiarBorradorCompraSql() {
-  const { error } = await db
+  const clave = _obtenerClaveBorradorSesion();
+  let { error } = await db
     .from('compra_items_borrador')
     .delete()
-    .not('id', 'is', null);
+    .eq('sesion_key', clave);
+
+  if (error) {
+    const fallback = await db
+      .from('compra_items_borrador')
+      .delete()
+      .not('id', 'is', null);
+    error = fallback.error;
+  }
 
   if (error) {
     alert('Error al limpiar el borrador en SQL (compra_items_borrador): ' + error.message);
@@ -876,9 +982,13 @@ function _cargarPreciosVentaEnCompra(prod) {
     return;
   }
 
-  if (inpNormal) inpNormal.value = prod.precio_usd != null ? Number(prod.precio_usd) : '';
-  if (inpMayor) inpMayor.value = prod.precio_mayorista_usd != null ? Number(prod.precio_mayorista_usd) : '';
-  if (inpDist) inpDist.value = prod.precio_distribuidor_usd != null ? Number(prod.precio_distribuidor_usd) : '';
+  const pNormal = prod.precio_venta_normal ?? prod.precio_usd;
+  const pMayor = prod.precio_venta_mayorista ?? prod.precio_mayorista_usd;
+  const pDist = prod.precio_venta_distribuidora ?? prod.precio_distribuidor_usd;
+
+  if (inpNormal) inpNormal.value = pNormal != null ? Number(pNormal) : '';
+  if (inpMayor) inpMayor.value = pMayor != null ? Number(pMayor) : '';
+  if (inpDist) inpDist.value = pDist != null ? Number(pDist) : '';
   if (estadoEl) estadoEl.textContent = `Cargado de BD (${_obtenerSkuProducto(prod)}) — editable`;
 }
 
@@ -912,8 +1022,9 @@ async function actualizarAyudaCantidadCompra() {
     return;
   }
 
-  const retornoInfo = prod.envase_retornable
-    ? ` · Casillero retornable: ${prod.tipo_envase_retornable || 'Sí'}`
+  const vincCas = _resolverVinculoCasilleroCompra(prod);
+  const retornoInfo = vincCas.esRetornable
+    ? ` · Casillero retornable: ${vincCas.nombreCasillero || `ID #${vincCas.casilleroId}`}`
     : '';
   const empaqueBdTexto = esCaja
     ? `BD: ${tipoEmpaque} de ${unidadesPorCaja} unidades`
@@ -1066,9 +1177,12 @@ async function agregarItemCompraBorrador() {
   const costoUnitarioReal = tipoIngreso === 'Caja' ? (costoIngresado / unidadesPorCaja) : costoIngresado;
   const subtotalUsd = cantidadIngresada * costoIngresado;
 
-  const precioNormalEditado = precioNormalVal !== '' ? parseFloat(precioNormalVal) : Number(prod.precio_usd || 0);
+  const baseNormal = prod.precio_venta_normal ?? prod.precio_usd ?? 0;
+  const precioNormalEditado = precioNormalVal !== '' ? parseFloat(precioNormalVal) : Number(baseNormal);
   const precioMayorEditado = precioMayorVal !== '' ? parseFloat(precioMayorVal) : null;
   const precioDistEditado = precioDistVal !== '' ? parseFloat(precioDistVal) : null;
+
+  const vincCas = _resolverVinculoCasilleroCompra(prod);
 
   const nuevoItem = {
     uid: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1086,8 +1200,8 @@ async function agregarItemCompraBorrador() {
     precio_usd: Number(precioNormalEditado.toFixed(4)),
     precio_mayorista_usd: precioMayorEditado != null ? Number(precioMayorEditado.toFixed(4)) : null,
     precio_distribuidor_usd: precioDistEditado != null ? Number(precioDistEditado.toFixed(4)) : null,
-    envase_retornable: Boolean(prod.envase_retornable),
-    tipo_envase_retornable: prod.tipo_envase_retornable || null
+    envase_retornable: vincCas.esRetornable,
+    tipo_envase_retornable: vincCas.nombreCasillero
   };
 
   const guardado = await _guardarItemBorradorSql(nuevoItem);
@@ -1193,7 +1307,9 @@ async function registrarCompraProducto(event) {
     }
   }
 
-  const usuarioCreador = await _obtenerUsuarioActualNombre();
+  const usuarioCreador = typeof _obtenerUsuarioActualNombre === 'function'
+    ? await _obtenerUsuarioActualNombre()
+    : 'Usuario';
   const horaRegistro = _obtenerHoraActualTexto();
   const marcaCreacion = `[CREADA por ${usuarioCreador} | ${horaRegistro}]`;
   const marcaCredito = `[CREDITO: ${diasCredito} dias | Vence: ${fechaVencimientoPago}]`;
@@ -1202,7 +1318,7 @@ async function registrarCompraProducto(event) {
   const totalUsd = itemsBorradorSql.reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
   const totalBs = totalUsd * tasa;
   const rawUserId = typeof usuarioActual !== 'undefined' && usuarioActual ? usuarioActual.id : null;
-  const creadoPorId = _esUuidValido(rawUserId) ? rawUserId.trim() : null;
+  const creadoPorId = typeof _esUuidValido === 'function' && _esUuidValido(rawUserId) ? rawUserId.trim() : null;
 
   const payloadCompra = {
     numero_documento: docNum,
@@ -1245,8 +1361,8 @@ async function registrarCompraProducto(event) {
     errCompra = resFallback.error;
   }
 
-  if (errCompra) {
-    alert('Error al registrar compra: ' + errCompra.message);
+  if (errCompra || !compraCreada) {
+    alert('Error al registrar compra: ' + (errCompra ? errCompra.message : 'No se devolvió ID de compra'));
     return;
   }
 
@@ -1268,6 +1384,7 @@ async function registrarCompraProducto(event) {
   }
 
   const acumCasilleros = new Map();
+  const snapshotCostosPrevios = [];
 
   for (const it of itemsBorradorSql) {
     const { data: prod } = await db
@@ -1280,41 +1397,76 @@ async function registrarCompraProducto(event) {
     const { unidadesPorCaja } = _obtenerDatosEmpaqueProducto(prod);
     const stockAnterior = Number(prod.stock || 0);
     const costoAnterior = Number(prod.costo_usd || 0);
-    const nuevoStock = stockAnterior + Number(it.unidades_reales || 0);
+    const undSumadas = Number(it.unidades_reales || 0);
+    const costoUnitCompra = Number(it.costo_unitario_usd || 0);
+    const nuevoStock = stockAnterior + undSumadas;
     const nuevoCosto = nuevoStock > 0
-      ? ((stockAnterior * costoAnterior) + (Number(it.unidades_reales || 0) * Number(it.costo_unitario_usd || 0))) / nuevoStock
-      : Number(it.costo_unitario_usd || 0);
+      ? ((stockAnterior * costoAnterior) + (undSumadas * costoUnitCompra)) / nuevoStock
+      : costoUnitCompra;
 
-    const updateProd = {
+    snapshotCostosPrevios.push({
+      producto_id: prod.id,
+      sku: _obtenerSkuProducto(prod),
+      stock_anterior: stockAnterior,
+      costo_anterior_usd: Number(costoAnterior.toFixed(4)),
+      unidades_sumadas: undSumadas
+    });
+
+    const pNormalFinal = it.precio_usd != null ? Number(it.precio_usd) : Number(prod.precio_venta_normal ?? prod.precio_usd ?? 0);
+    const pMayorFinal = it.precio_mayorista_usd != null ? Number(it.precio_mayorista_usd) : (prod.precio_venta_mayorista ?? prod.precio_mayorista_usd ?? null);
+    const pDistFinal = it.precio_distribuidor_usd != null ? Number(it.precio_distribuidor_usd) : (prod.precio_venta_distribuidora ?? prod.precio_distribuidor_usd ?? null);
+
+    const updateProdPrincipal = {
       stock: nuevoStock,
       costo_usd: Number(nuevoCosto.toFixed(4)),
-      precio_usd: it.precio_usd != null ? Number(it.precio_usd) : Number(prod.precio_usd || 0),
-      precio_mayorista_usd: it.precio_mayorista_usd,
-      precio_distribuidor_usd: it.precio_distribuidor_usd
+      precio_usd: pNormalFinal,
+      precio_venta_normal: pNormalFinal,
+      precio_mayorista_usd: pMayorFinal,
+      precio_venta_mayorista: pMayorFinal,
+      precio_distribuidor_usd: pDistFinal,
+      precio_venta_distribuidora: pDistFinal
     };
     if (it.fecha_vencimiento) {
-      updateProd.fecha_vencimiento = it.fecha_vencimiento;
+      updateProdPrincipal.fecha_vencimiento = it.fecha_vencimiento;
     }
 
-    await db.from('productos').update(updateProd).eq('id', prod.id);
+    let resUpdateProd = await db.from('productos').update(updateProdPrincipal).eq('id', prod.id);
+    if (resUpdateProd.error) {
+      const updateProdFallback = {
+        stock: nuevoStock,
+        costo_usd: Number(nuevoCosto.toFixed(4)),
+        precio_usd: pNormalFinal,
+        precio_mayorista_usd: pMayorFinal,
+        precio_distribuidor_usd: pDistFinal
+      };
+      if (it.fecha_vencimiento) updateProdFallback.fecha_vencimiento = it.fecha_vencimiento;
+      await db.from('productos').update(updateProdFallback).eq('id', prod.id);
+    }
 
-    if (prod.envase_retornable && prod.tipo_envase_retornable) {
+    const vincCas = _resolverVinculoCasilleroCompra(prod);
+    if (vincCas.esRetornable) {
       const cantidadCasilleros = it.tipo_ingreso === 'Caja'
         ? Number(it.cantidad_ingresada || 0)
-        : Math.ceil(Number(it.unidades_reales || 0) / unidadesPorCaja);
+        : Math.ceil(undSumadas / unidadesPorCaja);
 
-      const key = String(prod.tipo_envase_retornable).trim();
-      acumCasilleros.set(key, (acumCasilleros.get(key) || 0) + cantidadCasilleros);
+      const claveCas = vincCas.casilleroId
+        ? `id:${vincCas.casilleroId}`
+        : `nom:${String(vincCas.nombreCasillero).trim().toLowerCase()}`;
+
+      const prevCas = acumCasilleros.get(claveCas) || { vinc: vincCas, cantidad: 0 };
+      prevCas.cantidad += cantidadCasilleros;
+      acumCasilleros.set(claveCas, prevCas);
     }
   }
 
-  for (const [nombreCasillero, sumaCant] of acumCasilleros.entries()) {
-    const { data: cas } = await db
-      .from('casilleros')
-      .select('*')
-      .ilike('nombre', nombreCasillero)
-      .maybeSingle();
+  if (snapshotCostosPrevios.length > 0) {
+    const marcaSnapshot = `[COSTOS_PREV:${JSON.stringify(snapshotCostosPrevios)}]`;
+    await db.from('compras').update({ notas: `${notasFinales} ${marcaSnapshot}` }).eq('id', compraCreada.id);
+  }
 
+  for (const { vinc, cantidad: sumaCant } of acumCasilleros.values()) {
+    if (sumaCant <= 0) continue;
+    const cas = await _buscarCasilleroCompraMatch(vinc);
     if (cas) {
       const nuevoAlmacen = Number(cas.stock_almacen || 0) + sumaCant;
       const nuevaCuentaPorPagar = Number(cas.por_pagar_proveedor || 0) + sumaCant;
@@ -1449,6 +1601,7 @@ async function verFacturaCompra(compraId) {
     .replace(/(?:\s*\[ANULADA\])+/gi, '')
     .replace(/\s*\[ELIMINADA[^\]]*\]/gi, '')
     .replace(/\s*\[CREDITO[^\]]*\]/gi, '')
+    .replace(/\s*\[COSTOS_PREV:[^\]]*\]/gi, '')
     .trim();
 
   contenedor.innerHTML = `
@@ -1576,6 +1729,17 @@ function imprimirFacturaCompraActual() {
   ventana.document.close();
 }
 
+function _extraerSnapshotCostosCompra(compra) {
+  const match = String(compra?.notas || '').match(/\[COSTOS_PREV:(\[[\s\S]*?\])\]/);
+  if (!match || !match[1]) return new Map();
+  try {
+    const arr = JSON.parse(match[1]);
+    return new Map(arr.map(x => [String(x.producto_id), x]));
+  } catch (_) {
+    return new Map();
+  }
+}
+
 async function eliminarCompra(id) {
   const { data: c, error: errCompra } = await db
     .from('compras')
@@ -1604,6 +1768,7 @@ async function eliminarCompra(id) {
   }
 
   const listaItems = itemsCompra || [];
+  const mapaSnapshot = _extraerSnapshotCostosCompra(c);
   const acumReversionCasilleros = new Map();
 
   for (const it of listaItems) {
@@ -1617,10 +1782,16 @@ async function eliminarCompra(id) {
     const unidadesARebajar = Number(it.cantidad || 0);
     const stockActual = Number(prod.stock || 0);
     const nuevoStock = Math.max(0, stockActual - unidadesARebajar);
+    const snap = mapaSnapshot.get(String(prod.id));
+
+    const updateProd = { stock: nuevoStock };
+    if (snap && snap.costo_anterior_usd !== undefined) {
+      updateProd.costo_usd = Number(snap.costo_anterior_usd || 0);
+    }
 
     const { error: errProd } = await db
       .from('productos')
-      .update({ stock: nuevoStock })
+      .update(updateProd)
       .eq('id', prod.id);
 
     if (errProd) {
@@ -1628,7 +1799,8 @@ async function eliminarCompra(id) {
       return;
     }
 
-    if (prod.envase_retornable && prod.tipo_envase_retornable) {
+    const vincCas = _resolverVinculoCasilleroCompra(prod);
+    if (vincCas.esRetornable) {
       const { unidadesPorCaja } = _obtenerDatosEmpaqueProducto({
         ...prod,
         unidades_por_caja: it.unidades_por_caja || prod.unidades_por_caja || 1
@@ -1637,18 +1809,19 @@ async function eliminarCompra(id) {
         ? Number(it.cantidad_ingresada || 0)
         : Math.ceil(unidadesARebajar / unidadesPorCaja);
 
-      const key = String(prod.tipo_envase_retornable).trim();
-      acumReversionCasilleros.set(key, (acumReversionCasilleros.get(key) || 0) + cantCasilleros);
+      const claveCas = vincCas.casilleroId
+        ? `id:${vincCas.casilleroId}`
+        : `nom:${String(vincCas.nombreCasillero).trim().toLowerCase()}`;
+
+      const prevCas = acumReversionCasilleros.get(claveCas) || { vinc: vincCas, cantidad: 0 };
+      prevCas.cantidad += cantCasilleros;
+      acumReversionCasilleros.set(claveCas, prevCas);
     }
   }
 
-  for (const [nombreCasillero, restaCant] of acumReversionCasilleros.entries()) {
-    const { data: cas } = await db
-      .from('casilleros')
-      .select('*')
-      .ilike('nombre', nombreCasillero)
-      .maybeSingle();
-
+  for (const { vinc, cantidad: restaCant } of acumReversionCasilleros.values()) {
+    if (restaCant <= 0) continue;
+    const cas = await _buscarCasilleroCompraMatch(vinc);
     if (cas) {
       const nuevoAlmacen = Math.max(0, Number(cas.stock_almacen || 0) - restaCant);
       const nuevaCuentaPorPagar = Math.max(0, Number(cas.por_pagar_proveedor || 0) - restaCant);
@@ -1659,12 +1832,15 @@ async function eliminarCompra(id) {
     }
   }
 
-  const usuarioElimino = await _obtenerUsuarioActualNombre();
+  const usuarioElimino = typeof _obtenerUsuarioActualNombre === 'function'
+    ? await _obtenerUsuarioActualNombre()
+    : 'Usuario';
   const fechaHoraElimino = _obtenerFechaHoraActualTexto();
   const marcaNota = `[ELIMINADA por ${usuarioElimino} | ${fechaHoraElimino}]`;
   const notasBase = String(c.notas || '')
     .replace(/(?:\s*\[ANULADA\])+/gi, '')
     .replace(/\s*\[ELIMINADA[^\]]*\]/gi, '')
+    .replace(/\s*\[COSTOS_PREV:[^\]]*\]/gi, '')
     .trim();
   const notaActualizada = notasBase ? `${notasBase} ${marcaNota}` : marcaNota;
 
