@@ -297,7 +297,7 @@ function _cbResumenCasillerosPorCliente() {
 
   for (const mov of _cbMovCasilleros) {
     if (String(mov.estado || 'activo').toLowerCase() === 'anulado') continue;
-    const row = asegurar(mov.cliente_id, mov.cliente_nombre);
+    const row = asegurar(mov.cliente_id ?? mov.contraparte_id, mov.cliente_nombre ?? mov.contraparte_nombre);
     const tipo = String(mov.tipo_movimiento || '').toLowerCase();
     const cant = Math.max(0, Math.round(_cbNum(mov.cantidad_casilleros, 0)));
     if (tipo === 'devolucion_fisica') {
@@ -1292,14 +1292,17 @@ async function registrarMovimientoCasilleroCb() {
     return;
   }
 
+  const cliNumId = Number.isFinite(Number(cliId)) ? Number(cliId) : null;
   const recibo = _cbSiguienteRecibo('CAS');
   const payload = {
     recibo_codigo: recibo,
     fecha_registro: new Date().toISOString(),
     factura_id: null,
     numero_factura: null,
-    cliente_id: Number.isFinite(Number(cliId)) ? Number(cliId) : null,
+    cliente_id: cliNumId,
     cliente_nombre: cliNombre,
+    contraparte_id: cliNumId,
+    contraparte_nombre: cliNombre,
     tipo_contraparte: 'cliente',
     tipo_movimiento: tipoMov,
     cantidad_casilleros: cant,
@@ -1369,7 +1372,7 @@ function renderizarModuloCasillerosCb() {
         return `
           <tr>
             <td><strong>${_cbEsc(m.recibo_codigo)}</strong><span class="cb-mini">${_cbEsc(_cbFechaHora(m.fecha_registro))}</span></td>
-            <td><strong>${_cbEsc(m.cliente_nombre || 'Cliente')}</strong></td>
+            <td><strong>${_cbEsc(m.cliente_nombre || m.contraparte_nombre || 'Cliente')}</strong></td>
             <td>${_cbEsc(opLbl)}</td>
             <td style="text-align:right;"><strong>${_cbNum(m.cantidad_casilleros, 0)}</strong></td>
             <td>${_cbEsc(m.tipo_pago || '—')}<span class="cb-mini">${_cbEsc(m.referencia || '')}</span></td>
@@ -1445,7 +1448,7 @@ function renderizarHistorialPagosCb() {
         recibo: m.recibo_codigo,
         fecha: m.fecha_registro,
         docRef: `CAS (${m.cantidad_casilleros} und.)`,
-        cliente: m.cliente_nombre || 'Cliente',
+        cliente: m.cliente_nombre || m.contraparte_nombre || 'Cliente',
         tipoPago: m.tipo_pago || '',
         referencia: m.referencia || '',
         montoUsd: _cbNum(m.monto_usd, 0),
@@ -1579,7 +1582,7 @@ function abrirReciboCobroCb(reciboCodigo, origen = 'factura') {
       datos = {
         recibo: m.recibo_codigo,
         fecha: m.fecha_registro,
-        cliente: m.cliente_nombre,
+        cliente: m.cliente_nombre || m.contraparte_nombre,
         concepto: `Cobro de ${m.cantidad_casilleros} casillero(s)`,
         tipoPago: m.tipo_pago,
         referencia: m.referencia,
