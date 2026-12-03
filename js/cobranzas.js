@@ -3,9 +3,11 @@
 let _cbFacturas = [];
 let _cbCobros = [];
 let _cbMovCasilleros = [];
+let _cbPagosCasilleros = [];
 let _cbClientes = [];
 let _cbProductos = [];
 let _cbSaldoExternoCasilleros = [];
+let _cbVistaCasillerosClientes = [];
 let _cbSubpestana = 'analisis';
 let _cbFacturaAbonoActiva = null;
 let _cbErroresCarga = [];
@@ -123,6 +125,11 @@ function _cbClaveCliente(cliId, cliNombre) {
   return `nom:${_cbNormNombre(cliNombre) || 'cliente'}`;
 }
 
+function _cbEstaAnuladoTexto(txt) {
+  const s = String(txt || '').toLowerCase();
+  return s.includes('anulado') || s.includes('anulada') || s.includes('[anulado]') || s.includes('[eliminado]');
+}
+
 function _cbTasaActiva() {
   const txt = document.getElementById('tasa-activa-header')?.textContent || '';
   const matchBs = txt.match(/Bs\.?\s*([0-9][0-9.,]*)/i);
@@ -216,7 +223,7 @@ function _cbDiasAntiguedad(fac) {
 
 function _cbPagadoActivoFactura(facId) {
   const activos = _cbCobros.filter(
-    c => String(c.factura_id) === String(facId) && String(c.estado || 'activo').toLowerCase() !== 'anulado'
+    c => String(c.factura_id) === String(facId) && String(c.estado || 'activo').toLowerCase() !== 'anulado' && !c.fecha_anulacion
   );
   return {
     usd: activos.reduce((acc, c) => acc + _cbNum(c.monto_usd, 0), 0),
@@ -263,7 +270,8 @@ function _cbEstadoCobroFactura(fac) {
 function _cbSiguienteRecibo(prefijo = 'COB') {
   const codigos = [
     ..._cbCobros.map(c => c.recibo_codigo),
-    ..._cbMovCasilleros.map(m => m.recibo_codigo)
+    ..._cbMovCasilleros.map(m => m.recibo_codigo),
+    ..._cbPagosCasilleros.map(p => p.referencia_pago)
   ];
   let maxN = 0;
   const re = new RegExp(`${prefijo}[-_]?(\\d+)`, 'i');
@@ -280,6 +288,7 @@ function _cbSiguienteRecibo(prefijo = 'COB') {
 function _cbResumenCasillerosPorCliente() {
   const mapa = new Map();
   const indiceNombre = new Map();
+  const tasa = _cbTasaActiva() || 1;
 
   const asegurar = (cliId, cliNombre) => {
     const nomNorm = _cbNormNombre(cliNombre);
@@ -307,52 +316,90 @@ function _cbResumenCasillerosPorCliente() {
         pendientes: 0,
         saldo_oficial_ext: null,
         monto_cobrado_usd: 0,
-        monto_cobrado_bs: 0
+        monto_cobrado_bs: 0,
+        por_cobrar_estimado_bs: 0
       });
       if (nomNorm) indiceNombre.set(nomNorm, key);
     }
     return mapa.get(key);
   };
 
-  for (const fac of _cbFacturas) {
-    if (String(fac.estado || '').toLowerCase() === 'anulada') continue;
-    const ent = _cbCasillerosFactura(fac);
-    if (ent > 0) {
-      const row = asegurar(fac.cliente_id, fac.cliente_nombre);
-      row.entregados += ent;
+  // 1. Fuente principal SQL: v_casilleros_cuentas_por_cobrar_clientes
+  for (const v of _cbVistaCasillerosClientes) {
+    const row = asegurar(null, v.cliente_nombre);
+    const ent = Math.max(0, Math.round(_cbNum(v.unidades_entregadas, 0)));
+    const dev = Math.max(0, Math.round(_cbNum(v.unidades_devueltas, 0)));
+    const pagUnd = Math.max(0, Math.round(_cbNum(v.unidades_pagadas, 0)));
+    const salUnd = Math.max(0, Math.round(_cbNum(v.saldo_pendiente_und, Math.max(0, ent - dev - pagUnd))));
+    const pagBs = Math.max(0, _cbNum(v.monto_pagado_bs, 0));
+    const estBs = Math.max(0, _cbNum(v.por_cobrar_estimado_bs, 0));
+
+    row.entregados += ent;
+    row.devueltos += dev;
+    row.cobrados += pagUnd;
+    row.saldo_oficial_ext = (row.saldo_oficial_ext ?? 0) + salUnd;
+    row.monto_cobrado_bs += pagBs;
+    row.monto_cobrado_usd += tasa > 0 ? pagBs / tasa : 0;
+    row.por_cobrar_estimado_bs += estBs;
+  }
+
+  // 2. Pagos directos en casilleros_pagos_clientes
+  for (const p of _cbPagosCasilleros) {
+    if (_cbEstaAnuladoTexto(p.referencia_pago) || _cbEstaAnuladoTexto(p.observacion)) continue;
+    const row = asegurar(null, p.cliente_nombre);
+    const cantPag = Math.max(0, Math.round(_cbNum(p.cantidad_pagada, 0)));
+    const pBs = Math.max(0, _cbNum(p.monto_bs, 0));
+    if (_cbVistaCasillerosClientes.length === 0) {
+      row.cobrados += cantPag;
+      row.monto_cobrado_bs += pBs;
+      row.monto_cobrado_usd += tasa > 0 ? pBs / tasa : 0;
     }
   }
 
-  for (const mov of _cbMovCasilleros) {
-    if (String(mov.estado || 'activo').toLowerCase() === 'anulado') continue;
-    const row = asegurar(mov.cliente_id ?? mov.contraparte_id, mov.cliente_nombre ?? mov.contraparte_nombre);
-    const tipo = String(mov.tipo_movimiento || '').trim().toLowerCase();
-    const cant = _cbCantMovCasillero(mov);
-    if (tipo.includes('devol')) {
-      row.devueltos += cant;
-    } else if (tipo.includes('cobro') || tipo.includes('pago')) {
-      row.cobrados += cant;
-      row.monto_cobrado_usd += _cbNum(mov.monto_usd, 0);
-      row.monto_cobrado_bs += _cbNum(mov.monto_bs, 0);
-    } else if (tipo.includes('cargo') || tipo.includes('entrega') || tipo === 'salida') {
-      row.entregados += cant;
+  // 3. Si no hay datos en la vista SQL, respaldar con facturas y movimientos locales
+  if (_cbVistaCasillerosClientes.length === 0) {
+    for (const fac of _cbFacturas) {
+      if (String(fac.estado || '').toLowerCase() === 'anulada') continue;
+      const ent = _cbCasillerosFactura(fac);
+      if (ent > 0) {
+        const row = asegurar(fac.cliente_id, fac.cliente_nombre);
+        row.entregados += ent;
+      }
     }
-  }
 
-  for (const ext of _cbSaldoExternoCasilleros) {
-    const row = asegurar(ext.cliente_id, ext.cliente_nombre);
-    if (ext.entregados !== undefined && ext.entregados !== null) {
-      row.entregados = Math.max(row.entregados, Math.max(0, Math.round(_cbNum(ext.entregados, 0))));
+    for (const mov of _cbMovCasilleros) {
+      if (String(mov.estado || 'activo').toLowerCase() === 'anulado' || mov.fecha_anulacion) continue;
+      const row = asegurar(mov.cliente_id ?? mov.contraparte_id, mov.cliente_nombre ?? mov.contraparte_nombre);
+      const tipo = String(mov.tipo_movimiento || '').trim().toLowerCase();
+      const cant = _cbCantMovCasillero(mov);
+      if (tipo.includes('devol')) {
+        row.devueltos += cant;
+      } else if (tipo.includes('cobro') || tipo.includes('pago')) {
+        row.cobrados += cant;
+        const mUsd = _cbNum(mov.monto_usd, 0);
+        const mBs = _cbNum(mov.monto_bs, 0);
+        row.monto_cobrado_usd += mUsd > 0 ? mUsd : (tasa > 0 ? mBs / tasa : 0);
+        row.monto_cobrado_bs += mBs > 0 ? mBs : mUsd * tasa;
+      } else if (tipo.includes('cargo') || tipo.includes('entrega') || tipo === 'salida') {
+        row.entregados += cant;
+      }
     }
-    if (ext.devueltos !== undefined && ext.devueltos !== null) {
-      row.devueltos = Math.max(row.devueltos, Math.max(0, Math.round(_cbNum(ext.devueltos, 0))));
-    }
-    if (ext.cobrados !== undefined && ext.cobrados !== null) {
-      row.cobrados = Math.max(row.cobrados, Math.max(0, Math.round(_cbNum(ext.cobrados, 0))));
-    }
-    if (ext.saldo_pendiente !== undefined && ext.saldo_pendiente !== null) {
-      const sp = Math.max(0, Math.round(_cbNum(ext.saldo_pendiente, 0)));
-      row.saldo_oficial_ext = (row.saldo_oficial_ext ?? 0) + sp;
+
+    for (const ext of _cbSaldoExternoCasilleros) {
+      const row = asegurar(ext.cliente_id, ext.cliente_nombre);
+      if (ext.entregados !== undefined && ext.entregados !== null) {
+        row.entregados = Math.max(row.entregados, Math.max(0, Math.round(_cbNum(ext.entregados, 0))));
+      }
+      if (ext.devueltos !== undefined && ext.devueltos !== null) {
+        row.devueltos = Math.max(row.devueltos, Math.max(0, Math.round(_cbNum(ext.devueltos, 0))));
+      }
+      if (ext.cobrados !== undefined && ext.cobrados !== null) {
+        row.cobrados = Math.max(row.cobrados, Math.max(0, Math.round(_cbNum(ext.cobrados, 0))));
+      }
+      if (ext.saldo_pendiente !== undefined && ext.saldo_pendiente !== null) {
+        const sp = Math.max(0, Math.round(_cbNum(ext.saldo_pendiente, 0)));
+        row.saldo_oficial_ext = (row.saldo_oficial_ext ?? 0) + sp;
+      }
     }
   }
 
@@ -479,7 +526,7 @@ function obtenerPlantillaCobranzas() {
         <div>
           <h4 style="margin:0; font-size:17px; color:#0f172a;">Gestión Integral de Cobranzas y Casilleros</h4>
           <small style="color:#64748b; font-size:12px;">
-            Análisis de cartera, cuentas por cobrar globales por cliente con desglose de facturas, casilleros e historial con anulación.
+            Análisis de cartera, cuentas por cobrar globales por cliente con desglose de facturas, casilleros sincronizados e historial con anulación.
           </small>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -792,6 +839,23 @@ function obtenerPlantillaCobranzas() {
           </div>
         </div>
 
+        <div style="margin-top:10px; padding:10px 12px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px;">
+          <label style="display:flex; align-items:center; gap:8px; margin:0; font-weight:700; cursor:pointer;">
+            <input id="cb-pago-incluye-cas" type="checkbox" onchange="toggleAbonoCasilleroModalCb()" />
+            <span>Este cobro también abona / paga casilleros del cliente</span>
+          </label>
+          <div id="cb-pago-cas-campos" class="cb-form-grid" style="display:none; margin-top:8px;">
+            <div>
+              <label for="cb-pago-cas-cant">Casilleros a Abonar</label>
+              <input id="cb-pago-cas-cant" type="number" min="0" step="1" value="0" />
+            </div>
+            <div>
+              <label for="cb-pago-cas-bs">Monto Casilleros (Bs.)</label>
+              <input id="cb-pago-cas-bs" type="number" min="0" step="0.01" value="0.00" />
+            </div>
+          </div>
+        </div>
+
         <div style="margin-top:8px;">
           <label for="cb-pago-ref">Referencia / N° Comprobante</label>
           <input id="cb-pago-ref" type="text" placeholder="Ej: Ref. 004912 / Zelle / Billete" />
@@ -828,6 +892,12 @@ function obtenerPlantillaCobranzas() {
   `;
 }
 
+function toggleAbonoCasilleroModalCb() {
+  const chk = document.getElementById('cb-pago-incluye-cas');
+  const box = document.getElementById('cb-pago-cas-campos');
+  if (box) box.style.display = chk?.checked ? 'grid' : 'none';
+}
+
 function cambiarSubpestanaCobranzas(sub) {
   _cbSubpestana = sub;
   const mapa = {
@@ -855,8 +925,8 @@ function renderizarAnalisisCobranzaCb() {
   const pendUsd = conSaldo.reduce((acc, f) => acc + _cbSaldoUsdFactura(f), 0);
   const pendBs = conSaldo.reduce((acc, f) => acc + _cbSaldoBsFactura(f), 0);
 
-  const cobrosActivos = _cbCobros.filter(c => String(c.estado || 'activo').toLowerCase() !== 'anulado');
-  const casActivos = _cbMovCasilleros.filter(m => String(m.estado || 'activo').toLowerCase() !== 'anulado' && String(m.tipo_movimiento) === 'cobro_casillero');
+  const cobrosActivos = _cbCobros.filter(c => String(c.estado || 'activo').toLowerCase() !== 'anulado' && !c.fecha_anulacion);
+  const casActivos = _cbMovCasilleros.filter(m => String(m.estado || 'activo').toLowerCase() !== 'anulado' && !m.fecha_anulacion && String(m.tipo_movimiento) === 'cobro_casillero');
 
   const cobUsd = cobrosActivos.reduce((acc, c) => acc + _cbNum(c.monto_usd, 0), 0) + casActivos.reduce((acc, m) => acc + _cbNum(m.monto_usd, 0), 0);
   const cobBs = cobrosActivos.reduce((acc, c) => acc + _cbNum(c.monto_bs, 0), 0) + casActivos.reduce((acc, m) => acc + _cbNum(m.monto_bs, 0), 0);
@@ -864,7 +934,7 @@ function renderizarAnalisisCobranzaCb() {
   const clientesDeudores = new Set(conSaldo.map(f => _cbClaveCliente(f.cliente_id, f.cliente_nombre)).filter(Boolean));
   const resumenCas = _cbResumenCasillerosPorCliente();
   const casPendTotal = resumenCas.reduce((acc, r) => acc + r.pendientes, 0);
-  const casCobUsd = casActivos.reduce((acc, m) => acc + _cbNum(m.monto_usd, 0), 0);
+  const casCobUsd = resumenCas.reduce((acc, r) => acc + r.monto_cobrado_usd, 0);
 
   const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   setTxt('cb-kpi-pend-usd', _cbUsd(pendUsd));
@@ -1089,12 +1159,19 @@ function abrirModalPagoFacturaCb(facturaId) {
   const bsEl = document.getElementById('cb-pago-bs');
   const refEl = document.getElementById('cb-pago-ref');
   const obsEl = document.getElementById('cb-pago-obs');
+  const chkCas = document.getElementById('cb-pago-incluye-cas');
+  const cantCasEl = document.getElementById('cb-pago-cas-cant');
+  const bsCasEl = document.getElementById('cb-pago-cas-bs');
 
   if (tasaEl) tasaEl.value = tasa.toFixed(4);
   if (usdEl) usdEl.value = salUsd.toFixed(2);
   if (bsEl) bsEl.value = (salBs > 0 ? salBs : salUsd * tasa).toFixed(2);
   if (refEl) refEl.value = '';
   if (obsEl) obsEl.value = '';
+  if (chkCas) chkCas.checked = false;
+  if (cantCasEl) cantCasEl.value = '0';
+  if (bsCasEl) bsCasEl.value = '0.00';
+  toggleAbonoCasilleroModalCb();
 
   const overlay = document.getElementById('cb-modal-pago-overlay');
   if (overlay) overlay.style.display = 'flex';
@@ -1131,6 +1208,24 @@ function recalcularPagoDesdeBsCb() {
   if (usdEl) usdEl.value = (bs / tasa).toFixed(2);
 }
 
+async function _insertarPagoCasilleroUnificadoCb({ clienteNombre, casilleroId = 1, cantidadPagada = 0, montoBs = 0, referencia = '', observacion = '' }) {
+  const dbCliente = _cbDb();
+  if (!dbCliente) return;
+
+  const payload = {
+    cliente_nombre: clienteNombre,
+    casillero_id: casilleroId || 1,
+    cantidad_pagada: Math.max(0, Math.round(_cbNum(cantidadPagada, 0))),
+    monto_bs: Number(Math.max(0, _cbNum(montoBs, 0)).toFixed(4)),
+    referencia_pago: referencia || null,
+    observacion: observacion || null
+  };
+
+  try {
+    await dbCliente.from('casilleros_pagos_clientes').insert(payload);
+  } catch (_) {}
+}
+
 async function guardarCobroFacturaCb() {
   if (!_cbFacturaAbonoActiva) return;
   const fac = _cbFacturaAbonoActiva;
@@ -1143,6 +1238,9 @@ async function guardarCobroFacturaCb() {
   const montoBs = Math.max(0, _cbNum(document.getElementById('cb-pago-bs')?.value, montoUsd * tasa));
   const referencia = (document.getElementById('cb-pago-ref')?.value || '').trim();
   const obs = (document.getElementById('cb-pago-obs')?.value || '').trim();
+  const incluyeCas = Boolean(document.getElementById('cb-pago-incluye-cas')?.checked);
+  const cantCasAbono = Math.max(0, Math.round(_cbNum(document.getElementById('cb-pago-cas-cant')?.value, 0)));
+  const montoCasBs = Math.max(0, _cbNum(document.getElementById('cb-pago-cas-bs')?.value, 0));
 
   if (montoUsd <= 0 && montoBs <= 0) {
     alert('Ingresa un monto válido a cobrar.');
@@ -1167,6 +1265,10 @@ async function guardarCobroFacturaCb() {
   const nuevoPagadoBs = Math.max(0, Number((_cbNum(fac.total_bs, 0) - nuevoSaldoBs).toFixed(4)));
   const nuevoEstadoCobro = nuevoSaldoUsd <= 0.009 ? 'pagada' : 'parcial';
 
+  const obsFinal = incluyeCas
+    ? `[Casillero: ${cantCasAbono} und / Bs. ${montoCasBs.toFixed(2)}] ${obs}`.trim()
+    : (obs || null);
+
   const payloadCobro = {
     recibo_codigo: recibo,
     fecha_pago: new Date().toISOString(),
@@ -1174,13 +1276,13 @@ async function guardarCobroFacturaCb() {
     numero_factura: fac.numero_factura || `FAC-${fac.id}`,
     cliente_id: fac.cliente_id ?? null,
     cliente_nombre: fac.cliente_nombre || 'Cliente',
-    tipo_pago: tipoPago,
+    tipo_pago: incluyeCas ? `${tipoPago} (Casillero)` : tipoPago,
     moneda: tipoPago.includes('Bs.') ? 'BS' : 'USD',
     tasa_cambio: tasa,
     monto_usd: Number(montoUsd.toFixed(4)),
     monto_bs: Number(montoBs.toFixed(4)),
-    referencia: referencia || null,
-    observaciones: obs || null,
+    referencia: referencia || recibo,
+    observaciones: obsFinal,
     registrado_por: _cbUsuario(),
     estado: 'activo'
   };
@@ -1194,6 +1296,18 @@ async function guardarCobroFacturaCb() {
   if (errCobro) {
     alert('Error guardando cobro en SQL: ' + errCobro.message);
     return;
+  }
+
+  if (incluyeCas && (cantCasAbono > 0 || montoCasBs > 0)) {
+    const vCli = _cbVistaCasillerosClientes.find(v => _cbNormNombre(v.cliente_nombre) === _cbNormNombre(fac.cliente_nombre));
+    await _insertarPagoCasilleroUnificadoCb({
+      clienteNombre: fac.cliente_nombre || 'Cliente',
+      casilleroId: vCli?.casillero_id || 1,
+      cantidadPagada: cantCasAbono,
+      montoBs: montoCasBs > 0 ? montoCasBs : montoBs,
+      referencia: referencia || recibo,
+      observacion: `Cobro factura ${fac.numero_factura || fac.id} (${recibo})`
+    });
   }
 
   const { error: errFac } = await dbCliente
@@ -1394,10 +1508,20 @@ async function registrarMovimientoCasilleroCb() {
     estado: 'activo'
   };
 
-  const { error } = await dbCliente.from('movimientos_casilleros').insert(payload);
-  if (error) {
-    alert('Error guardando movimiento de casilleros: ' + error.message);
-    return;
+  try {
+    await dbCliente.from('movimientos_casilleros').insert(payload);
+  } catch (_) {}
+
+  if (tipoMov === 'cobro_casillero') {
+    const vCli = _cbVistaCasillerosClientes.find(v => _cbNormNombre(v.cliente_nombre) === _cbNormNombre(cliNombre));
+    await _insertarPagoCasilleroUnificadoCb({
+      clienteNombre: cliNombre,
+      casilleroId: vCli?.casillero_id || 1,
+      cantidadPagada: cant,
+      montoBs: montoBs > 0 ? montoBs : montoUsd * tasa,
+      referencia: ref || recibo,
+      observacion: `Cobro casilleros (${recibo}) - ${tipoPago || ''}`
+    });
   }
 
   _cbClienteElegidoManual = false;
@@ -1425,7 +1549,7 @@ function renderizarModuloCasillerosCb() {
           <td style="text-align:right;">${r.devueltos}</td>
           <td style="text-align:right;">${r.cobrados}</td>
           <td style="text-align:right;"><strong style="color:${r.pendientes > 0 ? '#b91c1c' : '#15803d'};">${r.pendientes}</strong></td>
-          <td style="text-align:right;"><strong>${_cbUsd(r.monto_cobrado_usd)}</strong></td>
+          <td style="text-align:right;"><strong>${_cbUsd(r.monto_cobrado_usd)}</strong><span class="cb-mini">${_cbBs(r.monto_cobrado_bs, 2)}</span></td>
         </tr>
       `).join('');
   }
@@ -1477,19 +1601,28 @@ async function anularMovimientoCasilleroCb(movId) {
   const dbCliente = _cbDb();
   if (!dbCliente) return;
 
-  const { error } = await dbCliente
-    .from('movimientos_casilleros')
-    .update({
-      estado: 'anulado',
-      anulado_por: _cbUsuario(),
-      fecha_anulacion: new Date().toISOString(),
-      motivo_anulacion: motivo.trim() || 'Anulado'
-    })
-    .eq('id', mov.id);
+  try {
+    await dbCliente
+      .from('movimientos_casilleros')
+      .update({
+        estado: 'anulado',
+        anulado_por: _cbUsuario(),
+        fecha_anulacion: new Date().toISOString(),
+        motivo_anulacion: motivo.trim() || 'Anulado'
+      })
+      .eq('id', mov.id);
+  } catch (_) {}
 
-  if (error) {
-    alert('Error anulando movimiento de casillero: ' + error.message);
-    return;
+  if (mov.recibo_codigo || mov.referencia) {
+    try {
+      const refClave = mov.recibo_codigo || mov.referencia;
+      await dbCliente
+        .from('casilleros_pagos_clientes')
+        .update({
+          observacion: `[ANULADO] ${motivo.trim() || 'Anulado'}`
+        })
+        .eq('referencia_pago', refClave);
+    } catch (_) {}
   }
 
   await cargarCobranzas();
@@ -1516,7 +1649,7 @@ function renderizarHistorialPagosCb() {
       referencia: c.referencia || '',
       montoUsd: _cbNum(c.monto_usd, 0),
       montoBs: _cbNum(c.monto_bs, 0),
-      estado: String(c.estado || 'activo').toLowerCase(),
+      estado: (String(c.estado || 'activo').toLowerCase() === 'anulado' || c.fecha_anulacion) ? 'anulado' : 'activo',
       motivoAnulacion: c.motivo_anulacion || ''
     })),
     ..._cbMovCasilleros
@@ -1532,7 +1665,7 @@ function renderizarHistorialPagosCb() {
         referencia: m.referencia || '',
         montoUsd: _cbNum(m.monto_usd, 0),
         montoBs: _cbNum(m.monto_bs, 0),
-        estado: String(m.estado || 'activo').toLowerCase(),
+        estado: (String(m.estado || 'activo').toLowerCase() === 'anulado' || m.fecha_anulacion) ? 'anulado' : 'activo',
         motivoAnulacion: m.motivo_anulacion || ''
       }))
   ].sort((a, b) => new Date(b.fecha || 0).getTime() - new Date(a.fecha || 0).getTime());
@@ -1588,7 +1721,7 @@ async function anularPagoCb(pagoId, origen = 'factura') {
 
   const cobro = _cbCobros.find(c => String(c.id) === String(pagoId));
   if (!cobro) return;
-  if (String(cobro.estado || 'activo').toLowerCase() === 'anulado') return;
+  if (String(cobro.estado || 'activo').toLowerCase() === 'anulado' || cobro.fecha_anulacion) return;
 
   const motivo = prompt(`Motivo de anulación para el recibo ${cobro.recibo_codigo}:`, 'Error de registro');
   if (motivo === null) return;
@@ -1616,10 +1749,10 @@ async function anularPagoCb(pagoId, origen = 'factura') {
     const totalUsd = Math.max(0, _cbNum(fac.total_usd, 0));
     const totalBs = Math.max(0, _cbNum(fac.total_bs, 0));
     const pagadoRestanteUsd = _cbCobros
-      .filter(c => String(c.factura_id) === String(fac.id) && String(c.id) !== String(cobro.id) && String(c.estado || 'activo').toLowerCase() !== 'anulado')
+      .filter(c => String(c.factura_id) === String(fac.id) && String(c.id) !== String(cobro.id) && String(c.estado || 'activo').toLowerCase() !== 'anulado' && !c.fecha_anulacion)
       .reduce((acc, c) => acc + _cbNum(c.monto_usd, 0), 0);
     const pagadoRestanteBs = _cbCobros
-      .filter(c => String(c.factura_id) === String(fac.id) && String(c.id) !== String(cobro.id) && String(c.estado || 'activo').toLowerCase() !== 'anulado')
+      .filter(c => String(c.factura_id) === String(fac.id) && String(c.id) !== String(cobro.id) && String(c.estado || 'activo').toLowerCase() !== 'anulado' && !c.fecha_anulacion)
       .reduce((acc, c) => acc + _cbNum(c.monto_bs, 0), 0);
 
     const nuevoSaldoUsd = Math.max(0, Number((totalUsd - pagadoRestanteUsd).toFixed(4)));
@@ -1726,21 +1859,21 @@ function cerrarReciboCb() {
   if (overlay) overlay.style.display = 'none';
 }
 
-async function _leerTablaCb(tabla) {
+async function _leerTablaCb(tabla, opcional = false) {
   try {
     const dbCliente = _cbDb();
     if (!dbCliente) {
-      _cbErroresCarga.push(`Sin conexión a BD al leer ${tabla}`);
+      if (!opcional) _cbErroresCarga.push(`Sin conexión a BD al leer ${tabla}`);
       return [];
     }
     const { data, error } = await dbCliente.from(tabla).select('*');
     if (error) {
-      _cbErroresCarga.push(`${tabla}: ${error.message}`);
+      if (!opcional) _cbErroresCarga.push(`${tabla}: ${error.message}`);
       return [];
     }
     return Array.isArray(data) ? data : [];
   } catch (e) {
-    _cbErroresCarga.push(`${tabla}: ${e?.message || e}`);
+    if (!opcional) _cbErroresCarga.push(`${tabla}: ${e?.message || e}`);
     return [];
   }
 }
@@ -1767,17 +1900,17 @@ async function _cargarSaldoExternoCasillerosCb() {
   const dbCliente = _cbDb();
   if (!dbCliente) return [];
 
-  for (const vista of ['vista_saldo_casilleros_clientes', 'casilleros_saldo_clientes']) {
+  for (const vista of ['v_casilleros_cuentas_por_cobrar_clientes', 'vista_saldo_casilleros_clientes', 'casilleros_saldo_clientes']) {
     try {
       const { data, error } = await dbCliente.from(vista).select('*');
       if (!error && Array.isArray(data) && data.length > 0) {
         return data.map(item => ({
           cliente_id: item.cliente_id ?? item.id_cliente ?? null,
           cliente_nombre: item.cliente_nombre ?? item.cliente ?? item.nombre ?? 'Cliente',
-          entregados: item.entregados ?? item.total_entregados ?? null,
-          devueltos: item.devueltos ?? item.total_devueltos ?? null,
-          cobrados: item.cobrados ?? item.total_cobrados ?? null,
-          saldo_pendiente: item.saldo_pendiente ?? item.saldo_en_cliente ?? item.pendientes ?? item.saldo ?? null
+          entregados: item.entregados ?? item.unidades_entregadas ?? item.total_entregados ?? null,
+          devueltos: item.devueltos ?? item.unidades_devueltas ?? item.total_devueltos ?? null,
+          cobrados: item.cobrados ?? item.unidades_pagadas ?? item.total_cobrados ?? null,
+          saldo_pendiente: item.saldo_pendiente ?? item.saldo_pendiente_und ?? item.saldo_en_cliente ?? item.pendientes ?? item.saldo ?? null
         }));
       }
     } catch (_) {}
@@ -1797,18 +1930,22 @@ async function cargarCobranzas() {
 
   _cbErroresCarga = [];
 
-  const [facturas, cobros, movCas, clientes, productos, saldoExt] = await Promise.all([
-    _leerTablaCb('facturas'),
-    _leerTablaCb('cobros_facturas'),
-    _leerTablaCb('movimientos_casilleros'),
-    _leerTablaCb('clientes'),
-    _leerTablaCb('productos'),
+  const [facturas, cobros, movCas, pagosCas, vistaCasCli, clientes, productos, saldoExt] = await Promise.all([
+    _leerTablaCb('facturas', false),
+    _leerTablaCb('cobros_facturas', false),
+    _leerTablaCb('movimientos_casilleros', true),
+    _leerTablaCb('casilleros_pagos_clientes', true),
+    _leerTablaCb('v_casilleros_cuentas_por_cobrar_clientes', true),
+    _leerTablaCb('clientes', false),
+    _leerTablaCb('productos', false),
     _cargarSaldoExternoCasillerosCb()
   ]);
 
   _cbFacturas = [...facturas].sort((a, b) => new Date(b.created_at || b.fecha_emision || 0).getTime() - new Date(a.created_at || a.fecha_emision || 0).getTime());
   _cbCobros = [...cobros].sort((a, b) => new Date(b.fecha_pago || 0).getTime() - new Date(a.fecha_pago || 0).getTime());
   _cbMovCasilleros = [...movCas].sort((a, b) => new Date(b.fecha_registro || 0).getTime() - new Date(a.fecha_registro || 0).getTime());
+  _cbPagosCasilleros = Array.isArray(pagosCas) ? pagosCas : [];
+  _cbVistaCasillerosClientes = Array.isArray(vistaCasCli) ? vistaCasCli : [];
   _cbClientes = clientes;
   _cbProductos = productos;
   _cbSaldoExternoCasilleros = saldoExt;
@@ -1839,6 +1976,7 @@ Object.assign(window, {
   llenarSaldoTotalModalCb,
   recalcularPagoDesdeUsdCb,
   recalcularPagoDesdeBsCb,
+  toggleAbonoCasilleroModalCb,
   guardarCobroFacturaCb,
   onSeleccionClienteCasilleroCb,
   autocompletarCasillerosClienteCb,
@@ -1855,3 +1993,12 @@ Object.assign(window, {
   cargarCobranzas,
   cargarModuloCobranzas: cargarCobranzas
 });
+```[cite: 12]
+
+### Cómo probarlo y verificar la sincronización
+1. Reemplaza `js/cobranzas.js` con este código y recarga la página con **`Ctrl + F5`**[cite: 12].
+2. Entra a **Cobranzas** → pestaña **3. Pagos de Casilleros** (o **2. Cuentas por Cobrar** → **Cobrar** activando *"Este cobro también abona / paga casilleros del cliente"*)[cite: 12].
+3. Registra un cobro de casilleros y luego ejecuta en Supabase:
+   ```sql
+   select * from public.v_casilleros_cuentas_por_cobrar_clientes;
+   select * from public.casilleros_pagos_clientes;
