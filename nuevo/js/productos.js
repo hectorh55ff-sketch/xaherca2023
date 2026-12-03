@@ -1,0 +1,869 @@
+const ProductosModule = {
+  activeTab: "catalogo",
+
+  getCasilleroBalance(tipoId) {
+    const tipo = AppState.tiposCasillero.find(t => t.id === tipoId);
+    const vaciosAlmacen = Number((tipo && tipo.stock_almacen_vacios) || 0);
+
+    const movs = AppState.movimientosCasilleros.filter(m => m.tipo_casillero_id === tipoId);
+    const enClientes = movs
+      .filter(m => m.entidad === "CLIENTE")
+      .reduce((acc, m) => acc + Number(m.cantidad || 0), 0);
+
+    const debidosProveedor = movs
+      .filter(m => m.entidad === "PROVEEDOR")
+      .reduce((acc, m) => acc + Number(m.cantidad || 0), 0);
+
+    // Disponible = vacíos en almacén + en clientes - debidos al proveedor
+    const disponible = vaciosAlmacen + enClientes - debidosProveedor;
+
+    return { vaciosAlmacen, enClientes, debidosProveedor, disponible };
+  },
+
+  render(container) {
+    container.innerHTML = `
+      <div class="subtabs">
+        <button class="subtab-btn ${this.activeTab === "catalogo" ? "active" : ""}" data-tab="catalogo">📦 Productos (SKUs)</button>
+        <button class="subtab-btn ${this.activeTab === "casilleros" ? "active" : ""}" data-tab="casilleros">🥤 Control de Casilleros</button>
+        <button class="subtab-btn ${this.activeTab === "catprov" ? "active" : ""}" data-tab="catprov">🏷️ Categorías y Proveedores</button>
+      </div>
+      <div id="prod-subview"></div>
+    `;
+
+    container.querySelectorAll(".subtab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        this.activeTab = btn.dataset.tab;
+        this.render(container);
+      });
+    });
+
+    if (this.activeTab === "catalogo") this.renderCatalogo(document.getElementById("prod-subview"));
+    if (this.activeTab === "casilleros") this.renderCasilleros(document.getElementById("prod-subview"));
+    if (this.activeTab === "catprov") this.renderCatProv(document.getElementById("prod-subview"));
+  },
+
+  renderCatalogo(target) {
+    const inversionTotalUsd = AppState.productos.reduce((acc, p) => {
+      const empaques = Number(p.stock_unidades || 0) / Math.max(1, Number(p.unidades_por_empaque || 1));
+      return acc + empaques * Number(p.costo_compra_usd || 0);
+    }, 0);
+
+    // Top 3 más vendidos por unidades vendidas
+    const topVendidos = [...AppState.productos]
+      .sort((a, b) => Number(b.unidades_vendidas_total || 0) - Number(a.unidades_vendidas_total || 0))
+      .slice(0, 3);
+
+    // Top 3 más rentables por margen bruto acumulado en facturas
+    const gananciaPorProd = {};
+    AppState.facturasDetalle.forEach(fd => {
+      const ganancia = (Number(fd.precio_unitario_usd || 0) - Number(fd.costo_unitario_usd || 0)) * Number(fd.unidades_totales || 0);
+      gananciaPorProd[fd.producto_id] = (gananciaPorProd[fd.producto_id] || 0) + ganancia;
+    });
+
+    const topRentables = [...AppState.productos]
+      .map(p => ({ ...p, gananciaUsd: gananciaPorProd[p.id] || 0 }))
+      .sort((a, b) => b.gananciaUsd - a.gananciaUsd)
+      .slice(0, 3);
+
+    const catMap = Object.fromEntries(AppState.categorias.map(c => [c.id, c.nombre]));
+    const casMap = Object.fromEntries(AppState.tiposCasillero.map(t => [t.id, t.nombre]));
+
+    target.innerHTML = `
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Inversión Total en Almacén</div>
+          <div class="kpi-value">${fmtUSD(inversionTotalUsd)}</div>
+          <div class="kpi-sub">${fmtBs(inversionTotalUsd * AppState.tasaActual)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Top 3 Más Vendidos</div>
+          <div style="margin-top:6px; font-size:0.84rem;">
+            ${topVendidos.length ? topVendidos.map((p, i) => `<div><strong>#${i + 1}</strong> ${escapeHtml(p.nombre)} (${p.unidades_vendidas_total || 0} und)</div>`).join("") : '<span class="muted">Sin ventas aún</span>'}
+          </div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Top 3 Más Rentables</div>
+          <div style="margin-top:6px; font-size:0.84rem;">
+            ${topRentables.length ? topRentables.map((p, i) => `<div><strong>#${i + 1}</strong> ${escapeHtml(p.nombre)} (${fmtUSD(p.gananciaUsd)})</div>`).join("") : '<span class="muted">Sin margen aún</span>'}
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Agregar / Editar Producto (SKU)</h3>
+        </div>
+        <form id="form-producto">
+          <input type="hidden" id="prod-id" />
+          <div class="grid-4">
+            <div class="form-group">
+              <label>Código SKU</label>
+              <input type="text" id="prod-sku" required />
+            </div>
+            <div class="form-group">
+              <label>Nombre del Producto</label>
+              <input type="text" id="prod-nombre" required />
+            </div>
+            <div class="form-group">
+              <label>Categoría</label>
+              <select id="prod-cat">
+                <option value="">-- Sin categoría --</option>
+                ${AppState.categorias.map(c => `<option value="${c.id}">${escapeHtml(c.nombre)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Proveedor Principal</label>
+              <select id="prod-prov">
+                <option value="">-- Sin proveedor --</option>
+                ${AppState.proveedores.map(p => `<option value="${p.id}">${escapeHtml(p.nombre)}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-4">
+            <div class="form-group">
+              <label>Presentación</label>
+              <select id="prod-pres">
+                <option value="caja">Caja</option>
+                <option value="bulto">Bulto</option>
+                <option value="fardo">Fardo</option>
+                <option value="unidad">Unidad</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Unidades por Presentación</label>
+              <input type="number" min="1" id="prod-upe" value="24" required />
+            </div>
+            <div class="form-group">
+              <label>Stock Inicial (Unidades)</label>
+              <input type="number" min="0" id="prod-stock" value="0" />
+            </div>
+            <div class="form-group">
+              <label>URL Imagen Miniatura</label>
+              <input type="text" id="prod-img" placeholder="https://..." />
+            </div>
+          </div>
+
+          <div class="grid-4">
+            <div class="form-group">
+              <label>Precio Compra ($ / emp.)</label>
+              <input type="number" step="0.0001" min="0" id="prod-pcompra" value="0" required />
+            </div>
+            <div class="form-group">
+              <label>Precio Venta Normal ($)</label>
+              <input type="number" step="0.0001" min="0" id="prod-pnormal" value="0" required />
+            </div>
+            <div class="form-group">
+              <label>Precio Venta Mayorista ($)</label>
+              <input type="number" step="0.0001" min="0" id="prod-pmay" value="0" required />
+            </div>
+            <div class="form-group">
+              <label>Precio Venta Distribuidor ($)</label>
+              <input type="number" step="0.0001" min="0" id="prod-pdist" value="0" required />
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="form-group">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="prod-lleva-cas" />
+                ¿Lleva envase / casillero retornable en préstamo?
+              </label>
+            </div>
+            <div class="form-group">
+              <label>Tipo de Casillero Asignado</label>
+              <select id="prod-tipo-cas">
+                <option value="">-- Ninguno --</option>
+                ${AppState.tiposCasillero.map(t => `<option value="${t.id}">${escapeHtml(t.nombre)} (${fmtBs(t.costo_actual_bs)})</option>`).join("")}
+              </select>
+            </div>
+          </div>
+
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button type="submit" class="btn btn-primary">Guardar SKU</button>
+            <button type="button" class="btn btn-outline" id="btn-reset-prod">Limpiar</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Historial y Catálogo de Productos</h3>
+        </div>
+        <div class="grid-4" style="margin-bottom:14px;">
+          <div class="form-group">
+            <label>Buscar SKU o Nombre</label>
+            <input type="text" id="flt-prod-q" placeholder="SKU o nombre..." />
+          </div>
+          <div class="form-group">
+            <label>Categoría</label>
+            <select id="flt-prod-cat">
+              <option value="">Todas</option>
+              ${AppState.categorias.map(c => `<option value="${c.id}">${escapeHtml(c.nombre)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Tipo de Envase / Casillero</label>
+            <select id="flt-prod-cas">
+              <option value="">Todos</option>
+              <option value="con_casillero">Con casillero retornable</option>
+              <option value="sin_casillero">Sin casillero</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Estado</label>
+            <select id="flt-prod-est">
+              <option value="">Todos</option>
+              <option value="activo">Activo (ON)</option>
+              <option value="inactivo">Inactivo (OFF)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Img</th>
+                <th>SKU / Producto</th>
+                <th>Categoría</th>
+                <th>Precios ($)</th>
+                <th>Stock</th>
+                <th>Casillero</th>
+                <th>Estado</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-productos">
+              ${this.renderProdRows(AppState.productos, catMap, casMap)}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    this.bindCatalogoEvents(catMap, casMap);
+  },
+
+  renderProdRows(list, catMap, casMap) {
+    if (!list.length) {
+      return `<tr><td colspan="8" class="text-center muted">No hay productos registrados.</td></tr>`;
+    }
+    return list.map(p => {
+      const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+      const empaques = (Number(p.stock_unidades || 0) / upe).toFixed(2);
+      return `
+        <tr>
+          <td>
+            <img class="sku-thumb" src="${escapeHtml(p.imagen_url || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='%23e2e8f0'/%3E%3Ctext x='50%25' y='55%25' font-size='10' text-anchor='middle' fill='%2364748b'%3ESKU%3C/text%3E%3C/svg%3E")}" alt="SKU" />
+          </td>
+          <td>
+            <div><strong>${escapeHtml(p.sku)}</strong> — ${escapeHtml(p.nombre)}</div>
+            <div class="muted" style="font-size:0.76rem;">${escapeHtml(p.presentacion)} (${upe} und) • Vendidos: ${p.unidades_vendidas_total || 0} und</div>
+          </td>
+          <td>${escapeHtml(catMap[p.categoria_id] || "-")}</td>
+          <td style="font-size:0.78rem;">
+            <div>Compra: <strong>${fmtUSD(p.costo_compra_usd)}</strong></div>
+            <div>Norm: ${fmtUSD(p.precio_normal_usd)} | May: ${fmtUSD(p.precio_mayorista_usd)}</div>
+            <div>Dist: <strong>${fmtUSD(p.precio_distribuidor_usd)}</strong></div>
+          </td>
+          <td>
+            <div><strong>${p.stock_unidades} und</strong></div>
+            <div class="muted" style="font-size:0.76rem;">(${empaques} ${escapeHtml(p.presentacion)})</div>
+          </td>
+          <td>
+            ${p.lleva_casillero
+              ? `<span class="badge badge-warning">${escapeHtml(casMap[p.tipo_casillero_id] || "Retornable")}</span>`
+              : `<span class="muted">No</span>`}
+          </td>
+          <td>
+            <span class="badge ${p.activo ? "badge-success" : "badge-danger"}">${p.activo ? "ON" : "OFF"}</span>
+          </td>
+          <td class="actions-cell">
+            <button class="btn btn-outline btn-sm" onclick="ProductosModule.openKardex(${p.id})">Historial</button>
+            <button class="btn btn-outline btn-sm" onclick="ProductosModule.editProd(${p.id})">Editar</button>
+            <button class="btn btn-warning btn-sm" onclick="ProductosModule.toggleProd(${p.id}, ${!p.activo})">${p.activo ? "OFF" : "ON"}</button>
+            <button class="btn btn-danger btn-sm" onclick="ProductosModule.deleteProd(${p.id})">Eliminar</button>
+          </td>
+        </tr>
+      `;
+    }).join("");
+  },
+
+  bindCatalogoEvents(catMap, casMap) {
+    const filterFn = () => {
+      const q = document.getElementById("flt-prod-q").value.trim().toLowerCase();
+      const cat = document.getElementById("flt-prod-cat").value;
+      const cas = document.getElementById("flt-prod-cas").value;
+      const est = document.getElementById("flt-prod-est").value;
+
+      const filtered = AppState.productos.filter(p => {
+        const mQ = !q || p.sku.toLowerCase().includes(q) || p.nombre.toLowerCase().includes(q);
+        const mCat = !cat || String(p.categoria_id) === cat;
+        const mCas =
+          !cas ||
+          (cas === "con_casillero" && p.lleva_casillero) ||
+          (cas === "sin_casillero" && !p.lleva_casillero);
+        const mEst = !est || (est === "activo" && p.activo) || (est === "inactivo" && !p.activo);
+        return mQ && mCat && mCas && mEst;
+      });
+
+      document.getElementById("tbody-productos").innerHTML = this.renderProdRows(filtered, catMap, casMap);
+    };
+
+    ["flt-prod-q", "flt-prod-cat", "flt-prod-cas", "flt-prod-est"].forEach(id => {
+      document.getElementById(id).addEventListener("input", filterFn);
+      document.getElementById(id).addEventListener("change", filterFn);
+    });
+
+    document.getElementById("form-producto").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("prod-id").value;
+      if (!id && !hasPerm("productos", "crear")) return showToast("Sin permiso para crear productos", "error");
+      if (id && !hasPerm("productos", "editar")) return showToast("Sin permiso para editar productos", "error");
+
+      const stockInicial = parseInt(document.getElementById("prod-stock").value, 10) || 0;
+      const llevaCas = document.getElementById("prod-lleva-cas").checked;
+      const tipoCasVal = document.getElementById("prod-tipo-cas").value;
+
+      const payload = {
+        sku: document.getElementById("prod-sku").value.trim(),
+        nombre: document.getElementById("prod-nombre").value.trim(),
+        categoria_id: document.getElementById("prod-cat").value ? parseInt(document.getElementById("prod-cat").value, 10) : null,
+        proveedor_id: document.getElementById("prod-prov").value ? parseInt(document.getElementById("prod-prov").value, 10) : null,
+        presentacion: document.getElementById("prod-pres").value,
+        unidades_por_empaque: Math.max(1, parseInt(document.getElementById("prod-upe").value, 10) || 1),
+        costo_compra_usd: parseFloat(document.getElementById("prod-pcompra").value) || 0,
+        precio_normal_usd: parseFloat(document.getElementById("prod-pnormal").value) || 0,
+        precio_mayorista_usd: parseFloat(document.getElementById("prod-pmay").value) || 0,
+        precio_distribuidor_usd: parseFloat(document.getElementById("prod-pdist").value) || 0,
+        lleva_casillero: llevaCas,
+        tipo_casillero_id: llevaCas && tipoCasVal ? parseInt(tipoCasVal, 10) : null,
+        imagen_url: document.getElementById("prod-img").value.trim() || null
+      };
+
+      if (id) {
+        const { error } = await supabaseClient.from("productos").update({
+          ...payload,
+          modificado_por: AppState.user.nombre,
+          modificado_en: new Date().toISOString()
+        }).eq("id", parseInt(id, 10));
+        if (error) return showToast(error.message, "error");
+        showToast("Producto actualizado", "success");
+      } else {
+        const { data, error } = await supabaseClient.from("productos").insert([{
+          ...payload,
+          stock_unidades: stockInicial,
+          creado_por: AppState.user.nombre
+        }]).select().single();
+        if (error) return showToast(error.message, "error");
+
+        if (stockInicial > 0) {
+          await supabaseClient.from("kardex_productos").insert([{
+            producto_id: data.id,
+            tipo_movimiento: "AJUSTE_INICIAL",
+            referencia: "ALTA SKU",
+            cantidad_unidades: stockInicial,
+            stock_resultante: stockInicial,
+            costo_unitario_usd: payload.costo_compra_usd,
+            usuario_nombre: AppState.user.nombre
+          }]);
+        }
+        showToast("SKU creado en SQL", "success");
+      }
+
+      await App.reloadAll();
+    });
+
+    document.getElementById("btn-reset-prod").addEventListener("click", () => {
+      document.getElementById("prod-id").value = "";
+      document.getElementById("form-producto").reset();
+    });
+  },
+
+  editProd(id) {
+    const p = AppState.productos.find(x => x.id === id);
+    if (!p) return;
+    document.getElementById("prod-id").value = p.id;
+    document.getElementById("prod-sku").value = p.sku;
+    document.getElementById("prod-nombre").value = p.nombre;
+    document.getElementById("prod-cat").value = p.categoria_id || "";
+    document.getElementById("prod-prov").value = p.proveedor_id || "";
+    document.getElementById("prod-pres").value = p.presentacion;
+    document.getElementById("prod-upe").value = p.unidades_por_empaque;
+    document.getElementById("prod-stock").value = p.stock_unidades;
+    document.getElementById("prod-img").value = p.imagen_url || "";
+    document.getElementById("prod-pcompra").value = p.costo_compra_usd;
+    document.getElementById("prod-pnormal").value = p.precio_normal_usd;
+    document.getElementById("prod-pmay").value = p.precio_mayorista_usd;
+    document.getElementById("prod-pdist").value = p.precio_distribuidor_usd;
+    document.getElementById("prod-lleva-cas").checked = Boolean(p.lleva_casillero);
+    document.getElementById("prod-tipo-cas").value = p.tipo_casillero_id || "";
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  },
+
+  async toggleProd(id, activo) {
+    if (!hasPerm("productos", "editar")) return showToast("Sin permiso", "error");
+    const { error } = await supabaseClient.from("productos").update({ activo }).eq("id", id);
+    if (error) return showToast(error.message, "error");
+    showToast("Estado actualizado", "success");
+    await App.reloadAll();
+  },
+
+  async deleteProd(id) {
+    if (!hasPerm("productos", "eliminar")) return showToast("Sin permiso para eliminar", "error");
+    if (!confirm("¿Eliminar este SKU?")) return;
+    const { error } = await supabaseClient.from("productos").delete().eq("id", id);
+    if (error) return showToast(error.message, "error");
+    showToast("SKU eliminado", "success");
+    await App.reloadAll();
+  },
+
+  openKardex(prodId) {
+    const prod = AppState.productos.find(p => p.id === prodId);
+    const movs = AppState.kardex.filter(k => k.producto_id === prodId);
+    openModal(`Historial de Cargos y Descargos — ${prod ? prod.nombre : ""}`, `
+      <div class="table-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>Fecha / Hora</th>
+              <th>Movimiento</th>
+              <th>Referencia</th>
+              <th>Cantidad (Und)</th>
+              <th>Stock Resultante</th>
+              <th>Usuario</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${movs.length ? movs.map(m => `
+              <tr>
+                <td>${fmtFechaHora(m.registrado_en)}</td>
+                <td><span class="badge ${m.cantidad_unidades >= 0 ? "badge-success" : "badge-warning"}">${escapeHtml(m.tipo_movimiento)}</span></td>
+                <td>${escapeHtml(m.referencia || "-")}</td>
+                <td><strong>${m.cantidad_unidades >= 0 ? "+" : ""}${m.cantidad_unidades}</strong></td>
+                <td>${m.stock_resultante} und</td>
+                <td>${escapeHtml(m.usuario_nombre)}</td>
+              </tr>
+            `).join("") : `<tr><td colspan="6" class="text-center muted">Sin movimientos registrados.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    `);
+  },
+
+  renderCasilleros(target) {
+    let totalVaciosAlm = 0;
+    let totalEnClientes = 0;
+    let totalDebidosProv = 0;
+    let totalDisponible = 0;
+
+    const balances = AppState.tiposCasillero.map(t => {
+      const b = this.getCasilleroBalance(t.id);
+      totalVaciosAlm += b.vaciosAlmacen;
+      totalEnClientes += b.enClientes;
+      totalDebidosProv += b.debidosProveedor;
+      totalDisponible += b.disponible;
+      return { tipo: t, ...b };
+    });
+
+    const cliMap = Object.fromEntries(AppState.clientes.map(c => [c.id, c.razon_social]));
+    const provMap = Object.fromEntries(AppState.proveedores.map(p => [p.id, p.nombre]));
+    const casMap = Object.fromEntries(AppState.tiposCasillero.map(t => [t.id, t.nombre]));
+
+    target.innerHTML = `
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Vacíos en Almacén</div>
+          <div class="kpi-value">${totalVaciosAlm}</div>
+          <div class="kpi-sub">Físicos en planta</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Vacíos en Clientes</div>
+          <div class="kpi-value">${totalEnClientes}</div>
+          <div class="kpi-sub">En préstamo con clientes</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Debidos a Proveedores</div>
+          <div class="kpi-value" style="color:var(--danger);">${totalDebidosProv}</div>
+          <div class="kpi-sub">Por devolver / pagar</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Casilleros Disponibles</div>
+          <div class="kpi-value" style="color:var(--success);">${totalDisponible}</div>
+          <div class="kpi-sub">Alm + Clientes - Proveedores</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h3>Crear / Modificar Tipo de Casillero (Costo en Bs.)</h3>
+          </div>
+          <form id="form-casillero">
+            <input type="hidden" id="cas-id" />
+            <div class="grid-2">
+              <div class="form-group">
+                <label>Nombre del Casillero</label>
+                <input type="text" id="cas-nombre" placeholder="Ej: Casillero 24x355ml" required />
+              </div>
+              <div class="form-group">
+                <label>Capacidad (Unidades)</label>
+                <input type="number" min="1" id="cas-cap" value="24" required />
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label>Costo Fijo Actual (Bs.)</label>
+                <input type="number" step="0.01" min="0" id="cas-costo-bs" value="0" required />
+              </div>
+              <div class="form-group">
+                <label>Vacíos en Almacén</label>
+                <input type="number" min="0" id="cas-vacios-alm" value="0" required />
+              </div>
+            </div>
+            <div style="display:flex; gap:10px;">
+              <button type="submit" class="btn btn-primary">Guardar Casillero</button>
+              <button type="button" class="btn btn-outline" id="btn-reset-cas">Limpiar</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Historial de Costos Fijados (Bs.)</h3>
+          </div>
+          <div class="table-responsive" style="max-height:240px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Casillero</th>
+                  <th>Costo Bs.</th>
+                  <th>Usuario</th>
+                  <th>Fecha / Hora</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${AppState.historialCasilleros.map(h => `
+                  <tr>
+                    <td>${escapeHtml(casMap[h.tipo_casillero_id] || "-")}</td>
+                    <td><strong>${fmtBs(h.costo_bs)}</strong></td>
+                    <td>${escapeHtml(h.usuario_nombre)}</td>
+                    <td>${fmtFechaHora(h.registrado_en)}</td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- RESUMEN POR TIPO DE CASILLERO -->
+      <div class="card">
+        <div class="card-header">
+          <h3>Existencia por Tipo de Casillero</h3>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Tipo de Casillero</th>
+                <th>Costo Bs.</th>
+                <th>Vacíos Almacén</th>
+                <th>En Clientes</th>
+                <th>Debidos a Prov.</th>
+                <th>Total Disponible</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${balances.map(b => `
+                <tr>
+                  <td><strong>${escapeHtml(b.tipo.nombre)}</strong> (${b.tipo.capacidad_unidades} und)</td>
+                  <td>${fmtBs(b.tipo.costo_actual_bs)}</td>
+                  <td>${b.vaciosAlmacen}</td>
+                  <td>${b.enClientes}</td>
+                  <td>${b.debidosProveedor}</td>
+                  <td><strong>${b.disponible}</strong></td>
+                  <td><button class="btn btn-outline btn-sm" onclick="ProductosModule.editCasillero(${b.tipo.id})">Editar</button></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- FILTROS Y MOVIMIENTOS DE CASILLEROS -->
+      <div class="card">
+        <div class="card-header">
+          <h3>Movimientos, Préstamos y Pagos de Casilleros</h3>
+        </div>
+        <div class="grid-4" style="margin-bottom:14px;">
+          <div class="form-group">
+            <label>Vista / Filtro Principal</label>
+            <select id="flt-cas-vista">
+              <option value="">Todos los movimientos</option>
+              <option value="en_clientes">Casilleros en clientes</option>
+              <option value="pagos_clientes">Pagos de casilleros clientes</option>
+              <option value="en_proveedores">Casilleros en proveedores</option>
+              <option value="pagos_proveedores">Pagos de casilleros proveedores</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Cliente</label>
+            <select id="flt-cas-cli">
+              <option value="">Todos los clientes</option>
+              ${AppState.clientes.map(c => `<option value="${c.id}">${escapeHtml(c.razon_social)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Tipo de Casillero</label>
+            <select id="flt-cas-tipo">
+              <option value="">Todos los tipos</option>
+              ${AppState.tiposCasillero.map(t => `<option value="${t.id}">${escapeHtml(t.nombre)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Desde / Hasta Fecha</label>
+            <div style="display:flex; gap:6px;">
+              <input type="date" id="flt-cas-desde" />
+              <input type="date" id="flt-cas-hasta" />
+            </div>
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Entidad</th>
+                <th>Cliente / Proveedor</th>
+                <th>Tipo Casillero</th>
+                <th>Operación</th>
+                <th>Cantidad</th>
+                <th>Monto Bs.</th>
+                <th>Ref / Banco</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-mov-casilleros">
+              ${this.renderMovCasRows(AppState.movimientosCasilleros, cliMap, provMap, casMap)}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    this.bindCasilleroEvents(cliMap, provMap, casMap);
+  },
+
+  renderMovCasRows(list, cliMap, provMap, casMap) {
+    if (!list.length) {
+      return `<tr><td colspan="8" class="text-center muted">No hay movimientos de casilleros para este filtro.</td></tr>`;
+    }
+    return list.map(m => {
+      const entidadNombre = m.entidad === "CLIENTE"
+        ? (cliMap[m.cliente_id] || "Cliente")
+        : (provMap[m.proveedor_id] || "Proveedor");
+      return `
+        <tr>
+          <td>${fmtFechaHora(m.fecha_movimiento)}</td>
+          <td><span class="badge badge-info">${escapeHtml(m.entidad)}</span></td>
+          <td><strong>${escapeHtml(entidadNombre)}</strong></td>
+          <td>${escapeHtml(casMap[m.tipo_casillero_id] || "-")}</td>
+          <td>${escapeHtml(m.tipo_movimiento)}</td>
+          <td><strong>${m.cantidad}</strong></td>
+          <td>${Number(m.monto_bs || 0) > 0 ? fmtBs(m.monto_bs) : "-"}</td>
+          <td>${escapeHtml([m.banco, m.referencia].filter(Boolean).join(" / ") || "-")}</td>
+        </tr>
+      `;
+    }).join("");
+  },
+
+  bindCasilleroEvents(cliMap, provMap, casMap) {
+    const filterMovs = () => {
+      const vista = document.getElementById("flt-cas-vista").value;
+      const cli = document.getElementById("flt-cas-cli").value;
+      const tipo = document.getElementById("flt-cas-tipo").value;
+      const desde = document.getElementById("flt-cas-desde").value;
+      const hasta = document.getElementById("flt-cas-hasta").value;
+
+      const filtered = AppState.movimientosCasilleros.filter(m => {
+        const fDate = (m.fecha_movimiento || "").slice(0, 10);
+        if (cli && String(m.cliente_id) !== cli) return false;
+        if (tipo && String(m.tipo_casillero_id) !== tipo) return false;
+        if (desde && fDate < desde) return false;
+        if (hasta && fDate > hasta) return false;
+
+        if (vista === "en_clientes") return m.entidad === "CLIENTE" && m.tipo_movimiento === "PRESTAMO_FACTURA";
+        if (vista === "pagos_clientes") return m.entidad === "CLIENTE" && (m.tipo_movimiento === "PAGO_BS" || m.tipo_movimiento === "DEVOLUCION_FISICA");
+        if (vista === "en_proveedores") return m.entidad === "PROVEEDOR" && m.tipo_movimiento === "DEUDA_COMPRA";
+        if (vista === "pagos_proveedores") return m.entidad === "PROVEEDOR" && (m.tipo_movimiento === "PAGO_BS" || m.tipo_movimiento === "DEVOLUCION_FISICA");
+        return true;
+      });
+
+      document.getElementById("tbody-mov-casilleros").innerHTML = this.renderMovCasRows(filtered, cliMap, provMap, casMap);
+    };
+
+    ["flt-cas-vista", "flt-cas-cli", "flt-cas-tipo", "flt-cas-desde", "flt-cas-hasta"].forEach(id => {
+      document.getElementById(id).addEventListener("change", filterMovs);
+    });
+
+    document.getElementById("form-casillero").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!hasPerm("casilleros", "editar")) return showToast("Sin permiso para casilleros", "error");
+
+      const id = document.getElementById("cas-id").value;
+      const nombre = document.getElementById("cas-nombre").value.trim();
+      const cap = parseInt(document.getElementById("cas-cap").value, 10) || 24;
+      const costoBs = parseFloat(document.getElementById("cas-costo-bs").value) || 0;
+      const vaciosAlm = parseInt(document.getElementById("cas-vacios-alm").value, 10) || 0;
+
+      if (id) {
+        const { error } = await supabaseClient.from("tipos_casillero").update({
+          nombre,
+          capacidad_unidades: cap,
+          costo_actual_bs: costoBs,
+          stock_almacen_vacios: vaciosAlm
+        }).eq("id", parseInt(id, 10));
+        if (error) return showToast(error.message, "error");
+
+        await supabaseClient.from("historial_precio_casillero").insert([{
+          tipo_casillero_id: parseInt(id, 10),
+          costo_bs: costoBs,
+          usuario_nombre: AppState.user.nombre
+        }]);
+        showToast("Casillero actualizado y precio registrado en historial", "success");
+      } else {
+        const { data, error } = await supabaseClient.from("tipos_casillero").insert([{
+          nombre,
+          capacidad_unidades: cap,
+          costo_actual_bs: costoBs,
+          stock_almacen_vacios: vaciosAlm,
+          creado_por: AppState.user.nombre
+        }]).select().single();
+        if (error) return showToast(error.message, "error");
+
+        await supabaseClient.from("historial_precio_casillero").insert([{
+          tipo_casillero_id: data.id,
+          costo_bs: costoBs,
+          usuario_nombre: AppState.user.nombre
+        }]);
+        showToast("Tipo de casillero creado", "success");
+      }
+
+      await App.reloadAll();
+    });
+
+    document.getElementById("btn-reset-cas").addEventListener("click", () => {
+      document.getElementById("cas-id").value = "";
+      document.getElementById("form-casillero").reset();
+    });
+  },
+
+  editCasillero(id) {
+    const t = AppState.tiposCasillero.find(x => x.id === id);
+    if (!t) return;
+    document.getElementById("cas-id").value = t.id;
+    document.getElementById("cas-nombre").value = t.nombre;
+    document.getElementById("cas-cap").value = t.capacidad_unidades;
+    document.getElementById("cas-costo-bs").value = t.costo_actual_bs;
+    document.getElementById("cas-vacios-alm").value = t.stock_almacen_vacios;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  },
+
+  renderCatProv(target) {
+    target.innerHTML = `
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header"><h3>Categorías de Productos</h3></div>
+          <form id="form-categoria" style="display:flex; gap:8px; margin-bottom:14px;">
+            <input type="text" id="cat-nombre" placeholder="Nueva categoría..." required />
+            <button type="submit" class="btn btn-primary">Agregar</button>
+          </form>
+          <div class="table-responsive">
+            <table>
+              <thead><tr><th>Categoría</th><th>Estado</th></tr></thead>
+              <tbody>
+                ${AppState.categorias.map(c => `
+                  <tr>
+                    <td><strong>${escapeHtml(c.nombre)}</strong></td>
+                    <td><span class="badge badge-success">Activa</span></td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3>Proveedores</h3></div>
+          <form id="form-proveedor">
+            <input type="hidden" id="prov-id" />
+            <div class="grid-2">
+              <div class="form-group"><label>RIF</label><input type="text" id="prov-rif" required /></div>
+              <div class="form-group"><label>Nombre / Empresa</label><input type="text" id="prov-nombre" required /></div>
+            </div>
+            <div class="grid-2">
+              <div class="form-group"><label>Teléfono</label><input type="text" id="prov-tel" /></div>
+              <div class="form-group"><label>Días de Crédito</label><input type="number" min="0" id="prov-dias" value="0" /></div>
+            </div>
+            <button type="submit" class="btn btn-primary">Guardar Proveedor</button>
+          </form>
+
+          <div class="table-responsive" style="margin-top:14px;">
+            <table>
+              <thead><tr><th>RIF</th><th>Proveedor</th><th>Crédito</th><th>Acción</th></tr></thead>
+              <tbody>
+                ${AppState.proveedores.map(p => `
+                  <tr>
+                    <td>${escapeHtml(p.rif)}</td>
+                    <td><strong>${escapeHtml(p.nombre)}</strong></td>
+                    <td>${p.dias_credito} días</td>
+                    <td><button class="btn btn-outline btn-sm" onclick="ProductosModule.editProv(${p.id})">Editar</button></td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("form-categoria").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const nombre = document.getElementById("cat-nombre").value.trim();
+      const { error } = await supabaseClient.from("categorias").insert([{ nombre }]);
+      if (error) return showToast(error.message, "error");
+      showToast("Categoría agregada", "success");
+      await App.reloadAll();
+    });
+
+    document.getElementById("form-proveedor").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("prov-id").value;
+      const payload = {
+        rif: document.getElementById("prov-rif").value.trim(),
+        nombre: document.getElementById("prov-nombre").value.trim(),
+        telefono: document.getElementById("prov-tel").value.trim(),
+        dias_credito: parseInt(document.getElementById("prov-dias").value, 10) || 0
+      };
+      const res = id
+        ? await supabaseClient.from("proveedores").update(payload).eq("id", parseInt(id, 10))
+        : await supabaseClient.from("proveedores").insert([{ ...payload, creado_por: AppState.user.nombre }]);
+      if (res.error) return showToast(res.error.message, "error");
+      showToast("Proveedor guardado", "success");
+      await App.reloadAll();
+    });
+  },
+
+  editProv(id) {
+    const p = AppState.proveedores.find(x => x.id === id);
+    if (!p) return;
+    document.getElementById("prov-id").value = p.id;
+    document.getElementById("prov-rif").value = p.rif;
+    document.getElementById("prov-nombre").value = p.nombre;
+    document.getElementById("prov-tel").value = p.telefono || "";
+    document.getElementById("prov-dias").value = p.dias_credito || 0;
+  }
+};
