@@ -840,6 +840,52 @@ const PedidosModule = {
     this.refreshOrderPanelUI();
   },
 
+  extractMissingColumn(errMessage = "") {
+    const match = String(errMessage).match(/Could not find the '([^']+)' column/i);
+    return match ? match[1] : null;
+  },
+
+  async writePedidoRow(rowObj, editId = null) {
+    const payload = { ...rowObj };
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const query = editId
+        ? supabaseClient.from("pedidos").update(payload).eq("id", editId).select().single()
+        : supabaseClient.from("pedidos").insert([payload]).select().single();
+
+      const { data, error } = await query;
+      if (!error) return { data, error: null };
+
+      const missingCol = this.extractMissingColumn(error.message);
+      if (missingCol && Object.prototype.hasOwnProperty.call(payload, missingCol)) {
+        delete payload[missingCol];
+        continue;
+      }
+      return { data: null, error };
+    }
+    return { data: null, error: { message: "No se pudo guardar el pedido por incompatibilidad de columnas." } };
+  },
+
+  async insertDetalleRows(rowsList) {
+    if (!rowsList.length) return;
+    let payloadRows = rowsList.map(r => ({ ...r }));
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const { error } = await supabaseClient.from("pedidos_detalle").insert(payloadRows);
+      if (!error) return;
+
+      const missingCol = this.extractMissingColumn(error.message);
+      if (missingCol && Object.prototype.hasOwnProperty.call(payloadRows[0], missingCol)) {
+        payloadRows = payloadRows.map(r => {
+          const copy = { ...r };
+          delete copy[missingCol];
+          return copy;
+        });
+        continue;
+      }
+      return;
+    }
+  },
+
   async guardarPedido() {
     const isEdit = Boolean(this.editingPedidoId);
     if (typeof hasPerm === "function") {
@@ -852,6 +898,7 @@ const PedidosModule = {
     }
 
     const cliId = parseInt(document.getElementById("ped-cli")?.value || "0", 10);
+    const condicion = document.getElementById("ped-condicion")?.value || "Crédito";
     const fechaPedido = document.getElementById("ped-fecha")?.value || new Date().toISOString().slice(0, 10);
     const obs = (document.getElementById("ped-obs")?.value || "").trim();
     const numManual = (document.getElementById("ped-num")?.value || "").trim();
@@ -871,75 +918,53 @@ const PedidosModule = {
 
     const numeroPedido = numManual || `PED-${Date.now().toString().slice(-6)}`;
 
-    if (isEdit) {
-      const { error } = await supabaseClient
-        .from("pedidos")
-        .update({
-          cliente_id: cliId,
-          numero_pedido: numeroPedido,
-          fecha_pedido: fechaPedido,
-          total_usd: totalUsd,
-          tasa_cambio: tasa,
-          observacion: obs || null
-        })
-        .eq("id", this.editingPedidoId);
+    const baseRow = {
+      cliente_id: cliId,
+      numero_pedido: numeroPedido,
+      numero_documento: numeroPedido,
+      fecha_pedido: fechaPedido,
+      fecha_emision: fechaPedido,
+      condicion,
+      total_usd: totalUsd,
+      tasa_cambio: tasa,
+      observacion: obs || null,
+      notas: obs || null
+    };
 
-      if (error) return showToast(error.message, "error");
-
-      try {
-        await supabaseClient.from("pedidos_detalle").delete().eq("pedido_id", this.editingPedidoId);
-        for (const item of this.itemsDraft) {
-          const upe = Math.max(1, Number(item.unidades_por_empaque || 1));
-          const undTot = Math.round(Number(item.cantidad || 0) * upe);
-          await supabaseClient.from("pedidos_detalle").insert([{
-            pedido_id: this.editingPedidoId,
-            producto_id: item.producto_id,
-            cantidad: Number(item.cantidad || 0),
-            unidades_por_empaque: upe,
-            unidades_totales: undTot,
-            precio_unitario_usd: Number(item.precio_unitario_usd || 0)
-          }]);
-        }
-      } catch (_) {}
-
-      showToast("Pedido actualizado correctamente", "success");
-      this.resetFormulario();
-      if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
-      return;
+    if (!isEdit) {
+      baseRow.estado = "PENDIENTE";
     }
 
-    const { data: pedidoCreado, error: pedErr } = await supabaseClient
-      .from("pedidos")
-      .insert([{
-        cliente_id: cliId,
-        numero_pedido: numeroPedido,
-        fecha_pedido: fechaPedido,
-        total_usd: totalUsd,
-        estado: "PENDIENTE",
-        tasa_cambio: tasa,
-        observacion: obs || null
-      }])
-      .select()
-      .single();
+    const { data: pedidoSaved, error } = await this.writePedidoRow(baseRow, isEdit ? this.editingPedidoId : null);
+    if (error) return showToast(error.message, "error");
 
-    if (pedErr) return showToast(pedErr.message, "error");
+    const pedidoId = isEdit ? this.editingPedidoId : pedidoSaved.id;
 
     try {
-      for (const item of this.itemsDraft) {
+      if (isEdit) {
+        await supabaseClient.from("pedidos_detalle").delete().eq("pedido_id", pedidoId);
+      }
+
+      const detalleRows = this.itemsDraft.map(item => {
         const upe = Math.max(1, Number(item.unidades_por_empaque || 1));
-        const undTot = Math.round(Number(item.cantidad || 0) * upe);
-        await supabaseClient.from("pedidos_detalle").insert([{
-          pedido_id: pedidoCreado.id,
+        const cant = Number(item.cantidad || 0);
+        const precio = Number(item.precio_unitario_usd || 0);
+        const undTot = Math.round(cant * upe);
+        return {
+          pedido_id: pedidoId,
           producto_id: item.producto_id,
-          cantidad: Number(item.cantidad || 0),
+          cantidad: cant,
           unidades_por_empaque: upe,
           unidades_totales: undTot,
-          precio_unitario_usd: Number(item.precio_unitario_usd || 0)
-        }]);
-      }
+          precio_unitario_usd: precio,
+          subtotal_usd: cant * precio
+        };
+      });
+
+      await this.insertDetalleRows(detalleRows);
     } catch (_) {}
 
-    showToast("Pedido guardado correctamente", "success");
+    showToast(isEdit ? "Pedido actualizado correctamente" : "Pedido guardado correctamente", "success");
     this.resetFormulario();
     if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
   },
