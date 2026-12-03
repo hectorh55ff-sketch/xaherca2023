@@ -22,22 +22,51 @@ const ConsolidacionModule = {
     return detList.filter(d => Number(d.factura_id) === Number(facturaId));
   },
 
-  getConsolidacionesList() {
-    const baseList = AppState.consolidaciones || AppState.cargasConsolidadas || [];
-    let localList = [];
+  readLocalBackup() {
     try {
-      localList = JSON.parse(localStorage.getItem("cons_local_backup") || "[]");
+      const parsed = JSON.parse(localStorage.getItem("cons_local_backup") || "[]");
+      return Array.isArray(parsed) ? parsed : [];
     } catch (_) {
-      localList = [];
+      return [];
     }
+  },
 
+  saveLocalBackup(consItem) {
+    try {
+      const prev = this.readLocalBackup();
+      const filtered = prev.filter(
+        x => String(x.id) !== String(consItem.id) &&
+             String(x.numero_consolidacion || "") !== String(consItem.numero_consolidacion || "")
+      );
+      filtered.unshift(consItem);
+      localStorage.setItem("cons_local_backup", JSON.stringify(filtered.slice(0, 100)));
+    } catch (_) {}
+  },
+
+  getConsolidacionesList() {
+    const baseList = Array.isArray(AppState.consolidaciones)
+      ? AppState.consolidaciones
+      : Array.isArray(AppState.cargasConsolidadas)
+      ? AppState.cargasConsolidadas
+      : [];
+
+    const localList = this.readLocalBackup();
     const merged = [...baseList];
+
     const existingIds = new Set(baseList.map(c => String(c.id)));
+    const existingNums = new Set(
+      baseList.map(c => String(c.numero_consolidacion || c.codigo || c.numero || "").trim()).filter(Boolean)
+    );
+
     localList.forEach(item => {
-      if (!existingIds.has(String(item.id))) {
+      const idMatch = existingIds.has(String(item.id));
+      const numVal = String(item.numero_consolidacion || item.codigo || item.numero || "").trim();
+      const numMatch = numVal && existingNums.has(numVal);
+      if (!idMatch && !numMatch) {
         merged.unshift(item);
       }
     });
+
     return merged;
   },
 
@@ -51,6 +80,11 @@ const ConsolidacionModule = {
       if (est === "ANULADA" || est === "CANCELADA") return;
       if (Array.isArray(cons.facturas_ids)) {
         cons.facturas_ids.forEach(id => idsYaConsolidados.add(Number(id)));
+      }
+      if (Array.isArray(cons.facturas)) {
+        cons.facturas.forEach(f => {
+          if (f && f.id != null) idsYaConsolidados.add(Number(f.id));
+        });
       }
     });
 
@@ -107,14 +141,15 @@ const ConsolidacionModule = {
     if (Array.isArray(cons.facturas_ids) && cons.facturas_ids.length) {
       const idSet = new Set(cons.facturas_ids.map(Number));
       facturasCons = facturasAll.filter(f => idSet.has(Number(f.id)));
-    } else if (Array.isArray(cons.facturas) && cons.facturas.length) {
+    }
+    if (!facturasCons.length && Array.isArray(cons.facturas) && cons.facturas.length) {
       facturasCons = cons.facturas;
-    } else if (consId != null) {
+    }
+    if (!facturasCons.length && consId != null) {
       facturasCons = facturasAll.filter(
         f => Number(f.consolidacion_id) === Number(consId) || Number(f.carga_id) === Number(consId)
       );
     }
-
     if (!facturasCons.length && Array.isArray(cons._facturasSnapshot)) {
       facturasCons = cons._facturasSnapshot;
     }
@@ -523,26 +558,30 @@ const ConsolidacionModule = {
 
   async writeConsolidacionRow(rowObj) {
     const candidateTables = ["consolidaciones", "cargas_consolidadas", "consolidacion_carga"];
+    let lastError = null;
 
     for (const tableName of candidateTables) {
       let payload = { ...rowObj };
 
-      for (let attempt = 0; attempt < 12; attempt++) {
+      for (let attempt = 0; attempt < 15; attempt++) {
         const { data, error } = await supabaseClient
           .from(tableName)
           .insert([payload])
           .select()
           .single();
 
-        if (!error) return { data, tableName, error: null, localFallback: false };
+        if (!error && data) {
+          return { data, tableName, error: null, localFallback: false };
+        }
 
-        const msg = String(error.message || "");
+        lastError = error;
+        const msg = String(error?.message || "");
         const missingTable =
-          error.code === "PGRST205" ||
+          error?.code === "PGRST205" ||
           /could not find the table/i.test(msg);
 
         const permissionDenied =
-          error.code === "42501" ||
+          error?.code === "42501" ||
           /permission denied/i.test(msg);
 
         if (missingTable || permissionDenied) {
@@ -555,22 +594,16 @@ const ConsolidacionModule = {
           continue;
         }
 
-        return { data: null, tableName, error, localFallback: false };
+        break;
       }
     }
 
-    const localRow = {
-      ...rowObj,
-      id: Date.now(),
-      _localOnly: true
+    return {
+      data: null,
+      tableName: null,
+      error: lastError,
+      localFallback: true
     };
-    try {
-      const prevLocal = JSON.parse(localStorage.getItem("cons_local_backup") || "[]");
-      prevLocal.unshift(localRow);
-      localStorage.setItem("cons_local_backup", JSON.stringify(prevLocal.slice(0, 100)));
-    } catch (_) {}
-
-    return { data: localRow, tableName: null, error: null, localFallback: true };
   },
 
   async generarConsolidacion() {
@@ -617,13 +650,19 @@ const ConsolidacionModule = {
     };
 
     const { data: savedCons, error, localFallback } = await this.writeConsolidacionRow(rowPayload);
-    if (error) return showToast(error.message, "error");
 
     const consFinal = {
       ...(savedCons || rowPayload),
+      id: savedCons?.id ?? Date.now(),
+      numero_consolidacion: savedCons?.numero_consolidacion || numCons,
       facturas_ids: facturaIds,
-      _facturasSnapshot: facturasSeleccionadas
+      _facturasSnapshot: facturasSeleccionadas,
+      _localOnly: Boolean(localFallback)
     };
+
+    this.saveLocalBackup(consFinal);
+    this.selectedFacturaIds.clear();
+    this.lastConsolidacionDraft = consFinal;
 
     if (!localFallback && savedCons?.id) {
       try {
@@ -634,23 +673,34 @@ const ConsolidacionModule = {
       } catch (_) {}
     }
 
-    this.selectedFacturaIds.clear();
-    this.lastConsolidacionDraft = consFinal;
-
-    if (!localFallback && typeof App !== "undefined" && App.reloadAll) {
+    if (typeof App !== "undefined" && App.reloadAll) {
       await App.reloadAll();
-    } else {
-      AppState.consolidaciones = [consFinal, ...(AppState.consolidaciones || [])];
-      const targetContainer = document.getElementById("main-content") || document.querySelector(".module-container") || document.body;
+    }
+
+    const currentBase = Array.isArray(AppState.consolidaciones) ? AppState.consolidaciones : [];
+    const alreadyInState = currentBase.some(
+      c => String(c.id) === String(consFinal.id) ||
+           String(c.numero_consolidacion || "") === String(consFinal.numero_consolidacion)
+    );
+    if (!alreadyInState) {
+      AppState.consolidaciones = [consFinal, ...currentBase];
+    }
+
+    const targetContainer =
+      document.getElementById("main-content") ||
+      document.querySelector(".module-container") ||
+      document.body;
+    if (targetContainer) {
       this.render(targetContainer);
     }
 
-    showToast(
-      localFallback
-        ? `Consolidación ${numCons} generada en modo local (habilita permisos en Supabase para persistir en nube)`
-        : `Consolidación ${numCons} generada`,
-      "success"
-    );
+    if (localFallback) {
+      const motivo = error?.message ? ` (${error.message})` : " (revisa permisos GRANT/RLS de la tabla consolidaciones en Supabase)";
+      showToast(`Consolidación ${numCons} guardada en respaldo local${motivo}`, "warning");
+    } else {
+      showToast(`Consolidación ${numCons} guardada correctamente`, "success");
+    }
+
     this.imprimirConsolidacion(consFinal);
   },
 
@@ -661,23 +711,16 @@ const ConsolidacionModule = {
     if (!cons) return;
 
     if (!cons._localOnly) {
-      const { error } = await supabaseClient
-        .from("consolidaciones")
-        .update({ estado: "DESPACHADA" })
-        .eq("id", cons.id);
-
-      if (error && error.code !== "PGRST205" && error.code !== "42501") {
-        return showToast(error.message, "error");
-      }
+      try {
+        await supabaseClient
+          .from("consolidaciones")
+          .update({ estado: "DESPACHADA" })
+          .eq("id", cons.id);
+      } catch (_) {}
     }
 
-    try {
-      const prevLocal = JSON.parse(localStorage.getItem("cons_local_backup") || "[]");
-      const updatedLocal = prevLocal.map(item =>
-        String(item.id) === String(cons.id) ? { ...item, estado: "DESPACHADA" } : item
-      );
-      localStorage.setItem("cons_local_backup", JSON.stringify(updatedLocal));
-    } catch (_) {}
+    const updatedCons = { ...cons, estado: "DESPACHADA" };
+    this.saveLocalBackup(updatedCons);
 
     AppState.consolidaciones = (AppState.consolidaciones || []).map(item =>
       String(item.id) === String(cons.id) ? { ...item, estado: "DESPACHADA" } : item
