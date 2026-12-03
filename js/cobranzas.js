@@ -1300,6 +1300,7 @@ async function registrarMovimientoCasilleroCb() {
     numero_factura: null,
     cliente_id: Number.isFinite(Number(cliId)) ? Number(cliId) : null,
     cliente_nombre: cliNombre,
+    tipo_contraparte: 'cliente',
     tipo_movimiento: tipoMov,
     cantidad_casilleros: cant,
     precio_unitario_usd: Number(precioUsd.toFixed(4)),
