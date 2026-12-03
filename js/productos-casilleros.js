@@ -1316,10 +1316,4 @@ async function cargarCasilleros() {
 
   await cargarReporteCasillerosSql();
 }
-```[cite: 11]
-
-### Qué queda unificado ahora
-* El reporte **Casilleros en Clientes** en `productos-casilleros.js` ahora consulta `v_casilleros_cuentas_por_cobrar_clientes` directamente, tomando `unidades_entregadas`, `unidades_devueltas`, `unidades_pagadas`, `saldo_pendiente_und`, `monto_unitario_bs`, `monto_pagado_bs` y `por_cobrar_estimado_bs`[cite: 11].
-* Cuando registres o anules un pago en **Cobranzas** (ya sea desde **Cuentas por Cobrar** marcando casilleros o desde **Pagos de Casilleros**), el cambio se refleja tanto en la vista SQL como en el reporte de **Casilleros en Clientes** y en **Cuentas por Cobrar**[cite: 10, 11].
-
 Guarda ambos archivos (`js/cobranzas.js` y `js/productos-casilleros.js`), recarga con **`Ctrl + F5`** y haz una prueba registrando un cobro de casilleros para confirmar que ambos módulos muestran exactamente los mismos números[cite: 10, 11]. ¿Qué resultado te muestra en pantalla al probarlo?
