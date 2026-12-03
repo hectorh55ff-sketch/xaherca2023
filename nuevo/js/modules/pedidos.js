@@ -23,7 +23,7 @@ const PedidosModule = {
     return "normal";
   },
 
-  getPrecioPorCliente(prod, cli) {
+  getPrecioEmpaquePorCliente(prod, cli) {
     if (!prod) return 0;
     const nivel = this.getClienteNivelPrecio(cli);
     if (nivel === "distribuidor") {
@@ -33,6 +33,16 @@ const PedidosModule = {
       return Number(prod.precio_mayorista_usd ?? prod.precio_normal_usd ?? 0);
     }
     return Number(prod.precio_normal_usd ?? prod.precio_mayorista_usd ?? prod.precio_distribuidor_usd ?? 0);
+  },
+
+  getPrecioPorCliente(prod, cli, modoVenta = "EMPAQUE") {
+    if (!prod) return 0;
+    const precioEmp = this.getPrecioEmpaquePorCliente(prod, cli);
+    const upe = Math.max(1, Number(prod.unidades_por_empaque || 1));
+    if (String(modoVenta).toUpperCase() === "UNIDAD" && upe > 1) {
+      return precioEmp / upe;
+    }
+    return precioEmp;
   },
 
   getClienteDeudaUsd(cliId) {
@@ -141,7 +151,7 @@ const PedidosModule = {
     const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
     const stockUnd = Number(p.stock_unidades || 0);
     const agotado = stockUnd <= 0;
-    const precio = this.getPrecioPorCliente(p, cli);
+    const precio = this.getPrecioPorCliente(p, cli, "EMPAQUE");
     const presLabel = p.presentacion || "bto";
     const skuCode = String(p.sku || "SKU").trim();
     const initials = skuCode.slice(0, 4).toUpperCase();
@@ -265,15 +275,18 @@ const PedidosModule = {
       `;
     }
 
-    const precio = this.getPrecioPorCliente(p, cli);
+    const precioEmp = this.getPrecioPorCliente(p, cli, "EMPAQUE");
     const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+    const precioUnd = precioEmp / upe;
 
     return `
       <div id="ped-selected-box" style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:10px; padding:10px 12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
         <div>
           <div style="font-size:0.66rem; font-weight:700; letter-spacing:0.06em; color:#0369a1; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
           <div style="font-size:0.85rem; font-weight:700; color:#0f172a; margin-top:2px;">${escapeHtml(p.sku)} — ${escapeHtml(p.nombre)}</div>
-          <div style="font-size:0.74rem; color:#475569;">${escapeHtml(p.presentacion || "emp")} x${upe} · Precio: <strong>${fmtUSD(precio)}</strong></div>
+          <div style="font-size:0.74rem; color:#475569;">
+            ${escapeHtml(p.presentacion || "emp")} x${upe} · Emp: <strong>${fmtUSD(precioEmp)}</strong>${upe > 1 ? ` · Und: <strong>${fmtUSD(precioUnd)}</strong>` : ""}
+          </div>
         </div>
         <button type="button" class="btn btn-primary btn-sm" onclick="PedidosModule.addProductToDraft(${p.id}, 1)">+1</button>
       </div>
@@ -289,7 +302,11 @@ const PedidosModule = {
       const p = prodMap[Number(item.producto_id)] || {};
       const llevaCas = Boolean(p.lleva_casillero ?? item.lleva_casillero);
       if (!llevaCas) return acc;
-      return acc + Math.max(0, Math.floor(Number(item.cantidad || 0)));
+      const cant = Math.max(0, Number(item.cantidad || 0));
+      const esUnidad = String(item.modo_venta || "EMPAQUE").toUpperCase() === "UNIDAD";
+      const upe = Math.max(1, Number(item.unidades_por_empaque || p.unidades_por_empaque || 1));
+      const casEquiv = esUnidad ? (cant / upe) : cant;
+      return acc + Math.ceil(casEquiv);
     }, 0);
 
     const totalPend = pendientePrev + enDespacho;
@@ -309,7 +326,7 @@ const PedidosModule = {
             <thead>
               <tr>
                 <th>SKU</th>
-                <th>FEFO</th>
+                <th>TIPO</th>
                 <th>CANT.</th>
                 <th>PRECIO</th>
                 <th>SUBTOTAL</th>
@@ -336,7 +353,7 @@ const PedidosModule = {
           <thead>
             <tr>
               <th>SKU</th>
-              <th>FEFO</th>
+              <th>TIPO</th>
               <th>CANT.</th>
               <th>PRECIO</th>
               <th>SUBTOTAL</th>
@@ -346,21 +363,45 @@ const PedidosModule = {
           <tbody>
             ${this.itemsDraft.map((item, idx) => {
               const p = prodMap[Number(item.producto_id)] || {};
+              const upe = Math.max(1, Number(item.unidades_por_empaque || p.unidades_por_empaque || 1));
+              const presLabel = p.presentacion || item.presentacion || "emp";
+              const modo = String(item.modo_venta || "EMPAQUE").toUpperCase();
               const cant = Number(item.cantidad || 0);
               const precio = Number(item.precio_unitario_usd || 0);
               const sub = cant * precio;
+
+              const tipoControl = upe > 1
+                ? `
+                  <select
+                    onchange="PedidosModule.setDraftModoVenta(${idx}, this.value)"
+                    style="padding:2px 5px; border-radius:5px; border:1px solid #cbd5e1; font-size:0.72rem; background:#fff;"
+                    title="Cambiar entre ${escapeHtml(presLabel)} (x${upe}) o Unidad individual"
+                  >
+                    <option value="EMPAQUE" ${modo !== "UNIDAD" ? "selected" : ""}>${escapeHtml(presLabel)} (x${upe})</option>
+                    <option value="UNIDAD" ${modo === "UNIDAD" ? "selected" : ""}>Unidad</option>
+                  </select>
+                `
+                : `<span style="font-size:0.72rem; color:#64748b;">${escapeHtml(presLabel)}</span>`;
+
               return `
                 <tr>
                   <td>
                     <div style="font-weight:700; font-size:0.78rem;">${escapeHtml(p.sku || item.sku || "")}</div>
                     <div style="font-size:0.7rem; color:#64748b; max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(p.nombre || item.nombre || "")}</div>
                   </td>
-                  <td style="font-size:0.72rem; color:#64748b;">${escapeHtml(item.fefo || p.fefo || "-")}</td>
+                  <td>${tipoControl}</td>
                   <td>
-                    <div style="display:inline-flex; align-items:center; gap:4px;">
-                      <button type="button" class="btn btn-outline btn-sm" style="padding:0 6px; line-height:1.4;" onclick="PedidosModule.stepDraftQty(${idx}, -1)">-</button>
-                      <strong style="font-size:0.78rem;">${cant}</strong>
-                      <button type="button" class="btn btn-outline btn-sm" style="padding:0 6px; line-height:1.4;" onclick="PedidosModule.stepDraftQty(${idx}, 1)">+</button>
+                    <div style="display:inline-flex; align-items:center; gap:3px;">
+                      <button type="button" class="btn btn-outline btn-sm" style="padding:0 5px; line-height:1.35;" onclick="PedidosModule.stepDraftQty(${idx}, -1)">-</button>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value="${cant}"
+                        onchange="PedidosModule.setDraftQtyManual(${idx}, this.value)"
+                        style="width:62px; padding:2px 5px; border:1px solid #cbd5e1; border-radius:5px; font-size:0.78rem; font-weight:700; text-align:center;"
+                      />
+                      <button type="button" class="btn btn-outline btn-sm" style="padding:0 5px; line-height:1.35;" onclick="PedidosModule.stepDraftQty(${idx}, 1)">+</button>
                     </div>
                   </td>
                   <td style="font-size:0.76rem;">${fmtUSD(precio)}</td>
@@ -552,21 +593,25 @@ const PedidosModule = {
 
     const cliId = document.getElementById("ped-cli")?.value || "";
     const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
-    const precio = this.getPrecioPorCliente(p, cli);
     const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
     const addQty = Math.max(0.01, Number(qtyToAdd || 1));
 
     const existingIdx = this.itemsDraft.findIndex(x => Number(x.producto_id) === Number(p.id));
     if (existingIdx >= 0) {
-      this.itemsDraft[existingIdx].cantidad = Number((Number(this.itemsDraft[existingIdx].cantidad || 0) + addQty).toFixed(2));
+      const modo = String(this.itemsDraft[existingIdx].modo_venta || "EMPAQUE").toUpperCase();
+      const precio = this.getPrecioPorCliente(p, cli, modo);
+      this.itemsDraft[existingIdx].cantidad = Number((Number(this.itemsDraft[existingIdx].cantidad || 0) + addQty).toFixed(4));
       this.itemsDraft[existingIdx].precio_unitario_usd = precio;
+      this.itemsDraft[existingIdx].unidades_por_empaque = upe;
     } else {
+      const precio = this.getPrecioPorCliente(p, cli, "EMPAQUE");
       this.itemsDraft.push({
         producto_id: p.id,
         sku: p.sku || "",
         nombre: p.nombre || "",
         presentacion: p.presentacion || "unidad",
         unidades_por_empaque: upe,
+        modo_venta: "EMPAQUE",
         cantidad: addQty,
         precio_unitario_usd: precio,
         lleva_casillero: Boolean(p.lleva_casillero),
@@ -580,6 +625,39 @@ const PedidosModule = {
     this.refreshOrderPanelUI();
   },
 
+  setDraftQtyManual(index, rawValue) {
+    const item = this.itemsDraft[index];
+    if (!item) return;
+    const val = Number(rawValue);
+    if (!Number.isFinite(val) || val <= 0) {
+      this.removeDraftItem(index);
+      return;
+    }
+    item.cantidad = val;
+    this.refreshOrderPanelUI();
+  },
+
+  setDraftModoVenta(index, nuevoModo) {
+    const item = this.itemsDraft[index];
+    if (!item) return;
+    const p = (AppState.productos || []).find(x => Number(x.id) === Number(item.producto_id));
+    const cliId = document.getElementById("ped-cli")?.value || "";
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
+    const modoNorm = String(nuevoModo || "EMPAQUE").toUpperCase() === "UNIDAD" ? "UNIDAD" : "EMPAQUE";
+
+    item.modo_venta = modoNorm;
+    if (p) {
+      item.unidades_por_empaque = Math.max(1, Number(p.unidades_por_empaque || 1));
+      item.precio_unitario_usd = this.getPrecioPorCliente(p, cli, modoNorm);
+    } else {
+      const upe = Math.max(1, Number(item.unidades_por_empaque || 1));
+      const baseEmp = Number(item.precio_unitario_usd || 0);
+      item.precio_unitario_usd = modoNorm === "UNIDAD" ? (baseEmp / upe) : (baseEmp * upe);
+    }
+
+    this.refreshOrderPanelUI();
+  },
+
   stepDraftQty(index, delta) {
     const item = this.itemsDraft[index];
     if (!item) return;
@@ -588,7 +666,7 @@ const PedidosModule = {
       this.removeDraftItem(index);
       return;
     }
-    item.cantidad = Number(nextVal.toFixed(2));
+    item.cantidad = Number(nextVal.toFixed(4));
     this.refreshOrderPanelUI();
   },
 
@@ -605,9 +683,11 @@ const PedidosModule = {
     this.itemsDraft = this.itemsDraft.map(item => {
       const prod = (AppState.productos || []).find(p => Number(p.id) === Number(item.producto_id));
       if (!prod) return item;
+      const modo = String(item.modo_venta || "EMPAQUE").toUpperCase();
       return {
         ...item,
-        precio_unitario_usd: this.getPrecioPorCliente(prod, cli)
+        unidades_por_empaque: Math.max(1, Number(prod.unidades_por_empaque || 1)),
+        precio_unitario_usd: this.getPrecioPorCliente(prod, cli, modo)
       };
     });
   },
@@ -750,12 +830,14 @@ const PedidosModule = {
         const cant = d.cantidad !== undefined && d.cantidad !== null
           ? Number(d.cantidad)
           : (undTot / upe);
+        const modo = String(d.modo_venta || "EMPAQUE").toUpperCase() === "UNIDAD" ? "UNIDAD" : "EMPAQUE";
         return {
           producto_id: d.producto_id,
           sku: p?.sku || "",
           nombre: p?.nombre || "",
           presentacion: p?.presentacion || "unidad",
           unidades_por_empaque: upe,
+          modo_venta: modo,
           cantidad: cant,
           precio_unitario_usd: Number(d.precio_unitario_usd || 0),
           lleva_casillero: Boolean(p?.lleva_casillero),
@@ -971,7 +1053,8 @@ const PedidosModule = {
         const upe = Math.max(1, Number(item.unidades_por_empaque || 1));
         const cant = Number(item.cantidad || 0);
         const precio = Number(item.precio_unitario_usd || 0);
-        const undTot = Math.round(cant * upe);
+        const esUnidad = String(item.modo_venta || "EMPAQUE").toUpperCase() === "UNIDAD";
+        const undTot = esUnidad ? Math.round(cant) : Math.round(cant * upe);
         return {
           pedido_id: pedidoId,
           producto_id: item.producto_id,
