@@ -20,9 +20,15 @@
   window.PF_EMAIL_ENDPOINT = window.PF_EMAIL_ENDPOINT || '';
 
   function _clienteDbPf() {
-    if (typeof db !== 'undefined' && db && typeof db.from === 'function') return db;
+    try {
+      if (typeof db !== 'undefined' && db && typeof db.from === 'function') {
+        window.db = db;
+        return db;
+      }
+    } catch (_) {}
     if (window.db && typeof window.db.from === 'function') return window.db;
     if (window.supabaseClient && typeof window.supabaseClient.from === 'function') return window.supabaseClient;
+    if (window.supabase && typeof window.supabase.from === 'function') return window.supabase;
     return null;
   }
 
@@ -1844,49 +1850,53 @@
   }
 
   async function cargarPedidosFacturacion() {
-    const host = document.getElementById('contenedor-pedidos-facturacion');
-    if (host && (!document.getElementById('pf-tabla-pedidos') || !host.contains(document.getElementById('pf-tabla-pedidos')))) {
-      host.innerHTML = obtenerPlantillaPedidosFacturacion();
+    try {
+      const host = document.getElementById('contenedor-pedidos-facturacion');
+      if (host && (!document.getElementById('pf-tabla-pedidos') || !host.contains(document.getElementById('pf-tabla-pedidos')))) {
+        host.innerHTML = obtenerPlantillaPedidosFacturacion();
+      }
+
+      const [clientes, productos, categorias, casilleros, pedidos, facturas] = await Promise.all([
+        _leerTablaSeguraPf('clientes'),
+        _leerTablaSeguraPf('productos'),
+        _leerTablaSeguraPf('categorias_producto'),
+        _leerTablaSeguraPf('casilleros_catalogo'),
+        _leerTablaSeguraPf('pedidos'),
+        _leerTablaSeguraPf('facturas')
+      ]);
+
+      pfState.catalogoClientes = clientes;
+      pfState.catalogoProductos = productos;
+      pfState.mapaCategorias = {};
+      for (const c of categorias) {
+        if (c?.id != null) pfState.mapaCategorias[String(c.id)] = c.nombre || c.categoria || '';
+      }
+      pfState.mapaCasilleros = {};
+      for (const cas of casilleros) {
+        if (cas?.id != null) pfState.mapaCasilleros[String(cas.id)] = cas;
+      }
+
+      pfState.pedidosCache = [...pedidos].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+      pfState.facturasCache = [...facturas].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+
+      const selCli = document.getElementById('pf-pos-cliente');
+      if (selCli) {
+        const prev = selCli.value;
+        selCli.innerHTML = '<option value="">Selecciona un cliente...</option>' +
+          pfState.catalogoClientes.map(c => `<option value="${_escaparPf(c.id)}">${_escaparPf(c.nombre || c.razon_social || `Cliente ${c.id}`)}</option>`).join('');
+        if (prev) selCli.value = prev;
+      }
+
+      renderizarResumenClientePosPf();
+      renderizarCatalogoProductosPosPf();
+      renderizarCajaSeleccionadoPosPf();
+      renderizarItemsPedidoPosPf();
+      renderizarTablaPedidosPf();
+      renderizarColaFacturacionPf();
+      renderizarTablaFacturasPf();
+    } catch (err) {
+      console.error('Error en cargarPedidosFacturacion:', err);
     }
-
-    const [clientes, productos, categorias, casilleros, pedidos, facturas] = await Promise.all([
-      _leerTablaSeguraPf('clientes'),
-      _leerTablaSeguraPf('productos'),
-      _leerTablaSeguraPf('categorias_producto'),
-      _leerTablaSeguraPf('casilleros_catalogo'),
-      _leerTablaSeguraPf('pedidos'),
-      _leerTablaSeguraPf('facturas')
-    ]);
-
-    pfState.catalogoClientes = clientes;
-    pfState.catalogoProductos = productos;
-    pfState.mapaCategorias = {};
-    for (const c of categorias) {
-      if (c?.id != null) pfState.mapaCategorias[String(c.id)] = c.nombre || c.categoria || '';
-    }
-    pfState.mapaCasilleros = {};
-    for (const cas of casilleros) {
-      if (cas?.id != null) pfState.mapaCasilleros[String(cas.id)] = cas;
-    }
-
-    pfState.pedidosCache = [...pedidos].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
-    pfState.facturasCache = [...facturas].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
-
-    const selCli = document.getElementById('pf-pos-cliente');
-    if (selCli) {
-      const prev = selCli.value;
-      selCli.innerHTML = '<option value="">Selecciona un cliente...</option>' +
-        pfState.catalogoClientes.map(c => `<option value="${_escaparPf(c.id)}">${_escaparPf(c.nombre || c.razon_social || `Cliente ${c.id}`)}</option>`).join('');
-      if (prev) selCli.value = prev;
-    }
-
-    renderizarResumenClientePosPf();
-    renderizarCatalogoProductosPosPf();
-    renderizarCajaSeleccionadoPosPf();
-    renderizarItemsPedidoPosPf();
-    renderizarTablaPedidosPf();
-    renderizarColaFacturacionPf();
-    renderizarTablaFacturasPf();
   }
 
   Object.assign(window, {
