@@ -126,8 +126,17 @@ function _fechaLocalIsoPf(dateObj = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
-function _extraerFechaIsoFacturaPf(fac) {
-  const raw = fac?.fecha_emision || fac?.fecha_creacion || fac?.created_at || fac?.fecha;
+function _extraerFechaIsoDeRegistroPf(obj, campos = []) {
+  const listaCampos = campos.length
+    ? campos
+    : ['fecha_creacion', 'fecha_emision', 'created_at', 'fecha'];
+  let raw = null;
+  for (const c of listaCampos) {
+    if (obj && obj[c]) {
+      raw = obj[c];
+      break;
+    }
+  }
   if (!raw) return '';
   if (typeof raw === 'string') {
     const matchYmd = raw.match(/^(\d{4}-\d{2}-\d{2})/);
@@ -138,6 +147,14 @@ function _extraerFechaIsoFacturaPf(fac) {
   const f = new Date(raw);
   if (Number.isNaN(f.getTime())) return '';
   return _fechaLocalIsoPf(f);
+}
+
+function _extraerFechaIsoPedidoPf(ped) {
+  return _extraerFechaIsoDeRegistroPf(ped, ['fecha_creacion', 'created_at', 'fecha']);
+}
+
+function _extraerFechaIsoFacturaPf(fac) {
+  return _extraerFechaIsoDeRegistroPf(fac, ['fecha_emision', 'fecha_creacion', 'created_at', 'fecha']);
 }
 
 function _obtenerTasaActivaPf() {
@@ -802,7 +819,7 @@ function obtenerPlantillaPedidosFacturacion() {
         <div style="margin-top:22px; padding-top:16px; border-top:1px solid #e2e8f0;">
           <div class="pf-kpis">
             <div class="pf-kpi">
-              <span class="pf-kpi-lbl">Pedidos Registrados</span>
+              <span class="pf-kpi-lbl">Pedidos Mostrados</span>
               <span id="pf-kpi-ped-total" class="pf-kpi-val">0</span>
             </div>
             <div class="pf-kpi">
@@ -819,12 +836,16 @@ function obtenerPlantillaPedidosFacturacion() {
             </div>
           </div>
 
+          <div style="font-weight:700; color:#0f172a; font-size:13px; margin-bottom:6px;">
+            Historial de Pedidos <span id="pf-ped-rango-label" style="font-weight:500; color:#64748b; font-size:12px;">(Solo hoy: ${_escaparPf(hoyIso)})</span>
+          </div>
+
           <div class="pf-filtros">
-            <div style="flex:1 1 180px; min-width:140px;">
+            <div style="flex:1 1 170px; min-width:135px;">
               <label for="pf-filtro-ped-texto">Buscar N° Pedido / Cliente / Vendedor</label>
               <input id="pf-filtro-ped-texto" type="text" placeholder="Ej: PED-0001, Bodegón, vendedor..." oninput="renderizarTablaPedidosPf()" />
             </div>
-            <div style="flex:0 0 175px; min-width:140px;">
+            <div style="flex:0 0 155px; min-width:130px;">
               <label for="pf-filtro-ped-estado">Estado del Pedido</label>
               <select id="pf-filtro-ped-estado" onchange="renderizarTablaPedidosPf()">
                 <option value="">Todos</option>
@@ -833,9 +854,20 @@ function obtenerPlantillaPedidosFacturacion() {
                 <option value="rechazado">Rechazado</option>
               </select>
             </div>
-            <div>
+            <div style="flex:0 0 145px; min-width:125px;">
+              <label for="pf-filtro-ped-desde">Desde</label>
+              <input id="pf-filtro-ped-desde" type="date" value="${_escaparPf(hoyIso)}" onchange="renderizarTablaPedidosPf()" />
+            </div>
+            <div style="flex:0 0 145px; min-width:125px;">
+              <label for="pf-filtro-ped-hasta">Hasta</label>
+              <input id="pf-filtro-ped-hasta" type="date" value="${_escaparPf(hoyIso)}" onchange="renderizarTablaPedidosPf()" />
+            </div>
+            <div style="display:flex; gap:6px; align-items:center;">
+              <button type="button" class="btn-accion-admin btn-primary-admin pf-btn-sm" style="height:31px;" onclick="filtrarPedidosSoloHoyPf()">
+                Solo Hoy
+              </button>
               <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" style="height:31px;" onclick="limpiarFiltrosPedidosPf()">
-                Limpiar
+                Todos
               </button>
             </div>
           </div>
@@ -1024,15 +1056,19 @@ function cambiarSubpestanaPedidosFacturacion(sub) {
   if (visPed) visPed.style.display = _pfSubpestanaActiva === 'pedidos' ? 'block' : 'none';
   if (visFac) visFac.style.display = _pfSubpestanaActiva === 'facturacion' ? 'block' : 'none';
 
+  const hoy = _fechaLocalIsoPf(new Date());
   if (_pfSubpestanaActiva === 'facturacion') {
     const inpDesde = document.getElementById('pf-filtro-fac-desde');
     const inpHasta = document.getElementById('pf-filtro-fac-hasta');
-    const hoy = _fechaLocalIsoPf(new Date());
-    if (inpDesde && !inpDesde.dataset.tocada && !inpDesde.value) inpDesde.value = hoy;
-    if (inpHasta && !inpHasta.dataset.tocada && !inpHasta.value) inpHasta.value = hoy;
+    if (inpDesde && !inpDesde.value) inpDesde.value = hoy;
+    if (inpHasta && !inpHasta.value) inpHasta.value = hoy;
     renderizarColaFacturacionPf();
     renderizarTablaFacturasPf();
   } else {
+    const inpDesdePed = document.getElementById('pf-filtro-ped-desde');
+    const inpHastaPed = document.getElementById('pf-filtro-ped-hasta');
+    if (inpDesdePed && !inpDesdePed.value) inpDesdePed.value = hoy;
+    if (inpHastaPed && !inpHastaPed.value) inpHastaPed.value = hoy;
     renderizarTablaPedidosPf();
   }
 }
@@ -1314,11 +1350,24 @@ async function enviarPedidoPosAFacturacion() {
   await cargarPedidosFacturacion();
 }
 
+function filtrarPedidosSoloHoyPf() {
+  const hoy = _fechaLocalIsoPf(new Date());
+  const inpDesde = document.getElementById('pf-filtro-ped-desde');
+  const inpHasta = document.getElementById('pf-filtro-ped-hasta');
+  if (inpDesde) inpDesde.value = hoy;
+  if (inpHasta) inpHasta.value = hoy;
+  renderizarTablaPedidosPf();
+}
+
 function limpiarFiltrosPedidosPf() {
   const txt = document.getElementById('pf-filtro-ped-texto');
   const est = document.getElementById('pf-filtro-ped-estado');
+  const inpDesde = document.getElementById('pf-filtro-ped-desde');
+  const inpHasta = document.getElementById('pf-filtro-ped-hasta');
   if (txt) txt.value = '';
   if (est) est.value = '';
+  if (inpDesde) inpDesde.value = '';
+  if (inpHasta) inpHasta.value = '';
   renderizarTablaPedidosPf();
 }
 
@@ -1339,14 +1388,51 @@ function renderizarTablaPedidosPf() {
   const tbody = document.getElementById('pf-tabla-pedidos');
   if (!tbody) return;
 
+  const hoy = _fechaLocalIsoPf(new Date());
+  const inpDesde = document.getElementById('pf-filtro-ped-desde');
+  const inpHasta = document.getElementById('pf-filtro-ped-hasta');
+
+  let desde = inpDesde ? inpDesde.value : hoy;
+  let hasta = inpHasta ? inpHasta.value : hoy;
+
+  if (!inpDesde && !inpHasta) {
+    desde = hoy;
+    hasta = hoy;
+  }
+
   const q = (document.getElementById('pf-filtro-ped-texto')?.value || '').trim().toLowerCase();
   const est = (document.getElementById('pf-filtro-ped-estado')?.value || '').trim().toLowerCase();
+
+  const lblRango = document.getElementById('pf-ped-rango-label');
+  if (lblRango) {
+    if (desde && hasta && desde === hasta && desde === hoy) {
+      lblRango.textContent = `(Solo hoy: ${hoy})`;
+    } else if (desde || hasta) {
+      lblRango.textContent = `(Desde: ${desde || 'inicio'} · Hasta: ${hasta || 'hoy'})`;
+    } else {
+      lblRango.textContent = '(Todas las fechas)';
+    }
+  }
+
+  const filtrados = _pfPedidosCache.filter(p => {
+    const fechaIso = _extraerFechaIsoPedidoPf(p);
+    if (desde && (!fechaIso || fechaIso < desde)) return false;
+    if (hasta && (!fechaIso || fechaIso > hasta)) return false;
+
+    const e = String(p.estado || 'pendiente_facturacion').toLowerCase();
+    if (est && e !== est) return false;
+    if (!q) return true;
+    const nro = String(p.numero_pedido || p.id || '').toLowerCase();
+    const cli = String(p.cliente_nombre || '').toLowerCase();
+    const ven = String(p.vendedor || p.creado_por || '').toLowerCase();
+    return nro.includes(q) || cli.includes(q) || ven.includes(q);
+  });
 
   let pendCnt = 0;
   let pendMonto = 0;
   let aprobCnt = 0;
 
-  for (const p of _pfPedidosCache) {
+  for (const p of filtrados) {
     const e = String(p.estado || 'pendiente_facturacion').toLowerCase();
     const m = Number(p.total_usd || 0);
     if (e === 'pendiente_facturacion' || e === 'pendiente') {
@@ -1361,23 +1447,13 @@ function renderizarTablaPedidosPf() {
   const elPend = document.getElementById('pf-kpi-ped-pend');
   const elMonto = document.getElementById('pf-kpi-ped-monto');
   const elAprob = document.getElementById('pf-kpi-ped-aprob');
-  if (elTot) elTot.textContent = String(_pfPedidosCache.length);
+  if (elTot) elTot.textContent = String(filtrados.length);
   if (elPend) elPend.textContent = String(pendCnt);
   if (elMonto) elMonto.textContent = _usdPf(pendMonto);
   if (elAprob) elAprob.textContent = String(aprobCnt);
 
-  const filtrados = _pfPedidosCache.filter(p => {
-    const e = String(p.estado || 'pendiente_facturacion').toLowerCase();
-    if (est && e !== est) return false;
-    if (!q) return true;
-    const nro = String(p.numero_pedido || p.id || '').toLowerCase();
-    const cli = String(p.cliente_nombre || '').toLowerCase();
-    const ven = String(p.vendedor || p.creado_por || '').toLowerCase();
-    return nro.includes(q) || cli.includes(q) || ven.includes(q);
-  });
-
   if (filtrados.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8">No hay pedidos registrados.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8">No hay pedidos para el rango de fecha seleccionado.</td></tr>';
     return;
   }
 
@@ -1874,6 +1950,7 @@ Object.assign(window, {
   agregarProductoSeleccionadoAlPedidoPf,
   quitarItemPedidoPosPf,
   enviarPedidoPosAFacturacion,
+  filtrarPedidosSoloHoyPf,
   limpiarFiltrosPedidosPf,
   eliminarPedidoPf,
   renderizarColaFacturacionPf,
