@@ -11,6 +11,8 @@ const _PALETAS_CATEGORIA_PDF = [
   { bg: '#f8fafc', border: '#14b8a6', badgeBg: '#ccfbf1', badgeText: '#134e4a', accent: '#0f766e' }
 ];
 
+const _MAX_IMAGEN_SKU_BYTES = 1.5 * 1024 * 1024; // 1.5 MB máx. para evitar filas pesadas en SQL
+
 let _productosSkuCache = [];
 let _categoriasSkuCache = [];
 let _casillerosSkuCache = [];
@@ -40,18 +42,21 @@ function _formatearBsSku(valor) {
 }
 
 function _obtenerSkuTextoLocal(p) {
+  if (!p) return '';
   if (typeof _obtenerSkuProducto === 'function') return _obtenerSkuProducto(p);
   return p.sku || p.codigo_sku || `SKU-${p.id}`;
 }
 
 function _obtenerEmpaqueLocal(p) {
+  if (!p) return { tipoEmpaque: 'Unidad', unidadesPorCaja: 1 };
   if (typeof _obtenerDatosEmpaqueProducto === 'function') return _obtenerDatosEmpaqueProducto(p);
-  const und = Number(p.unidades_por_caja || 1) || 1;
+  const und = Math.max(1, Number(p.unidades_por_caja || 1) || 1);
   const tipo = p.tipo_empaque || (und > 1 ? 'Caja' : 'Unidad');
   return { tipoEmpaque: tipo, unidadesPorCaja: und };
 }
 
 function _obtenerStockNumericoSku(p) {
+  if (!p) return 0;
   const campos = [
     'stock',
     'existencia',
@@ -70,10 +75,56 @@ function _obtenerStockNumericoSku(p) {
   return 0;
 }
 
+function _obtenerPrecioNormalSku(p) {
+  if (!p) return 0;
+  const val = p.precio_venta_normal ?? p.precio_usd ?? 0;
+  return Number.isFinite(Number(val)) ? Number(val) : 0;
+}
+
+function _obtenerPrecioMayoristaSku(p) {
+  const base = _obtenerPrecioNormalSku(p);
+  if (!p) return base;
+  const val = p.precio_venta_mayorista ?? p.precio_mayorista_usd;
+  if (val === undefined || val === null || val === '') return base;
+  return Number.isFinite(Number(val)) ? Number(val) : base;
+}
+
+function _obtenerPrecioDistribuidorSku(p) {
+  const base = _obtenerPrecioNormalSku(p);
+  if (!p) return base;
+  const val = p.precio_venta_distribuidora ?? p.precio_distribuidor_usd;
+  if (val === undefined || val === null || val === '') return base;
+  return Number.isFinite(Number(val)) ? Number(val) : base;
+}
+
+function _resolverCasilleroIdProducto(p) {
+  if (!p) return null;
+  if (p.casillero_id !== undefined && p.casillero_id !== null && String(p.casillero_id).trim() !== '') {
+    return String(p.casillero_id).trim();
+  }
+  const nombreRef = String(p.tipo_envase_retornable || '').trim().toLowerCase();
+  if (nombreRef && Array.isArray(_casillerosSkuCache)) {
+    const match = _casillerosSkuCache.find(c =>
+      String(c.nombre || '').trim().toLowerCase() === nombreRef ||
+      String(c.codigo || '').trim().toLowerCase() === nombreRef
+    );
+    if (match) return String(match.id);
+  }
+  return null;
+}
+
 function _leerArchivoComoDataUrlSku(file) {
   return new Promise((resolve, reject) => {
     if (!file) {
       resolve(null);
+      return;
+    }
+    if (!file.type || !file.type.startsWith('image/')) {
+      reject(new Error('Selecciona un archivo de imagen válido (JPG, PNG, WEBP).'));
+      return;
+    }
+    if (file.size > _MAX_IMAGEN_SKU_BYTES) {
+      reject(new Error('La imagen supera el límite recomendado de 1.5 MB. Redúcela o comprímela antes de subirla.'));
       return;
     }
     const reader = new FileReader();
@@ -581,7 +632,7 @@ function obtenerPlantillaSubpestanaSku() {
               <input id="prod-vencimiento" type="date" />
             </div>
             <div style="grid-column: span 2;">
-              <label for="prod-imagen-archivo">Imagen de Referencia del SKU (Opcional · Guardado en SQL)</label>
+              <label for="prod-imagen-archivo">Imagen de Referencia del SKU (Opcional · Máx. 1.5 MB)</label>
               <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
                 <input id="prod-imagen-archivo" type="file" accept="image/*" onchange="previsualizarImagenSku(event)" style="flex:1; min-width:190px; font-size:12px;" />
                 <div id="prod-imagen-preview-wrap" style="display:none; align-items:center; gap:6px;">
@@ -624,7 +675,6 @@ async function _cargarMovimientosSqlPorProducto(producto) {
     return Boolean(skuStr && itemSku && itemSku === skuStr);
   };
 
-  // 1. COMPRAS (CARGOS / ENTRADAS)
   const tablasComprasCab = ['compras', 'facturas_compra', 'ordenes_compra'];
   const tablasComprasDet = ['compra_items', 'compras_items', 'detalle_compras', 'detalle_compra', 'items_compra'];
 
@@ -661,7 +711,7 @@ async function _cargarMovimientosSqlPorProducto(producto) {
 
     const unitUsd = Number(det.costo_unitario_usd ?? det.precio_unitario_usd ?? det.costo_usd ?? det.precio_usd ?? producto.costo_usd ?? 0);
     const totalUsd = det.total_usd != null ? Math.abs(Number(det.total_usd)) : Number((cant * unitUsd).toFixed(2));
-    const factura = cab.numero_factura || cab.nro_factura || cab.factura || cab.documento || det.numero_factura || (cabId ? `CMP-${cabId}` : '—');
+    const factura = cab.numero_documento || cab.numero_factura || cab.nro_factura || cab.factura || cab.documento || det.numero_factura || (cabId ? `CMP-${cabId}` : '—');
     const proveedor = cab.proveedor_nombre || cab.proveedor || cab.razon_social || cab.nombre_proveedor || det.proveedor_nombre || producto.proveedor_marca || '—';
     const fechaRaw = cab.fecha_compra || cab.fecha || cab.created_at || det.created_at || '';
 
@@ -681,7 +731,6 @@ async function _cargarMovimientosSqlPorProducto(producto) {
     });
   }
 
-  // 2. VENTAS / FACTURAS (DESCARGOS / SALIDAS) desde `facturas`
   const facturasCab = (await _leerTablaSeguraSku('facturas')) || [];
   const docsYaRegistrados = new Set();
 
@@ -704,7 +753,7 @@ async function _cargarMovimientosSqlPorProducto(producto) {
       const cant = Math.abs(Number(it.cantidad || it.unidades || 0));
       if (cant <= 0) continue;
 
-      const unitUsd = Number(it.precio_unitario_usd ?? it.precio_usd ?? it.precio ?? producto.precio_venta_normal ?? 0);
+      const unitUsd = Number(it.precio_unitario_usd ?? it.precio_usd ?? it.precio ?? _obtenerPrecioNormalSku(producto));
       const totalUsd = it.subtotal_usd != null
         ? Math.abs(Number(it.subtotal_usd))
         : Number((cant * unitUsd).toFixed(2));
@@ -729,7 +778,6 @@ async function _cargarMovimientosSqlPorProducto(producto) {
     }
   }
 
-  // 3. Respaldo en `detalle_factura_pedido` + `facturas_pedidos` si aplica
   const detPedidos = (await _leerTablaSeguraSku('detalle_factura_pedido')) || [];
   if (detPedidos.length > 0) {
     const cabPedidos = (await _leerTablaSeguraSku('facturas_pedidos')) || [];
@@ -1044,7 +1092,8 @@ function aplicarFiltrosSkuLocal() {
     const prov = String(p.proveedor_marca || '').toLowerCase();
     const pCat = String(p.categoria || '').trim().toLowerCase();
     const stock = _obtenerStockNumericoSku(p);
-    const esRet = Boolean(p.casillero_id);
+    const casId = _resolverCasilleroIdProducto(p);
+    const esRet = Boolean(casId);
     const activo = p.activo !== false;
 
     if (q && !sku.includes(q) && !nom.includes(q) && !prov.includes(q)) return false;
@@ -1069,9 +1118,9 @@ function aplicarFiltrosSkuLocal() {
     const skuTxt = _obtenerSkuTextoLocal(p);
     const { tipoEmpaque, unidadesPorCaja } = _obtenerEmpaqueLocal(p);
     const stock = _obtenerStockNumericoSku(p);
-    const precioN = Number(p.precio_venta_normal ?? p.precio_usd ?? 0);
-    const precioM = Number(p.precio_venta_mayorista ?? precioN);
-    const precioD = Number(p.precio_venta_distribuidora ?? precioN);
+    const precioN = _obtenerPrecioNormalSku(p);
+    const precioM = _obtenerPrecioMayoristaSku(p);
+    const precioD = _obtenerPrecioDistribuidorSku(p);
     const costo = Number(p.costo_usd ?? p.costo ?? 0);
     const totalCostoSku = stock * costo;
     const precioBs = tasa > 0 ? precioN * tasa : 0;
@@ -1081,9 +1130,10 @@ function aplicarFiltrosSkuLocal() {
       ? `<img src="${_escaparHtmlSku(p.imagen_url)}" alt="${_escaparHtmlSku(skuTxt)}" class="sku-thumb" />`
       : `<span class="sku-thumb-empty">SKU</span>`;
 
-    const casObj = _casillerosSkuCache.find(c => String(c.id) === String(p.casillero_id));
-    const retHtml = p.casillero_id
-      ? `<strong>${_escaparHtmlSku(casObj?.codigo || casObj?.nombre || 'Retornable')}</strong>`
+    const casId = _resolverCasilleroIdProducto(p);
+    const casObj = casId ? _casillerosSkuCache.find(c => String(c.id) === String(casId)) : null;
+    const retHtml = (casId || p.tipo_envase_retornable)
+      ? `<strong>${_escaparHtmlSku(casObj?.codigo || casObj?.nombre || p.tipo_envase_retornable || 'Retornable')}</strong>`
       : '<span style="color:#64748b;">No retornable</span>';
 
     return `
@@ -1156,13 +1206,18 @@ function toggleUnidadesCaja() {
 async function previsualizarImagenSku(event) {
   const file = event?.target?.files?.[0];
   if (!file) return;
-  const dataUrl = await _leerArchivoComoDataUrlSku(file);
-  if (!dataUrl) return;
-  document.getElementById('prod-imagen-actual').value = dataUrl;
-  const img = document.getElementById('prod-imagen-preview-img');
-  const wrap = document.getElementById('prod-imagen-preview-wrap');
-  if (img) img.src = dataUrl;
-  if (wrap) wrap.style.display = 'inline-flex';
+  try {
+    const dataUrl = await _leerArchivoComoDataUrlSku(file);
+    if (!dataUrl) return;
+    document.getElementById('prod-imagen-actual').value = dataUrl;
+    const img = document.getElementById('prod-imagen-preview-img');
+    const wrap = document.getElementById('prod-imagen-preview-wrap');
+    if (img) img.src = dataUrl;
+    if (wrap) wrap.style.display = 'inline-flex';
+  } catch (err) {
+    if (event?.target) event.target.value = '';
+    alert(err.message || 'No se pudo cargar la imagen.');
+  }
 }
 
 function quitarImagenSku() {
@@ -1181,6 +1236,7 @@ function abrirModalProducto(productoId = null) {
   _poblarSelectCasillerosSku();
 
   const prod = productoId ? _productosSkuCache.find(p => String(p.id) === String(productoId)) : null;
+  const casId = prod ? _resolverCasilleroIdProducto(prod) : null;
 
   document.getElementById('titulo-modal-sku').textContent = prod
     ? `Editar SKU: ${_obtenerSkuTextoLocal(prod)}`
@@ -1194,14 +1250,14 @@ function abrirModalProducto(productoId = null) {
   document.getElementById('prod-nombre').value = prod ? (prod.nombre || '') : '';
   document.getElementById('prod-categoria').value = prod ? (prod.categoria || '') : '';
   document.getElementById('prod-proveedor').value = prod ? (prod.proveedor_marca || '') : '';
-  document.getElementById('prod-precio').value = prod ? Number(prod.precio_venta_normal ?? prod.precio_usd ?? 0) : '';
-  document.getElementById('prod-precio-mayor').value = prod ? Number(prod.precio_venta_mayorista ?? '') : '';
-  document.getElementById('prod-precio-dist').value = prod ? Number(prod.precio_venta_distribuidora ?? '') : '';
+  document.getElementById('prod-precio').value = prod ? _obtenerPrecioNormalSku(prod) : '';
+  document.getElementById('prod-precio-mayor').value = prod ? _obtenerPrecioMayoristaSku(prod) : '';
+  document.getElementById('prod-precio-dist').value = prod ? _obtenerPrecioDistribuidorSku(prod) : '';
   document.getElementById('prod-costo').value = prod ? Number(prod.costo_usd ?? prod.costo ?? 0) : '';
   document.getElementById('prod-tipo-empaque').value = prod ? (prod.tipo_empaque || 'Unidad') : 'Caja';
-  document.getElementById('prod-unidades-caja').value = prod ? Number(prod.unidades_por_caja || 1) : 1;
+  document.getElementById('prod-unidades-caja').value = prod ? Math.max(1, Number(prod.unidades_por_caja || 1)) : 1;
   document.getElementById('prod-peso').value = prod && prod.peso_unitario_kg != null ? prod.peso_unitario_kg : '';
-  document.getElementById('prod-envase-retornable').value = prod && prod.casillero_id ? String(prod.casillero_id) : '';
+  document.getElementById('prod-envase-retornable').value = casId ? String(casId) : '';
   document.getElementById('prod-stock').value = prod ? _obtenerStockNumericoSku(prod) : 0;
   document.getElementById('prod-vencimiento').value = prod && prod.fecha_vencimiento ? String(prod.fecha_vencimiento).slice(0, 10) : '';
 
@@ -1233,23 +1289,24 @@ async function guardarProducto(event) {
   const nombre = (document.getElementById('prod-nombre')?.value || '').trim();
   const categoria = (document.getElementById('prod-categoria')?.value || '').trim() || null;
   const proveedor = (document.getElementById('prod-proveedor')?.value || '').trim();
-  const precioNormal = Number(document.getElementById('prod-precio')?.value || 0);
+  const precioNormal = Math.max(0, Number(document.getElementById('prod-precio')?.value || 0));
   const precioMayorRaw = document.getElementById('prod-precio-mayor')?.value;
   const precioDistRaw = document.getElementById('prod-precio-dist')?.value;
-  const precioMayor = precioMayorRaw !== '' && precioMayorRaw != null ? Number(precioMayorRaw) : precioNormal;
-  const precioDist = precioDistRaw !== '' && precioDistRaw != null ? Number(precioDistRaw) : precioNormal;
-  const costo = Number(document.getElementById('prod-costo')?.value || 0);
+  const precioMayor = precioMayorRaw !== '' && precioMayorRaw != null ? Math.max(0, Number(precioMayorRaw)) : precioNormal;
+  const precioDist = precioDistRaw !== '' && precioDistRaw != null ? Math.max(0, Number(precioDistRaw)) : precioNormal;
+  const costo = Math.max(0, Number(document.getElementById('prod-costo')?.value || 0));
   const tipoEmpaque = document.getElementById('prod-tipo-empaque')?.value || 'Unidad';
   const unidadesPorCaja = tipoEmpaque === 'Unidad' ? 1 : Math.max(1, parseInt(document.getElementById('prod-unidades-caja')?.value, 10) || 1);
   const pesoRaw = document.getElementById('prod-peso')?.value;
-  const peso = pesoRaw !== '' && pesoRaw != null ? Number(pesoRaw) : null;
+  const peso = pesoRaw !== '' && pesoRaw != null ? Math.max(0, Number(pesoRaw)) : null;
   const casilleroIdRaw = document.getElementById('prod-envase-retornable')?.value || '';
   const casilleroId = casilleroIdRaw ? Number(casilleroIdRaw) : null;
+  const casObj = casilleroId ? _casillerosSkuCache.find(c => String(c.id) === String(casilleroId)) : null;
   const stock = Math.max(0, parseInt(document.getElementById('prod-stock')?.value, 10) || 0);
   const fechaVenc = document.getElementById('prod-vencimiento')?.value || null;
   const imagenUrl = (document.getElementById('prod-imagen-actual')?.value || '').trim() || null;
 
-  const payload = {
+  const payloadPrincipal = {
     codigo_sku: sku,
     sku,
     nombre,
@@ -1258,7 +1315,30 @@ async function guardarProducto(event) {
     precio_venta_normal: precioNormal,
     precio_usd: precioNormal,
     precio_venta_mayorista: precioMayor,
+    precio_mayorista_usd: precioMayor,
     precio_venta_distribuidora: precioDist,
+    precio_distribuidor_usd: precioDist,
+    costo_usd: costo,
+    tipo_empaque: tipoEmpaque,
+    unidades_por_caja: unidadesPorCaja,
+    peso_unitario_kg: peso,
+    casillero_id: casilleroId,
+    envase_retornable: Boolean(casilleroId),
+    tipo_envase_retornable: casObj?.nombre || null,
+    stock,
+    fecha_vencimiento: fechaVenc,
+    imagen_url: imagenUrl
+  };
+
+  const payloadCompatible = {
+    codigo_sku: sku,
+    sku,
+    nombre,
+    categoria,
+    proveedor_marca: proveedor,
+    precio_usd: precioNormal,
+    precio_mayorista_usd: precioMayor,
+    precio_distribuidor_usd: precioDist,
     costo_usd: costo,
     tipo_empaque: tipoEmpaque,
     unidades_por_caja: unidadesPorCaja,
@@ -1269,9 +1349,15 @@ async function guardarProducto(event) {
     imagen_url: imagenUrl
   };
 
-  const res = idVal
-    ? await db.from('productos').update(payload).eq('id', idVal)
-    : await db.from('productos').insert({ ...payload, activo: true });
+  let res = idVal
+    ? await db.from('productos').update(payloadPrincipal).eq('id', idVal)
+    : await db.from('productos').insert({ ...payloadPrincipal, activo: true });
+
+  if (res.error) {
+    res = idVal
+      ? await db.from('productos').update(payloadCompatible).eq('id', idVal)
+      : await db.from('productos').insert({ ...payloadCompatible, activo: true });
+  }
 
   if (res.error) {
     alert('Error guardando SKU: ' + res.error.message);
@@ -1417,10 +1503,9 @@ async function generarListaPreciosPdfSql(event) {
   });
 
   const obtenerPrecioTipo = (p) => {
-    const base = Number(p.precio_venta_normal ?? p.precio_usd ?? 0);
-    if (tipoCli === 'mayorista') return Number(p.precio_venta_mayorista ?? base);
-    if (tipoCli === 'distribuidor') return Number(p.precio_venta_distribuidora ?? base);
-    return base;
+    if (tipoCli === 'mayorista') return _obtenerPrecioMayoristaSku(p);
+    if (tipoCli === 'distribuidor') return _obtenerPrecioDistribuidorSku(p);
+    return _obtenerPrecioNormalSku(p);
   };
 
   const tituloTipo = tipoCli === 'mayorista'
@@ -1542,5 +1627,3 @@ window.eliminarCategoriaSku = eliminarCategoriaSku;
 window.abrirModalListaPreciosPdf = abrirModalListaPreciosPdf;
 window.cerrarModalListaPreciosPdf = cerrarModalListaPreciosPdf;
 window.generarListaPreciosPdfSql = generarListaPreciosPdfSql;
-
-
