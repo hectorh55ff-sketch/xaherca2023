@@ -274,11 +274,29 @@ const ComprasModule = {
     });
 
     document.getElementById("btn-quick-sku").addEventListener("click", () => {
+      const provSeleccionado = document.getElementById("comp-prov").value || "";
+
       openModal("Crear SKU Rápido durante Compra", `
         <form id="form-quick-sku">
           <div class="grid-2">
             <div class="form-group"><label>SKU</label><input type="text" id="qsku-cod" required /></div>
             <div class="form-group"><label>Nombre</label><input type="text" id="qsku-nom" required /></div>
+          </div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label>Categoría</label>
+              <select id="qsku-cat">
+                <option value="">-- Sin categoría --</option>
+                ${AppState.categorias.map(c => `<option value="${c.id}">${escapeHtml(c.nombre)}</option>`).join("")}
+              </select>
+            </div>
+            <div class="form-group">
+              <label>Proveedor</label>
+              <select id="qsku-prov">
+                <option value="">-- Sin proveedor --</option>
+                ${AppState.proveedores.map(p => `<option value="${p.id}" ${String(p.id) === String(provSeleccionado) ? "selected" : ""}>${escapeHtml(p.nombre)}</option>`).join("")}
+              </select>
+            </div>
           </div>
           <div class="grid-3">
             <div class="form-group"><label>Presentación</label>
@@ -292,28 +310,57 @@ const ComprasModule = {
             <div class="form-group"><label>Venta Mayorista $</label><input type="number" step="0.0001" id="qsku-may" value="13" required /></div>
             <div class="form-group"><label>Venta Distribuidor $</label><input type="number" step="0.0001" id="qsku-dist" value="12" required /></div>
           </div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="qsku-lleva-cas" />
+                ¿Lleva envase / casillero retornable?
+              </label>
+            </div>
+            <div class="form-group">
+              <label>Tipo de Casillero</label>
+              <select id="qsku-tipo-cas">
+                <option value="">-- Ninguno --</option>
+                ${AppState.tiposCasillero.map(t => `<option value="${t.id}">${escapeHtml(t.nombre)} (${fmtBs(t.costo_actual_bs)})</option>`).join("")}
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>URL Imagen Miniatura</label>
+            <input type="text" id="qsku-img" placeholder="https://..." />
+          </div>
           <button type="submit" class="btn btn-primary">Guardar SKU y Seleccionar</button>
         </form>
       `);
 
       document.getElementById("form-quick-sku").addEventListener("submit", async (ev) => {
         ev.preventDefault();
+        const llevaCas = document.getElementById("qsku-lleva-cas").checked;
+        const tipoCasVal = document.getElementById("qsku-tipo-cas").value;
+        const catVal = document.getElementById("qsku-cat").value;
+        const provVal = document.getElementById("qsku-prov").value;
+
         const { data, error } = await supabaseClient.from("productos").insert([{
           sku: document.getElementById("qsku-cod").value.trim(),
           nombre: document.getElementById("qsku-nom").value.trim(),
+          categoria_id: catVal ? parseInt(catVal, 10) : null,
+          proveedor_id: provVal ? parseInt(provVal, 10) : null,
           presentacion: document.getElementById("qsku-pres").value,
-          unidades_por_empaque: parseInt(document.getElementById("qsku-upe").value, 10) || 1,
+          unidades_por_empaque: Math.max(1, parseInt(document.getElementById("qsku-upe").value, 10) || 1),
           costo_compra_usd: parseFloat(document.getElementById("qsku-costo").value) || 0,
           precio_normal_usd: parseFloat(document.getElementById("qsku-norm").value) || 0,
           precio_mayorista_usd: parseFloat(document.getElementById("qsku-may").value) || 0,
           precio_distribuidor_usd: parseFloat(document.getElementById("qsku-dist").value) || 0,
+          lleva_casillero: llevaCas,
+          tipo_casillero_id: llevaCas && tipoCasVal ? parseInt(tipoCasVal, 10) : null,
+          imagen_url: document.getElementById("qsku-img").value.trim() || null,
           stock_unidades: 0,
           creado_por: AppState.user.nombre
         }]).select().single();
 
         if (error) return showToast(error.message, "error");
         closeModal();
-        showToast("SKU creado", "success");
+        showToast("SKU creado con toda su información", "success");
         await App.reloadAll();
         const sel = document.getElementById("comp-prod");
         if (sel) {
