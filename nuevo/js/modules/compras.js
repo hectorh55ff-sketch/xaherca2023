@@ -353,6 +353,8 @@ const ComprasModule = {
 
       if (error) return showToast(error.message, "error");
 
+      const acumuladosPorCasillero = {};
+
       for (const it of this.items) {
         await supabaseClient.from("compras_detalle").insert([{
           compra_id: compra.id,
@@ -403,11 +405,23 @@ const ComprasModule = {
             referencia: `COMPRA ${numDoc}`,
             usuario_nombre: AppState.user.nombre
           }]);
+
+          acumuladosPorCasillero[it.tipo_casillero_id] = (acumuladosPorCasillero[it.tipo_casillero_id] || 0) + cantCas;
+        }
+      }
+
+      for (const [tipoIdStr, cantSumada] of Object.entries(acumuladosPorCasillero)) {
+        const tipoId = parseInt(tipoIdStr, 10);
+        const tipoCas = AppState.tiposCasillero.find(t => t.id === tipoId);
+        if (tipoCas) {
+          await supabaseClient.from("tipos_casillero").update({
+            stock_almacen_vacios: Number(tipoCas.stock_almacen_vacios || 0) + cantSumada
+          }).eq("id", tipoId);
         }
       }
 
       this.items = [];
-      showToast("Compra registrada, inventario y cuenta por pagar de casilleros actualizados", "success");
+      showToast("Compra registrada, inventario, almacén y deuda de casilleros actualizados", "success");
       await App.reloadAll();
     });
 
