@@ -7,6 +7,7 @@ let _cbClientes = [];
 let _cbProductos = [];
 let _cbSubpestana = 'analisis';
 let _cbFacturaAbonoActiva = null;
+let _cbErroresCarga = [];
 
 const _CB_TIPOS_PAGO = [
   'Efectivo USD',
@@ -34,7 +35,25 @@ function _cbDb() {
 
 function _cbNum(val, def = 0) {
   if (typeof _parsearNumeroPf === 'function') return _parsearNumeroPf(val, def);
-  const n = Number(String(val ?? '').replace(/[^0-9.-]/g, ''));
+  const s = String(val ?? '').trim();
+  if (!s) return def;
+  // Soporta formato "928,5454" o "1,234.56" o "928.5454"
+  let limpio = s.replace(/[^0-9.,-]/g, '');
+  if (limpio.includes(',') && limpio.includes('.')) {
+    if (limpio.lastIndexOf(',') > limpio.lastIndexOf('.')) {
+      limpio = limpio.replace(/\./g, '').replace(',', '.');
+    } else {
+      limpio = limpio.replace(/,/g, '');
+    }
+  } else if (limpio.includes(',')) {
+    const partes = limpio.split(',');
+    if (partes.length === 2 && partes[1].length <= 4) {
+      limpio = partes[0].replace(/\./g, '') + '.' + partes[1];
+    } else {
+      limpio = limpio.replace(/,/g, '');
+    }
+  }
+  const n = Number(limpio);
   return Number.isFinite(n) ? n : def;
 }
 
@@ -92,6 +111,13 @@ function _cbUsuario() {
 }
 
 function _cbTasaActiva() {
+  const txt = document.getElementById('tasa-activa-header')?.textContent || '';
+  const matchBs = txt.match(/Bs\.?\s*([0-9][0-9.,]*)/i);
+  if (matchBs && matchBs[1]) {
+    const n = _cbNum(matchBs[1], 0);
+    if (n > 0) return n;
+  }
+
   const candidatos = [
     window.tasaDelDia,
     window.tasaCambio,
@@ -104,12 +130,7 @@ function _cbTasaActiva() {
     const n = _cbNum(c, 0);
     if (n > 0) return n;
   }
-  const txt = document.getElementById('tasa-activa-header')?.textContent || '';
-  const m = txt.match(/([0-9]+(?:[.,][0-9]+)?)/);
-  if (m && m[1]) {
-    const n = _cbNum(m[1].replace(',', '.'), 0);
-    if (n > 0) return n;
-  }
+
   return 1;
 }
 
@@ -137,8 +158,10 @@ function _cbCasillerosFactura(fac) {
   for (const it of _cbItemsFactura(fac)) {
     if (typeof _calcularCasillerosItemPf === 'function') {
       total += _calcularCasillerosItemPf(it);
-    } else {
-      total += Math.max(0, Math.round(_cbNum(it?.casilleros_total, 0)));
+    } else if (it?.casilleros_total !== undefined) {
+      total += Math.max(0, Math.round(_cbNum(it.casilleros_total, 0)));
+    } else if (it?.casilleros !== undefined) {
+      total += Math.max(0, Math.round(_cbNum(it.casilleros, 0)));
     }
   }
   return total;
@@ -153,24 +176,40 @@ function _cbDiasAntiguedad(fac) {
   return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
 }
 
+function _cbPagadoActivoFactura(facId) {
+  const activos = _cbCobros.filter(
+    c => String(c.factura_id) === String(facId) && String(c.estado || 'activo').toLowerCase() !== 'anulado'
+  );
+  return {
+    usd: activos.reduce((acc, c) => acc + _cbNum(c.monto_usd, 0), 0),
+    bs: activos.reduce((acc, c) => acc + _cbNum(c.monto_bs, 0), 0)
+  };
+}
+
 function _cbSaldoUsdFactura(fac) {
   const totalUsd = Math.max(0, _cbNum(fac?.total_usd, 0));
+  const tieneCobros = _cbCobros.some(c => String(c.factura_id) === String(fac?.id));
+  if (tieneCobros) {
+    const { usd } = _cbPagadoActivoFactura(fac.id);
+    return Math.max(0, Number((totalUsd - usd).toFixed(4)));
+  }
   if (fac?.saldo_pendiente_usd !== undefined && fac?.saldo_pendiente_usd !== null && fac?.saldo_pendiente_usd !== '') {
     return Math.max(0, _cbNum(fac.saldo_pendiente_usd, totalUsd));
   }
-  const cobrosActivos = _cbCobros.filter(c => String(c.factura_id) === String(fac.id) && String(c.estado || 'activo') !== 'anulado');
-  const pagado = cobrosActivos.reduce((acc, c) => acc + _cbNum(c.monto_usd, 0), 0);
-  return Math.max(0, Number((totalUsd - pagado).toFixed(4)));
+  return totalUsd;
 }
 
 function _cbSaldoBsFactura(fac) {
   const totalBs = Math.max(0, _cbNum(fac?.total_bs, 0));
+  const tieneCobros = _cbCobros.some(c => String(c.factura_id) === String(fac?.id));
+  if (tieneCobros) {
+    const { bs } = _cbPagadoActivoFactura(fac.id);
+    return Math.max(0, Number((totalBs - bs).toFixed(4)));
+  }
   if (fac?.saldo_pendiente_bs !== undefined && fac?.saldo_pendiente_bs !== null && fac?.saldo_pendiente_bs !== '') {
     return Math.max(0, _cbNum(fac.saldo_pendiente_bs, totalBs));
   }
-  const cobrosActivos = _cbCobros.filter(c => String(c.factura_id) === String(fac.id) && String(c.estado || 'activo') !== 'anulado');
-  const pagado = cobrosActivos.reduce((acc, c) => acc + _cbNum(c.monto_bs, 0), 0);
-  return Math.max(0, Number((totalBs - pagado).toFixed(4)));
+  return totalBs;
 }
 
 function _cbEstadoCobroFactura(fac) {
@@ -306,6 +345,7 @@ function obtenerPlantillaCobranzas() {
       </div>
 
       <div id="cb-msg" class="ok-msg"></div>
+      <div id="cb-err" class="error-msg"></div>
 
       <div class="cb-tabs" role="tablist">
         <button type="button" id="cb-tab-analisis" class="cb-tab activa" onclick="cambiarSubpestanaCobranzas('analisis')">
@@ -702,7 +742,6 @@ function renderizarAnalisisCobranzaCb() {
   setTxt('cb-kpi-cas-pend', String(casPendTotal));
   setTxt('cb-kpi-cas-cob', `Cobrado casilleros: ${_cbUsd(casCobUsd)}`);
 
-  // Antigüedad
   const tramos = [
     { label: '0 - 7 días', min: 0, max: 7, fac: 0, usd: 0, bs: 0 },
     { label: '8 - 15 días', min: 8, max: 15, fac: 0, usd: 0, bs: 0 },
@@ -728,7 +767,6 @@ function renderizarAnalisisCobranzaCb() {
     `).join('');
   }
 
-  // Por tipo de pago
   const mapaTipo = new Map();
   const sumarTipo = (tipo, usd, bs) => {
     const key = String(tipo || 'Otro').trim();
@@ -756,7 +794,6 @@ function renderizarAnalisisCobranzaCb() {
       `).join('');
   }
 
-  // Top clientes por saldo
   const mapaCli = new Map();
   for (const f of conSaldo) {
     const key = String(f.cliente_id || f.cliente_nombre || 'Cliente');
@@ -980,7 +1017,7 @@ async function guardarCobroFacturaCb() {
     return;
   }
 
-  await dbCliente
+  const { error: errFac } = await dbCliente
     .from('facturas')
     .update({
       monto_pagado_usd: nuevoPagadoUsd,
@@ -990,6 +1027,10 @@ async function guardarCobroFacturaCb() {
       estado_cobro: nuevoEstadoCobro
     })
     .eq('id', fac.id);
+
+  if (errFac) {
+    alert('El cobro se guardó, pero ocurrió un error actualizando el saldo en facturas: ' + errFac.message);
+  }
 
   cerrarModalPagoCb();
 
@@ -1158,7 +1199,7 @@ function renderizarModuloCasillerosCb() {
 
   const tbodyMov = document.getElementById('cb-tabla-mov-casilleros');
   if (tbodyMov) {
-    const movs = [..._cbMovCasilleros].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+    const movs = [..._cbMovCasilleros].sort((a, b) => new Date(b.fecha_registro || 0).getTime() - new Date(a.fecha_registro || 0).getTime());
     tbodyMov.innerHTML = movs.length === 0
       ? '<tr><td colspan="8" class="cb-mini">No hay movimientos de casilleros registrados.</td></tr>'
       : movs.map(m => {
@@ -1340,26 +1381,35 @@ async function anularPagoCb(pagoId, origen = 'factura') {
   if (fac) {
     const totalUsd = Math.max(0, _cbNum(fac.total_usd, 0));
     const totalBs = Math.max(0, _cbNum(fac.total_bs, 0));
-    const nuevoSaldoUsd = Math.min(totalUsd, Number((_cbSaldoUsdFactura(fac) + _cbNum(cobro.monto_usd, 0)).toFixed(4)));
-    const nuevoSaldoBs = Math.min(totalBs, Number((_cbSaldoBsFactura(fac) + _cbNum(cobro.monto_bs, 0)).toFixed(4)));
-    const nuevoPagadoUsd = Math.max(0, Number((totalUsd - nuevoSaldoUsd).toFixed(4)));
-    const nuevoPagadoBs = Math.max(0, Number((totalBs - nuevoSaldoBs).toFixed(4)));
+    const pagadoRestanteUsd = _cbCobros
+      .filter(c => String(c.factura_id) === String(fac.id) && String(c.id) !== String(cobro.id) && String(c.estado || 'activo').toLowerCase() !== 'anulado')
+      .reduce((acc, c) => acc + _cbNum(c.monto_usd, 0), 0);
+    const pagadoRestanteBs = _cbCobros
+      .filter(c => String(c.factura_id) === String(fac.id) && String(c.id) !== String(cobro.id) && String(c.estado || 'activo').toLowerCase() !== 'anulado')
+      .reduce((acc, c) => acc + _cbNum(c.monto_bs, 0), 0);
+
+    const nuevoSaldoUsd = Math.max(0, Number((totalUsd - pagadoRestanteUsd).toFixed(4)));
+    const nuevoSaldoBs = Math.max(0, Number((totalBs - pagadoRestanteBs).toFixed(4)));
     const nuevoEstado = nuevoSaldoUsd <= 0.009
       ? 'pagada'
       : nuevoSaldoUsd < totalUsd - 0.009
         ? 'parcial'
         : 'pendiente';
 
-    await dbCliente
+    const { error: errFac } = await dbCliente
       .from('facturas')
       .update({
-        monto_pagado_usd: nuevoPagadoUsd,
+        monto_pagado_usd: Number(pagadoRestanteUsd.toFixed(4)),
         saldo_pendiente_usd: nuevoSaldoUsd,
-        monto_pagado_bs: nuevoPagadoBs,
+        monto_pagado_bs: Number(pagadoRestanteBs.toFixed(4)),
         saldo_pendiente_bs: nuevoSaldoBs,
         estado_cobro: nuevoEstado
       })
       .eq('id', fac.id);
+
+    if (errFac) {
+      alert('El pago se anuló, pero hubo un error actualizando la factura: ' + errFac.message);
+    }
   }
 
   const msgEl = document.getElementById('cb-msg');
@@ -1445,11 +1495,18 @@ function cerrarReciboCb() {
 async function _leerTablaCb(tabla) {
   try {
     const dbCliente = _cbDb();
-    if (!dbCliente) return [];
+    if (!dbCliente) {
+      _cbErroresCarga.push(`Sin conexión a BD al leer ${tabla}`);
+      return [];
+    }
     const { data, error } = await dbCliente.from(tabla).select('*');
-    if (error) return [];
+    if (error) {
+      _cbErroresCarga.push(`${tabla}: ${error.message}`);
+      return [];
+    }
     return Array.isArray(data) ? data : [];
-  } catch (_) {
+  } catch (e) {
+    _cbErroresCarga.push(`${tabla}: ${e?.message || e}`);
     return [];
   }
 }
@@ -1463,6 +1520,8 @@ async function cargarCobranzas() {
     host.innerHTML = obtenerPlantillaCobranzas();
   }
 
+  _cbErroresCarga = [];
+
   const [facturas, cobros, movCas, clientes, productos] = await Promise.all([
     _leerTablaCb('facturas'),
     _leerTablaCb('cobros_facturas'),
@@ -1471,11 +1530,16 @@ async function cargarCobranzas() {
     _leerTablaCb('productos')
   ]);
 
-  _cbFacturas = [...facturas].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
-  _cbCobros = [...cobros].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
-  _cbMovCasilleros = [...movCas].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+  _cbFacturas = [...facturas].sort((a, b) => new Date(b.created_at || b.fecha_emision || 0).getTime() - new Date(a.created_at || a.fecha_emision || 0).getTime());
+  _cbCobros = [...cobros].sort((a, b) => new Date(b.fecha_pago || 0).getTime() - new Date(a.fecha_pago || 0).getTime());
+  _cbMovCasilleros = [...movCas].sort((a, b) => new Date(b.fecha_registro || 0).getTime() - new Date(a.fecha_registro || 0).getTime());
   _cbClientes = clientes;
   _cbProductos = productos;
+
+  const errEl = document.getElementById('cb-err');
+  if (errEl) {
+    errEl.textContent = _cbErroresCarga.length ? 'Aviso de lectura: ' + _cbErroresCarga.join(' | ') : '';
+  }
 
   const tasaRef = document.getElementById('cb-tasa-ref');
   if (tasaRef) tasaRef.textContent = _cbTasaActiva().toFixed(4);
@@ -1484,6 +1548,7 @@ async function cargarCobranzas() {
   renderizarCuentasPorCobrarCb();
   renderizarModuloCasillerosCb();
   renderizarHistorialPagosCb();
+  cambiarSubpestanaCobranzas(_cbSubpestana);
 }
 
 Object.assign(window, {
