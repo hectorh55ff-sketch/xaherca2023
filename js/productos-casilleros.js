@@ -472,79 +472,130 @@ async function cargarReporteCasillerosSql() {
         <th>Cliente</th>
         <th>Casillero</th>
         <th>Entregados</th>
-        <th>Devueltos</th>
-        <th>Saldo en Cliente</th>
+        <th>Devueltos / Pagados</th>
+        <th>Saldo Pendiente</th>
         <th>Monto Unit. Bs.</th>
-        <th>Valor Estimado Bs.</th>
+        <th>Por Cobrar Estimado Bs.</th>
       </tr>
     `;
 
-    let query = db
+    let queryMov = db
       .from('casilleros_movimientos_clientes')
       .select('*')
       .order('fecha_movimiento', { ascending: false })
       .order('id', { ascending: false });
 
-    if (fechaDesde) query = query.gte('fecha_movimiento', fechaDesde);
-    if (fechaHasta) query = query.lte('fecha_movimiento', fechaHasta);
-    if (filtroCasilleroId) query = query.eq('casillero_id', filtroCasilleroId);
+    let queryPagos = db
+      .from('casilleros_pagos_clientes')
+      .select('*')
+      .order('fecha_pago', { ascending: false })
+      .order('id', { ascending: false });
 
-    const { data, error } = await query;
-    if (error) {
-      tbody.innerHTML = `<tr><td colspan="7">Error al consultar casilleros en clientes: ${_escapar(error.message)}</td></tr>`;
+    if (fechaDesde) {
+      queryMov = queryMov.gte('fecha_movimiento', fechaDesde);
+      queryPagos = queryPagos.gte('fecha_pago', fechaDesde);
+    }
+    if (fechaHasta) {
+      queryMov = queryMov.lte('fecha_movimiento', fechaHasta);
+      queryPagos = queryPagos.lte('fecha_pago', fechaHasta);
+    }
+    if (filtroCasilleroId) {
+      queryMov = queryMov.eq('casillero_id', filtroCasilleroId);
+      queryPagos = queryPagos.eq('casillero_id', filtroCasilleroId);
+    }
+
+    const [{ data: movData, error: errMov }, { data: pagosData, error: errPagos }] = await Promise.all([
+      queryMov,
+      queryPagos
+    ]);
+
+    if (errMov) {
+      tbody.innerHTML = `<tr><td colspan="7">Error al consultar casilleros en clientes: ${_escapar(errMov.message)}</td></tr>`;
+      return;
+    }
+    if (errPagos) {
+      tbody.innerHTML = `<tr><td colspan="7">Error al consultar pagos de clientes para conciliar saldo: ${_escapar(errPagos.message)}</td></tr>`;
       return;
     }
 
-    let filas = (data || []).filter(r => !_esFacturaEliminadaCasillero(null, null, r));
+    let filasMov = (movData || []).filter(r => !_esFacturaEliminadaCasillero(null, null, r));
+    let filasPagos = (pagosData || []).filter(p => !_esFacturaEliminadaCasillero(null, null, p));
+
     if (filtroCliente) {
-      filas = filas.filter(r => String(r.cliente_nombre || '').toLowerCase().includes(filtroCliente));
+      filasMov = filasMov.filter(r => String(r.cliente_nombre || '').toLowerCase().includes(filtroCliente));
+      filasPagos = filasPagos.filter(p => String(p.cliente_nombre || '').toLowerCase().includes(filtroCliente));
     }
 
     const agrupado = new Map();
-    for (const r of filas) {
-      const cliente = r.cliente_nombre || 'Cliente sin nombre';
-      const casId = String(r.casillero_id);
+
+    const obtenerEntrada = (clienteRaw, casIdRaw, montoRef = 0) => {
+      const cliente = String(clienteRaw || 'Cliente sin nombre').trim() || 'Cliente sin nombre';
+      const casId = String(casIdRaw ?? '');
       const key = `${cliente.toLowerCase()}__${casId}`;
       const cas = mapaCas.get(casId);
-      const montoUnitBs = Number(r.monto_unitario_bs || (cas && cas.monto_bs) || 0);
-      const cant = Number(r.cantidad || 0);
-      const mov = String(r.tipo_movimiento || '').toLowerCase();
+      const montoUnitBs = Number(montoRef || (cas && cas.monto_bs) || 0);
 
       const actual = agrupado.get(key) || {
         cliente,
         casilleroNombre: cas ? `${cas.codigo || ''} — ${cas.nombre || ''}` : `Casillero #${casId}`,
         entregados: 0,
         devueltos: 0,
-        saldo: 0,
+        pagadosUnd: 0,
+        montoPagadoBs: 0,
         montoUnitBs
       };
 
-      if (mov === 'entrega') {
+      if (montoUnitBs > 0) actual.montoUnitBs = montoUnitBs;
+      return { key, actual };
+    };
+
+    for (const r of filasMov) {
+      const { key, actual } = obtenerEntrada(r.cliente_nombre, r.casillero_id, r.monto_unitario_bs);
+      const cant = Number(r.cantidad || 0);
+      const mov = String(r.tipo_movimiento || '').trim().toLowerCase();
+
+      if (['entrega', 'entregado', 'prestamo', 'préstamo', 'cargo'].includes(mov)) {
         actual.entregados += cant;
-        actual.saldo += cant;
-      } else if (mov === 'devolucion') {
+      } else if (['devolucion', 'devolución', 'devuelto', 'retorno'].includes(mov)) {
         actual.devueltos += cant;
-        actual.saldo -= cant;
       } else {
-        actual.saldo += cant;
+        actual.entregados += cant;
       }
 
-      if (montoUnitBs > 0) actual.montoUnitBs = montoUnitBs;
+      agrupado.set(key, actual);
+    }
+
+    for (const p of filasPagos) {
+      const { key, actual } = obtenerEntrada(p.cliente_nombre, p.casillero_id, 0);
+      actual.pagadosUnd += Number(p.cantidad_pagada || 0);
+      actual.montoPagadoBs += Number(p.monto_bs || 0);
       agrupado.set(key, actual);
     }
 
     const consolidado = Array.from(agrupado.values())
-      .filter(item => item.saldo !== 0 || item.entregados > 0 || item.devueltos > 0)
-      .sort((a, b) => b.saldo - a.saldo);
+      .map(item => {
+        const saldoPendienteUnd = Math.max(0, item.entregados - item.devueltos - item.pagadosUnd);
+        const valorBrutoBs = saldoPendienteUnd * item.montoUnitBs;
+        const porCobrarBs = Math.max(0, Number((valorBrutoBs - item.montoPagadoBs).toFixed(4)));
+        return {
+          ...item,
+          descargosTotales: item.devueltos + item.pagadosUnd,
+          saldoPendienteUnd,
+          porCobrarBs
+        };
+      })
+      .filter(item => item.saldoPendienteUnd > 0 || item.entregados > 0 || item.descargosTotales > 0)
+      .sort((a, b) => b.porCobrarBs - a.porCobrarBs || b.saldoPendienteUnd - a.saldoPendienteUnd);
 
-    const totalSaldoUnd = consolidado.reduce((acc, x) => acc + x.saldo, 0);
-    const totalValorBs = consolidado.reduce((acc, x) => acc + (x.saldo * x.montoUnitBs), 0);
-    const clientesUnicos = new Set(consolidado.map(x => x.cliente.toLowerCase())).size;
+    const totalPendienteUnd = consolidado.reduce((acc, x) => acc + x.saldoPendienteUnd, 0);
+    const totalPorCobrarBs = consolidado.reduce((acc, x) => acc + x.porCobrarBs, 0);
+    const totalCobradoBs = filasPagos.reduce((acc, p) => acc + Number(p.monto_bs || 0), 0);
+    const clientesConSaldo = new Set(consolidado.filter(x => x.saldoPendienteUnd > 0 || x.porCobrarBs > 0).map(x => x.cliente.toLowerCase())).size;
 
     _renderTarjetasResumenCasilleros([
-      { titulo: 'Clientes con Registro', valor: String(clientesUnicos), sub: `${consolidado.length} línea(s)` },
-      { titulo: 'Saldo Neto en Clientes', valor: `${totalSaldoUnd} und.`, sub: 'Entregas menos devoluciones' },
-      { titulo: 'Valor Estimado (Bs.)', valor: _formatearMontoBsCasillero(totalValorBs), sub: 'Según monto vigente en Bs.' }
+      { titulo: 'Clientes con Saldo', valor: String(clientesConSaldo), sub: `${consolidado.length} línea(s) evaluadas` },
+      { titulo: 'Pendiente por Cobrar (Und.)', valor: `${totalPendienteUnd} und.`, sub: 'Entregados − devueltos − pagados' },
+      { titulo: 'Por Cobrar Estimado (Bs.)', valor: _formatearMontoBsCasillero(totalPorCobrarBs), sub: `Cobrado en pagos: ${_formatearMontoBsCasillero(totalCobradoBs)}` }
     ]);
 
     if (consolidado.length === 0) {
@@ -552,17 +603,23 @@ async function cargarReporteCasillerosSql() {
       return;
     }
 
-    tbody.innerHTML = consolidado.map(item => `
-      <tr>
-        <td><strong>${_escapar(item.cliente)}</strong></td>
-        <td>${_escapar(item.casilleroNombre)}</td>
-        <td>${item.entregados} und.</td>
-        <td>${item.devueltos} und.</td>
-        <td><strong>${item.saldo} und.</strong></td>
-        <td>${_formatearMontoBsCasillero(item.montoUnitBs)}</td>
-        <td><strong>${_formatearMontoBsCasillero(item.saldo * item.montoUnitBs)}</strong></td>
-      </tr>
-    `).join('');
+    tbody.innerHTML = consolidado.map(item => {
+      const detalleDescargo = item.pagadosUnd > 0
+        ? `${item.devueltos} dev. + ${item.pagadosUnd} pag.`
+        : `${item.devueltos} und.`;
+
+      return `
+        <tr>
+          <td><strong>${_escapar(item.cliente)}</strong></td>
+          <td>${_escapar(item.casilleroNombre)}</td>
+          <td>${item.entregados} und.</td>
+          <td>${_escapar(detalleDescargo)}</td>
+          <td><strong>${item.saldoPendienteUnd} und.</strong></td>
+          <td>${_formatearMontoBsCasillero(item.montoUnitBs)}</td>
+          <td><strong>${_formatearMontoBsCasillero(item.porCobrarBs)}</strong></td>
+        </tr>
+      `;
+    }).join('');
     return;
   }
 
