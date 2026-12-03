@@ -117,6 +117,29 @@ function _fechaHoraPf(isoOrDate) {
   });
 }
 
+function _fechaLocalIsoPf(dateObj = new Date()) {
+  const d = dateObj instanceof Date ? dateObj : new Date(dateObj);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function _extraerFechaIsoFacturaPf(fac) {
+  const raw = fac?.fecha_emision || fac?.fecha_creacion || fac?.created_at || fac?.fecha;
+  if (!raw) return '';
+  if (typeof raw === 'string') {
+    const matchYmd = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (matchYmd && matchYmd[1]) {
+      if (!raw.includes('T') && !raw.includes(' ')) return matchYmd[1];
+    }
+  }
+  const f = new Date(raw);
+  if (Number.isNaN(f.getTime())) return '';
+  return _fechaLocalIsoPf(f);
+}
+
 function _obtenerTasaActivaPf() {
   if (typeof window.tasaActiva === 'number' && window.tasaActiva > 0) return window.tasaActiva;
   if (typeof window.tasaDia === 'number' && window.tasaDia > 0) return window.tasaDia;
@@ -432,6 +455,7 @@ function _badgeEstadoFacturaPf(estado) {
 }
 
 function obtenerPlantillaPedidosFacturacion() {
+  const hoyIso = _fechaLocalIsoPf(new Date());
   return `
     <style>
       .pf-shell { border:1px solid #e5e7eb; box-shadow:none; padding:16px 18px; margin-bottom:0; background:#ffffff; border-radius:10px; }
@@ -846,7 +870,7 @@ function obtenerPlantillaPedidosFacturacion() {
             <span id="pf-kpi-fac-cola" class="pf-kpi-val" style="color:#b45309;">0</span>
           </div>
           <div class="pf-kpi">
-            <span class="pf-kpi-lbl">Facturas Emitidas</span>
+            <span class="pf-kpi-lbl">Facturas Mostradas</span>
             <span id="pf-kpi-fac-emitidas" class="pf-kpi-val" style="color:#0369a1;">0</span>
           </div>
           <div class="pf-kpi">
@@ -881,9 +905,35 @@ function obtenerPlantillaPedidosFacturacion() {
           </table>
         </div>
 
-        <div style="font-weight:700; margin-bottom:6px; color:#0f172a; font-size:13px;">
-          Facturas Generadas en SQL
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+          <div style="font-weight:700; color:#0f172a; font-size:13px;">
+            Historial de Facturas Generadas en SQL <span id="pf-fac-rango-label" style="font-weight:500; color:#64748b; font-size:12px;">(Solo hoy: ${_escaparPf(hoyIso)})</span>
+          </div>
         </div>
+
+        <div class="pf-filtros">
+          <div style="flex:1 1 170px; min-width:135px;">
+            <label for="pf-filtro-fac-texto">Buscar N° Factura / Cliente</label>
+            <input id="pf-filtro-fac-texto" type="text" placeholder="Ej: FAC-0001, cliente..." oninput="renderizarTablaFacturasPf()" />
+          </div>
+          <div style="flex:0 0 150px; min-width:130px;">
+            <label for="pf-filtro-fac-desde">Desde</label>
+            <input id="pf-filtro-fac-desde" type="date" value="${_escaparPf(hoyIso)}" onchange="renderizarTablaFacturasPf()" />
+          </div>
+          <div style="flex:0 0 150px; min-width:130px;">
+            <label for="pf-filtro-fac-hasta">Hasta</label>
+            <input id="pf-filtro-fac-hasta" type="date" value="${_escaparPf(hoyIso)}" onchange="renderizarTablaFacturasPf()" />
+          </div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button type="button" class="btn-accion-admin btn-primary-admin pf-btn-sm" style="height:31px;" onclick="filtrarFacturasSoloHoyPf()">
+              Solo Hoy
+            </button>
+            <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" style="height:31px;" onclick="limpiarFiltrosFacturasPf()">
+              Todas
+            </button>
+          </div>
+        </div>
+
         <div style="overflow-x:auto;">
           <table class="pf-table">
             <thead>
@@ -975,6 +1025,11 @@ function cambiarSubpestanaPedidosFacturacion(sub) {
   if (visFac) visFac.style.display = _pfSubpestanaActiva === 'facturacion' ? 'block' : 'none';
 
   if (_pfSubpestanaActiva === 'facturacion') {
+    const inpDesde = document.getElementById('pf-filtro-fac-desde');
+    const inpHasta = document.getElementById('pf-filtro-fac-hasta');
+    const hoy = _fechaLocalIsoPf(new Date());
+    if (inpDesde && !inpDesde.dataset.tocada && !inpDesde.value) inpDesde.value = hoy;
+    if (inpHasta && !inpHasta.dataset.tocada && !inpHasta.value) inpHasta.value = hoy;
     renderizarColaFacturacionPf();
     renderizarTablaFacturasPf();
   } else {
@@ -1415,15 +1470,72 @@ function renderizarColaFacturacionPf() {
   }).join('');
 }
 
+function filtrarFacturasSoloHoyPf() {
+  const hoy = _fechaLocalIsoPf(new Date());
+  const inpDesde = document.getElementById('pf-filtro-fac-desde');
+  const inpHasta = document.getElementById('pf-filtro-fac-hasta');
+  if (inpDesde) inpDesde.value = hoy;
+  if (inpHasta) inpHasta.value = hoy;
+  renderizarTablaFacturasPf();
+}
+
+function limpiarFiltrosFacturasPf() {
+  const txt = document.getElementById('pf-filtro-fac-texto');
+  const inpDesde = document.getElementById('pf-filtro-fac-desde');
+  const inpHasta = document.getElementById('pf-filtro-fac-hasta');
+  if (txt) txt.value = '';
+  if (inpDesde) inpDesde.value = '';
+  if (inpHasta) inpHasta.value = '';
+  renderizarTablaFacturasPf();
+}
+
 function renderizarTablaFacturasPf() {
   const tbody = document.getElementById('pf-tabla-facturas');
   if (!tbody) return;
+
+  const hoy = _fechaLocalIsoPf(new Date());
+  const inpDesde = document.getElementById('pf-filtro-fac-desde');
+  const inpHasta = document.getElementById('pf-filtro-fac-hasta');
+
+  let desde = inpDesde ? inpDesde.value : hoy;
+  let hasta = inpHasta ? inpHasta.value : hoy;
+
+  if (!inpDesde && !inpHasta) {
+    desde = hoy;
+    hasta = hoy;
+  }
+
+  const q = (document.getElementById('pf-filtro-fac-texto')?.value || '').trim().toLowerCase();
+
+  const lblRango = document.getElementById('pf-fac-rango-label');
+  if (lblRango) {
+    if (desde && hasta && desde === hasta && desde === hoy) {
+      lblRango.textContent = `(Solo hoy: ${hoy})`;
+    } else if (desde || hasta) {
+      lblRango.textContent = `(Desde: ${desde || 'inicio'} · Hasta: ${hasta || 'hoy'})`;
+    } else {
+      lblRango.textContent = '(Todas las fechas)';
+    }
+  }
+
+  const filtradas = _pfFacturasCache.filter(fac => {
+    const fechaIso = _extraerFechaIsoFacturaPf(fac);
+    if (desde && (!fechaIso || fechaIso < desde)) return false;
+    if (hasta && (!fechaIso || fechaIso > hasta)) return false;
+
+    if (!q) return true;
+    const nroFac = String(fac.numero_factura || fac.id || '').toLowerCase();
+    const pedRef = String(fac.numero_pedido || fac.pedido_id || '').toLowerCase();
+    const cli = String(fac.cliente_nombre || '').toLowerCase();
+    const apr = String(fac.aprobado_por || fac.creado_por || '').toLowerCase();
+    return nroFac.includes(q) || pedRef.includes(q) || cli.includes(q) || apr.includes(q);
+  });
 
   let emitidasCnt = 0;
   let totalUsd = 0;
   let totalBs = 0;
 
-  for (const f of _pfFacturasCache) {
+  for (const f of filtradas) {
     const est = String(f.estado || 'emitida').toLowerCase();
     if (est !== 'anulada') {
       emitidasCnt++;
@@ -1439,12 +1551,12 @@ function renderizarTablaFacturasPf() {
   if (elUsd) elUsd.textContent = _usdPf(totalUsd);
   if (elBs) elBs.textContent = _bsPf(totalBs, 2);
 
-  if (_pfFacturasCache.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8">No hay facturas emitidas.</td></tr>';
+  if (filtradas.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8">No hay facturas para el rango de fecha seleccionado.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = _pfFacturasCache.map(fac => {
+  tbody.innerHTML = filtradas.map(fac => {
     const idJs = _escaparJsStrPf(fac.id);
     const nroFac = fac.numero_factura || `FAC-${fac.id}`;
     const fechaTxt = _fechaHoraPf(fac.fecha_emision || fac.fecha_creacion || fac.created_at);
@@ -1765,6 +1877,8 @@ Object.assign(window, {
   limpiarFiltrosPedidosPf,
   eliminarPedidoPf,
   renderizarColaFacturacionPf,
+  filtrarFacturasSoloHoyPf,
+  limpiarFiltrosFacturasPf,
   renderizarTablaFacturasPf,
   abrirModalEvaluarPedidoPf,
   cerrarModalEvaluarPedidoPf,
