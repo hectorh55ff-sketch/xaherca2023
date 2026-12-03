@@ -39,7 +39,10 @@ function _ccEsc(val) {
 
 function _ccJsStr(val) {
   if (typeof _escaparJsStrPf === 'function') return _escaparJsStrPf(val);
-  return String(val ?? '').replace(/\\/g, '\\\\').replace(/'/g, '&#39;').replace(/"/g, '&quot;');
+  return String(val ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, '&#39;')
+    .replace(/"/g, '&quot;');
 }
 
 function _ccUsd(val) {
@@ -68,6 +71,10 @@ function _ccFechaHora(iso) {
 function _ccUsuario() {
   if (typeof _usuarioActualPf === 'function') return _usuarioActualPf();
   return 'Administrador';
+}
+
+function _ccCodigoCons(cons) {
+  return String(cons?.codigo || cons?.codigo_consolidacion || `COL-${cons?.id || ''}`).trim();
 }
 
 function _ccItemsFactura(fac) {
@@ -205,7 +212,7 @@ function _ccCalcularResumenCarga(facturas) {
 function _ccSiguienteCodigoColidad() {
   let maxNum = 0;
   for (const c of _ccHistorialConsolidaciones) {
-    const cod = String(c?.codigo || '').toUpperCase();
+    const cod = String(c?.codigo || c?.codigo_consolidacion || '').toUpperCase();
     const m = cod.match(/COLIDAD[-_]?(\d+)/i);
     if (m && m[1]) {
       const n = parseInt(m[1], 10);
@@ -625,6 +632,7 @@ async function emitirConsolidacionCarga() {
 
   const payloadCons = {
     codigo,
+    codigo_consolidacion: codigo,
     fecha_creacion: ahoraIso,
     transporte,
     camion,
@@ -697,6 +705,7 @@ async function emitirConsolidacionCarga() {
 }
 
 function _renderHtmlDocumentoColidadCc(cons, facturasAsociadas) {
+  const codigo = _ccCodigoCons(cons);
   const resumenSku = Array.isArray(cons.resumen_sku) && cons.resumen_sku.length > 0
     ? cons.resumen_sku
     : _ccCalcularResumenCarga(facturasAsociadas).resumenSku;
@@ -713,7 +722,7 @@ function _renderHtmlDocumentoColidadCc(cons, facturasAsociadas) {
     <div class="cc-doc-head">
       <div>
         <div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase;">CONTROL DE DESPACHO Y CARGA</div>
-        <h3 style="margin:2px 0 0; font-size:21px; color:#0f172a;">Documento ${_ccEsc(cons.codigo)}</h3>
+        <h3 style="margin:2px 0 0; font-size:21px; color:#0f172a;">Documento ${_ccEsc(codigo)}</h3>
       </div>
       <div style="text-align:right; font-size:12px;">
         <div><strong>Fecha:</strong> ${_ccEsc(_ccFechaHora(cons.fecha_creacion))}</div>
@@ -763,7 +772,7 @@ function _renderHtmlDocumentoColidadCc(cons, facturasAsociadas) {
     </div>
 
     <div style="font-size:12.5px; font-weight:800; color:#0f172a; margin-bottom:6px;">
-      Facturas Incluidas en ${_ccEsc(cons.codigo)}
+      Facturas Incluidas en ${_ccEsc(codigo)}
     </div>
     <div class="cc-table-wrap">
       <table class="cc-table" style="min-width:460px;">
@@ -831,7 +840,8 @@ function cerrarDocumentoColidadCc() {
 async function anularConsolidacionCc(consolidacionId) {
   const cons = _ccHistorialConsolidaciones.find(c => String(c.id) === String(consolidacionId));
   if (!cons) return;
-  if (!confirm(`¿Anular la consolidación ${cons.codigo}? Las facturas volverán a aparecer como Sin transporte.`)) {
+  const codigo = _ccCodigoCons(cons);
+  if (!confirm(`¿Anular la consolidación ${codigo}? Las facturas volverán a aparecer como Sin transporte.`)) {
     return;
   }
 
@@ -866,6 +876,7 @@ function renderizarHistorialConsolidacionesCc() {
 
   tbody.innerHTML = _ccHistorialConsolidaciones.map(c => {
     const idJs = _ccJsStr(c.id);
+    const codigo = _ccCodigoCons(c);
     const est = String(c.estado || 'emitida').toLowerCase();
     const badge = est === 'anulada'
       ? '<span class="badge-estado-inactivo" style="font-size:10.5px; padding:2px 7px;">Anulada</span>'
@@ -873,7 +884,7 @@ function renderizarHistorialConsolidacionesCc() {
 
     return `
       <tr>
-        <td><strong>${_ccEsc(c.codigo)}</strong><span class="cc-mini">${_ccEsc(_ccFechaHora(c.fecha_creacion))}</span></td>
+        <td><strong>${_ccEsc(codigo)}</strong><span class="cc-mini">${_ccEsc(_ccFechaHora(c.fecha_creacion))}</span></td>
         <td><strong>${_ccEsc(c.transporte)}</strong><span class="cc-mini">${_ccEsc(c.camion)}</span></td>
         <td><strong>${_ccEsc(c.chofer)}</strong><span class="cc-mini">${_ccEsc(c.ruta)}</span></td>
         <td style="text-align:right;"><strong>${_ccNum(c.total_facturas, 0)} fac.</strong><span class="cc-mini">${_ccNum(c.total_clientes, 0)} cli.</span></td>
@@ -905,8 +916,8 @@ async function _leerTablaCc(tabla) {
 
 async function cargarConsolidacionCarga() {
   const host =
-    document.getElementById('contenedor-consolidacion-carga') ||
     document.getElementById('contenedor-consolidacion') ||
+    document.getElementById('contenedor-consolidacion-carga') ||
     document.getElementById('contenedor-despacho');
 
   if (host) {
