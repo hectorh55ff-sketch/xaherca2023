@@ -42,6 +42,414 @@ const ProductosModule = {
     return { vaciosAlmacen, enClientes, debidosProveedor, disponible };
   },
 
+  getCategoryPalette(catId) {
+    const palettes = [
+      { bg: "#f0f9ff", border: "#bae6fd", badgeBg: "#e0f2fe", badgeText: "#0369a1", accent: "#0284c7" },
+      { bg: "#f0fdf4", border: "#bbf7d0", badgeBg: "#dcfce7", badgeText: "#15803d", accent: "#16a34a" },
+      { bg: "#fefce8", border: "#fef08a", badgeBg: "#fef9c3", badgeText: "#a16207", accent: "#ca8a04" },
+      { bg: "#fdf4ff", border: "#f5d0fe", badgeBg: "#fae8ff", badgeText: "#86198f", accent: "#c026d3" },
+      { bg: "#fff7ed", border: "#fed7aa", badgeBg: "#ffedd5", badgeText: "#c2410c", accent: "#ea580c" },
+      { bg: "#eef2ff", border: "#c7d2fe", badgeBg: "#e0e7ff", badgeText: "#3730a3", accent: "#4f46e5" },
+      { bg: "#f0fdfa", border: "#99f6e4", badgeBg: "#ccfbf1", badgeText: "#0f766e", accent: "#0d9488" },
+      { bg: "#fff1f2", border: "#fecdd3", badgeBg: "#ffe4e6", badgeText: "#be123c", accent: "#e11d48" }
+    ];
+    if (!catId) {
+      return { bg: "#f8fafc", border: "#e2e8f0", badgeBg: "#f1f5f9", badgeText: "#475569", accent: "#64748b" };
+    }
+    const idx = Math.abs(Number(catId) || 0) % palettes.length;
+    return palettes[idx];
+  },
+
+  getEmpresaInfo() {
+    const emp = AppState.empresa || AppState.configEmpresa || AppState.config || {};
+    return {
+      nombre: emp.nombre || emp.razon_social || "Distribuidora Comercial",
+      rif: emp.rif || emp.rif_cedula || "",
+      telefono: emp.telefono || emp.telefonos || "",
+      direccion: emp.direccion || "",
+      logo: emp.logo_url || emp.imagen_url || ""
+    };
+  },
+
+  formatPriceByCurrency(usdVal, moneda, tasa) {
+    const usd = Number(usdVal || 0);
+    const bs = usd * Number(tasa || AppState.tasaActual || 1);
+    if (moneda === "USD") return `<div><strong>${fmtUSD(usd)}</strong></div>`;
+    if (moneda === "BS") return `<div><strong>${fmtBs(bs)}</strong></div>`;
+    return `
+      <div><strong>${fmtUSD(usd)}</strong></div>
+      <div style="font-size:0.76rem; color:#475569;">${fmtBs(bs)}</div>
+    `;
+  },
+
+  openPrintPriceListModal() {
+    openModal("Imprimir Lista de Precios", `
+      <form id="form-print-pricelist">
+        <div class="grid-3">
+          <div class="form-group">
+            <label>Tipo de Cliente</label>
+            <select id="lp-tipo-cli">
+              <option value="todos">Todos los niveles (Norm / May / Dist)</option>
+              <option value="normal">Cliente Normal</option>
+              <option value="mayorista">Cliente Mayorista</option>
+              <option value="distribuidor">Cliente Distribuidor</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Categoría</label>
+            <select id="lp-cat">
+              <option value="">Todas las categorías</option>
+              ${AppState.categorias.map(c => `<option value="${c.id}">${escapeHtml(c.nombre)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Moneda</label>
+            <select id="lp-moneda">
+              <option value="AMBAS">Ambas ($ y Bs.)</option>
+              <option value="USD">Solo Dólares ($)</option>
+              <option value="BS">Solo Bolívares (Bs.)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="checkbox-inline">
+            <input type="checkbox" id="lp-solo-activos" checked />
+            Mostrar solo SKUs activos (ON)
+          </label>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:10px;">
+          <button type="submit" class="btn btn-primary">Generar y Abrir Vista de Impresión</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById("form-print-pricelist").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const opts = {
+        tipoCliente: document.getElementById("lp-tipo-cli").value,
+        categoriaId: document.getElementById("lp-cat").value,
+        moneda: document.getElementById("lp-moneda").value,
+        soloActivos: document.getElementById("lp-solo-activos").checked
+      };
+      closeModal();
+      this.printPriceList(opts);
+    });
+  },
+
+  printPriceList(opts) {
+    const tasa = Number(AppState.tasaActual || 1);
+    const emp = this.getEmpresaInfo();
+    const casMap = Object.fromEntries(AppState.tiposCasillero.map(t => [t.id, t.nombre]));
+
+    const productosFiltrados = AppState.productos.filter(p => {
+      if (opts.soloActivos && !p.activo) return false;
+      if (opts.categoriaId && String(p.categoria_id) !== String(opts.categoriaId)) return false;
+      return true;
+    });
+
+    const grupos = [];
+    const categoriasBase = opts.categoriaId
+      ? AppState.categorias.filter(c => String(c.id) === String(opts.categoriaId))
+      : [...AppState.categorias];
+
+    categoriasBase.forEach(cat => {
+      const items = productosFiltrados.filter(p => String(p.categoria_id) === String(cat.id));
+      if (items.length) grupos.push({ id: cat.id, nombre: cat.nombre, items });
+    });
+
+    const sinCatItems = productosFiltrados.filter(p => !p.categoria_id);
+    if (!opts.categoriaId && sinCatItems.length) {
+      grupos.push({ id: null, nombre: "Sin Categoría", items: sinCatItems });
+    }
+
+    const clienteLabelMap = {
+      todos: "Todos los Niveles de Precio",
+      normal: "Cliente Normal",
+      mayorista: "Cliente Mayorista",
+      distribuidor: "Cliente Distribuidor"
+    };
+
+    const placeholderImg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Crect width='44' height='44' rx='6' fill='%23f1f5f9'/%3E%3Ctext x='50%25' y='55%25' font-size='10' font-family='sans-serif' text-anchor='middle' fill='%2364748b'%3ESKU%3C/text%3E%3C/svg%3E";
+
+    const priceHeaders = opts.tipoCliente === "todos"
+      ? `<th>Normal</th><th>Mayorista</th><th>Distribuidor</th>`
+      : `<th>Precio ${escapeHtml(clienteLabelMap[opts.tipoCliente] || "")}</th>`;
+
+    const sectionsHtml = grupos.length
+      ? grupos.map(g => {
+          const pal = this.getCategoryPalette(g.id);
+          const rowsHtml = g.items.map(p => {
+            const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+            const imgSrc = escapeHtml(p.imagen_url || placeholderImg);
+            const casText = p.lleva_casillero
+              ? `<span class="cas-pill">${escapeHtml(casMap[p.tipo_casillero_id] || "Retornable")}</span>`
+              : `<span class="muted">—</span>`;
+
+            const priceCells = opts.tipoCliente === "todos"
+              ? `
+                <td class="num">${this.formatPriceByCurrency(p.precio_normal_usd, opts.moneda, tasa)}</td>
+                <td class="num">${this.formatPriceByCurrency(p.precio_mayorista_usd, opts.moneda, tasa)}</td>
+                <td class="num">${this.formatPriceByCurrency(p.precio_distribuidor_usd, opts.moneda, tasa)}</td>
+              `
+              : (() => {
+                  const val =
+                    opts.tipoCliente === "mayorista"
+                      ? p.precio_mayorista_usd
+                      : opts.tipoCliente === "distribuidor"
+                      ? p.precio_distribuidor_usd
+                      : p.precio_normal_usd;
+                  return `<td class="num">${this.formatPriceByCurrency(val, opts.moneda, tasa)}</td>`;
+                })();
+
+            return `
+              <tr>
+                <td class="img-col"><img src="${imgSrc}" alt="${escapeHtml(p.sku)}" class="thumb" /></td>
+                <td>
+                  <div class="sku-code">${escapeHtml(p.sku)}</div>
+                  <div class="sku-name">${escapeHtml(p.nombre)}</div>
+                </td>
+                <td>
+                  <div>${escapeHtml(p.presentacion)}</div>
+                  <div class="sub-info">${upe} und/emp.</div>
+                </td>
+                <td>${casText}</td>
+                ${priceCells}
+              </tr>
+            `;
+          }).join("");
+
+          return `
+            <section class="cat-block" style="background:${pal.bg}; border-color:${pal.border};">
+              <div class="cat-header" style="border-bottom-color:${pal.border};">
+                <span class="cat-dot" style="background:${pal.accent};"></span>
+                <h2 class="cat-title" style="color:${pal.badgeText};">${escapeHtml(g.nombre)}</h2>
+                <span class="cat-count" style="background:${pal.badgeBg}; color:${pal.badgeText};">${g.items.length} SKU</span>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:54px;">Foto</th>
+                    <th>SKU / Producto</th>
+                    <th>Presentación</th>
+                    <th>Envase</th>
+                    ${priceHeaders}
+                  </tr>
+                </thead>
+                <tbody>
+                  ${rowsHtml}
+                </tbody>
+              </table>
+            </section>
+          `;
+        }).join("")
+      : `<div class="empty-state">No hay productos que coincidan con los filtros seleccionados.</div>`;
+
+    const printWindow = window.open("", "_blank", "width=980,height=760");
+    if (!printWindow) {
+      return showToast("Permite las ventanas emergentes para imprimir la lista de precios", "error");
+    }
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html lang="es">
+      <head>
+        <meta charset="UTF-8" />
+        <title>Lista de Precios — ${escapeHtml(emp.nombre)}</title>
+        <style>
+          * { box-sizing: border-box; margin: 0; padding: 0; }
+          body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f8fafc;
+            color: #1e293b;
+            padding: 24px;
+            line-height: 1.4;
+          }
+          .sheet {
+            max-width: 1020px;
+            margin: 0 auto;
+            background: #ffffff;
+            border-radius: 14px;
+            padding: 28px;
+            box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+            border: 1px solid #e2e8f0;
+          }
+          .doc-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 20px;
+            padding-bottom: 18px;
+            border-bottom: 2px solid #e2e8f0;
+            margin-bottom: 22px;
+            flex-wrap: wrap;
+          }
+          .brand-box {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+          }
+          .brand-logo {
+            width: 62px;
+            height: 62px;
+            object-fit: contain;
+            border-radius: 10px;
+            border: 1px solid #e2e8f0;
+            background: #f8fafc;
+            padding: 4px;
+          }
+          .brand-logo-fallback {
+            width: 62px;
+            height: 62px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #e0f2fe, #dcfce7);
+            color: #0f172a;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 1.15rem;
+            border: 1px solid #cbd5e1;
+          }
+          .brand-name { font-size: 1.3rem; font-weight: 700; color: #0f172a; }
+          .brand-meta { font-size: 0.82rem; color: #64748b; margin-top: 2px; }
+          .list-meta { text-align: right; font-size: 0.83rem; color: #475569; }
+          .list-title { font-size: 1.05rem; font-weight: 700; color: #0f172a; margin-bottom: 4px; }
+          .cat-block {
+            border: 1px solid;
+            border-radius: 12px;
+            padding: 14px 16px;
+            margin-bottom: 18px;
+            break-inside: avoid;
+          }
+          .cat-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding-bottom: 8px;
+            margin-bottom: 10px;
+            border-bottom: 1px solid;
+          }
+          .cat-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+          .cat-title { font-size: 1rem; font-weight: 700; }
+          .cat-count {
+            margin-left: auto;
+            font-size: 0.74rem;
+            font-weight: 600;
+            padding: 2px 9px;
+            border-radius: 999px;
+          }
+          table { width: 100%; border-collapse: collapse; background: #ffffff; border-radius: 8px; overflow: hidden; }
+          th {
+            text-align: left;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            color: #64748b;
+            background: #f8fafc;
+            padding: 8px 10px;
+            border-bottom: 1px solid #e2e8f0;
+          }
+          td {
+            padding: 8px 10px;
+            border-bottom: 1px solid #f1f5f9;
+            vertical-align: middle;
+            font-size: 0.86rem;
+          }
+          tr:last-child td { border-bottom: none; }
+          .thumb {
+            width: 40px;
+            height: 40px;
+            object-fit: cover;
+            border-radius: 7px;
+            border: 1px solid #e2e8f0;
+            display: block;
+          }
+          .sku-code { font-size: 0.75rem; font-weight: 700; color: #64748b; }
+          .sku-name { font-weight: 600; color: #0f172a; }
+          .sub-info { font-size: 0.75rem; color: #64748b; }
+          .cas-pill {
+            display: inline-block;
+            font-size: 0.72rem;
+            padding: 2px 7px;
+            border-radius: 6px;
+            background: #fef3c7;
+            color: #92400e;
+            font-weight: 600;
+          }
+          .num { text-align: right; white-space: nowrap; }
+          th.num { text-align: right; }
+          .muted { color: #94a3b8; }
+          .empty-state { text-align: center; padding: 36px; color: #64748b; }
+          .doc-footer {
+            margin-top: 16px;
+            padding-top: 12px;
+            border-top: 1px solid #e2e8f0;
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.78rem;
+            color: #64748b;
+          }
+          .no-print { margin-bottom: 16px; display: flex; justify-content: flex-end; }
+          .btn-print {
+            background: #0f172a;
+            color: #fff;
+            border: none;
+            padding: 9px 16px;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+          }
+          @media print {
+            body { background: #fff; padding: 0; }
+            .sheet { box-shadow: none; border: none; padding: 10px; max-width: 100%; }
+            .no-print { display: none !important; }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="sheet">
+          <div class="no-print">
+            <button class="btn-print" onclick="window.print()">🖨️ Imprimir / Guardar PDF</button>
+          </div>
+          <header class="doc-header">
+            <div class="brand-box">
+              ${emp.logo
+                ? `<img src="${escapeHtml(emp.logo)}" alt="Logo" class="brand-logo" />`
+                : `<div class="brand-logo-fallback">${escapeHtml((emp.nombre || "DC").slice(0, 2).toUpperCase())}</div>`}
+              <div>
+                <div class="brand-name">${escapeHtml(emp.nombre)}</div>
+                <div class="brand-meta">
+                  ${emp.rif ? `RIF: <strong>${escapeHtml(emp.rif)}</strong>` : ""}
+                  ${emp.telefono ? ` • Tel: ${escapeHtml(emp.telefono)}` : ""}
+                </div>
+                ${emp.direccion ? `<div class="brand-meta">${escapeHtml(emp.direccion)}</div>` : ""}
+              </div>
+            </div>
+            <div class="list-meta">
+              <div class="list-title">Lista de Precios</div>
+              <div>Segmento: <strong>${escapeHtml(clienteLabelMap[opts.tipoCliente] || opts.tipoCliente)}</strong></div>
+              <div>Fecha: ${fmtFecha(new Date().toISOString().slice(0, 10))} • Tasa: ${fmtTasa(tasa)}</div>
+            </div>
+          </header>
+
+          ${sectionsHtml}
+
+          <footer class="doc-footer">
+            <span>Precios sujetos a cambio sin previo aviso • Tasa de referencia: ${fmtTasa(tasa)}</span>
+            <span>${escapeHtml(emp.nombre)}</span>
+          </footer>
+        </div>
+        <script>
+          window.addEventListener("load", () => {
+            setTimeout(() => { window.print(); }, 250);
+          });
+        </script>
+      </body>
+      </html>
+    `);
+    printWindow.document.close();
+  },
+
   render(container) {
     container.innerHTML = `
       <div class="subtabs">
@@ -211,6 +619,7 @@ const ProductosModule = {
       <div class="card">
         <div class="card-header">
           <h3>Historial y Catálogo de Productos</h3>
+          <button type="button" class="btn btn-accent btn-sm" id="btn-print-pricelist">🖨️ Imprimir Lista de Precios</button>
         </div>
         <div class="grid-4" style="margin-bottom:14px;">
           <div class="form-group">
@@ -313,6 +722,10 @@ const ProductosModule = {
   },
 
   bindCatalogoEvents(catMap, casMap) {
+    document.getElementById("btn-print-pricelist").addEventListener("click", () => {
+      this.openPrintPriceListModal();
+    });
+
     const filterFn = () => {
       const q = document.getElementById("flt-prod-q").value.trim().toLowerCase();
       const cat = document.getElementById("flt-prod-cat").value;
