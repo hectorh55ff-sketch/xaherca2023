@@ -407,12 +407,6 @@ const PedidosModule = {
             id="btn-ped-nuevo-cliente"
             style="background:#0284c7; color:#ffffff; border:none; padding:7px 14px; border-radius:6px; font-size:0.82rem; font-weight:600; cursor:pointer;"
           >+ Agregar Nuevo Cliente</button>
-
-          <button
-            type="button"
-            id="btn-ped-ir-facturacion"
-            style="background:#b45309; color:#ffffff; border:none; padding:7px 14px; border-radius:6px; font-size:0.82rem; font-weight:600; cursor:pointer;"
-          >Ir a Facturación</button>
         </div>
 
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:0.8rem;">
@@ -643,17 +637,6 @@ const PedidosModule = {
 
     document.getElementById("btn-ped-nuevo-cliente")?.addEventListener("click", () => {
       this.openNuevoClienteModal();
-    });
-
-    document.getElementById("btn-ped-ir-facturacion")?.addEventListener("click", () => {
-      if (typeof FacturacionModule !== "undefined" && FacturacionModule.render) {
-        const main = document.getElementById("main-view") || document.getElementById("app-view") || document.querySelector("main");
-        if (main) FacturacionModule.render(main);
-      } else if (typeof App !== "undefined" && typeof App.navigate === "function") {
-        App.navigate("facturacion");
-      } else {
-        showToast("Abre la pestaña Facturación en el menú lateral", "info");
-      }
     });
 
     currSel?.addEventListener("change", () => {
@@ -934,8 +917,7 @@ const PedidosModule = {
         total_usd: totalUsd,
         estado: "PENDIENTE",
         tasa_cambio: tasa,
-        observacion: obs || null,
-        creado_por: AppState.user?.nombre || ""
+        observacion: obs || null
       }])
       .select()
       .single();
