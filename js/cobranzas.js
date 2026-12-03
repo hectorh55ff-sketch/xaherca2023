@@ -1993,12 +1993,3 @@ Object.assign(window, {
   cargarCobranzas,
   cargarModuloCobranzas: cargarCobranzas
 });
-```[cite: 12]
-
-### Cómo probarlo y verificar la sincronización
-1. Reemplaza `js/cobranzas.js` con este código y recarga la página con **`Ctrl + F5`**[cite: 12].
-2. Entra a **Cobranzas** → pestaña **3. Pagos de Casilleros** (o **2. Cuentas por Cobrar** → **Cobrar** activando *"Este cobro también abona / paga casilleros del cliente"*)[cite: 12].
-3. Registra un cobro de casilleros y luego ejecuta en Supabase:
-   ```sql
-   select * from public.v_casilleros_cuentas_por_cobrar_clientes;
-   select * from public.casilleros_pagos_clientes;
