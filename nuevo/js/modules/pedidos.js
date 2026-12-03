@@ -845,9 +845,14 @@ const PedidosModule = {
     return match ? match[1] : null;
   },
 
+  extractNotNullColumn(errMessage = "") {
+    const match = String(errMessage).match(/null value in column "([^"]+)"/i);
+    return match ? match[1] : null;
+  },
+
   async writePedidoRow(rowObj, editId = null) {
     const payload = { ...rowObj };
-    for (let attempt = 0; attempt < 8; attempt++) {
+    for (let attempt = 0; attempt < 12; attempt++) {
       const query = editId
         ? supabaseClient.from("pedidos").update(payload).eq("id", editId).select().single()
         : supabaseClient.from("pedidos").insert([payload]).select().single();
@@ -860,6 +865,19 @@ const PedidosModule = {
         delete payload[missingCol];
         continue;
       }
+
+      const notNullCol = this.extractNotNullColumn(error.message);
+      if (notNullCol && payload[notNullCol] == null) {
+        if (notNullCol.includes("fecha")) {
+          payload[notNullCol] = new Date().toISOString().slice(0, 10);
+        } else if (notNullCol.includes("total") || notNullCol.includes("tasa") || notNullCol.includes("saldo") || notNullCol.includes("id")) {
+          payload[notNullCol] = 0;
+        } else {
+          payload[notNullCol] = AppState.user?.nombre || AppState.user?.email || "Vendedor";
+        }
+        continue;
+      }
+
       return { data: null, error };
     }
     return { data: null, error: { message: "No se pudo guardar el pedido por incompatibilidad de columnas." } };
@@ -869,7 +887,7 @@ const PedidosModule = {
     if (!rowsList.length) return;
     let payloadRows = rowsList.map(r => ({ ...r }));
 
-    for (let attempt = 0; attempt < 8; attempt++) {
+    for (let attempt = 0; attempt < 10; attempt++) {
       const { error } = await supabaseClient.from("pedidos_detalle").insert(payloadRows);
       if (!error) return;
 
@@ -882,6 +900,16 @@ const PedidosModule = {
         });
         continue;
       }
+
+      const notNullCol = this.extractNotNullColumn(error.message);
+      if (notNullCol) {
+        payloadRows = payloadRows.map(r => ({
+          ...r,
+          [notNullCol]: r[notNullCol] ?? 0
+        }));
+        continue;
+      }
+
       return;
     }
   },
@@ -903,6 +931,7 @@ const PedidosModule = {
     const obs = (document.getElementById("ped-obs")?.value || "").trim();
     const numManual = (document.getElementById("ped-num")?.value || "").trim();
     const tasa = Number(AppState.tasaActual || 1);
+    const vendedorNombre = AppState.user?.nombre || AppState.user?.full_name || AppState.user?.email || "Vendedor";
 
     if (!cliId) {
       return showToast("Selecciona un cliente para el pedido", "error");
@@ -928,7 +957,8 @@ const PedidosModule = {
       total_usd: totalUsd,
       tasa_cambio: tasa,
       observacion: obs || null,
-      notas: obs || null
+      notas: obs || null,
+      vendedor_nombre: vendedorNombre
     };
 
     if (!isEdit) {
