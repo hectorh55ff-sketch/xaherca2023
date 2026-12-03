@@ -10,6 +10,7 @@ let _pfFacturasCache = [];
 
 let _pfClienteActual = null;
 let _pfProductoSeleccionado = null;
+let _pfModoVentaSeleccionado = 'bulto'; // 'bulto' | 'unidad'
 let _pfCategoriaFiltro = 'Todo';
 let _pfItemsPedido = [];
 
@@ -178,7 +179,36 @@ function _etiquetaEscalaPf(tipo) {
   return 'Normal';
 }
 
-function _precioProductoPorEscalaPf(prod, tipoCliente) {
+function _unidadesPorEmpaqueProductoPf(prod) {
+  if (!prod || typeof prod !== 'object') return 1;
+  const campos = [
+    'unidades_por_empaque',
+    'unidades_por_caja',
+    'unidades_empaque',
+    'unidades_bulto',
+    'unidades_por_bulto',
+    'factor_empaque',
+    'cantidad_por_empaque',
+    'cant_por_bulto',
+    'unidades_fardo',
+    'piezas_por_caja'
+  ];
+  for (const c of campos) {
+    const val = prod[c];
+    if (val !== undefined && val !== null && val !== '' && !Number.isNaN(Number(val))) {
+      const n = Math.round(Number(val));
+      if (n > 1) return n;
+    }
+  }
+  return 1;
+}
+
+function _presentacionProductoPf(prod) {
+  const raw = String(prod?.presentacion || prod?.empaque || prod?.tipo_empaque || '').trim();
+  return raw || 'Bulto / Fardo';
+}
+
+function _precioBultoPorEscalaPf(prod, tipoCliente) {
   const tipo = String(tipoCliente || 'normal').trim().toLowerCase();
   const base = Number(
     prod?.precio_venta_normal ??
@@ -191,13 +221,27 @@ function _precioProductoPorEscalaPf(prod, tipoCliente) {
 
   if (tipo === 'distribuidor') {
     const pDist = Number(prod?.precio_venta_distribuidora ?? prod?.precio_distribuidor_usd ?? prod?.precio_dist_usd ?? 0);
-    return pDist > 0 ? pDist : base;
+    if (pDist > 0) return pDist;
   }
   if (tipo === 'mayorista') {
     const pMay = Number(prod?.precio_venta_mayorista ?? prod?.precio_mayorista_usd ?? prod?.precio_may_usd ?? 0);
-    return pMay > 0 ? pMay : base;
+    if (pMay > 0) return pMay;
   }
-  return base;
+  if (base > 0) return base;
+
+  const costo = Number(prod?.precio_compra ?? prod?.costo_usd ?? prod?.costo ?? 0);
+  return costo > 0 ? costo : 0;
+}
+
+function _precioPorModoVentaPf(prod, tipoCliente, modoVenta) {
+  const precioBulto = _precioBultoPorEscalaPf(prod, tipoCliente);
+  const factor = _unidadesPorEmpaqueProductoPf(prod);
+  const modo = modoVenta === 'unidad' ? 'unidad' : 'bulto';
+
+  if (modo === 'unidad' && factor > 1) {
+    return Number((precioBulto / factor).toFixed(4));
+  }
+  return Number(precioBulto.toFixed(4));
 }
 
 function _nombreProductoPf(prod) {
@@ -365,9 +409,21 @@ function _casillerosPorUnidadDeObjetoPf(obj) {
   return 0;
 }
 
-function _calcularCasillerosItemPf(it) {
+function _unidadesRealesItemPf(it) {
   const cant = Math.max(0, Number(it?.cantidad || 0));
   if (cant <= 0) return 0;
+  if (it?.unidades_totales !== undefined && it?.unidades_totales !== null && !Number.isNaN(Number(it.unidades_totales))) {
+    return Math.max(0, Number(it.unidades_totales));
+  }
+  const modo = it?.modo_venta === 'unidad' ? 'unidad' : 'bulto';
+  const prod = (_pfCatalogoProductos || []).find(p => String(p.id) === String(it?.producto_id));
+  const factor = Math.max(1, Number(it?.unidades_por_empaque || _unidadesPorEmpaqueProductoPf(prod) || 1));
+  return modo === 'bulto' ? cant * factor : cant;
+}
+
+function _calcularCasillerosItemPf(it) {
+  const unidades = _unidadesRealesItemPf(it);
+  if (unidades <= 0) return 0;
 
   const prod = (_pfCatalogoProductos || []).find(p => String(p.id) === String(it?.producto_id));
 
@@ -382,12 +438,12 @@ function _calcularCasillerosItemPf(it) {
 
   const factorItem = _casillerosPorUnidadDeObjetoPf(it);
   if (factorItem > 0) {
-    return Math.max(0, Math.round(cant * factorItem));
+    return Math.max(0, Math.round(unidades * factorItem));
   }
 
   const factorProd = _casillerosPorUnidadDeObjetoPf(prod);
   if (factorProd > 0) {
-    return Math.max(0, Math.round(cant * factorProd));
+    return Math.max(0, Math.round(unidades * factorProd));
   }
 
   return 0;
@@ -648,6 +704,27 @@ function obtenerPlantillaPedidosFacturacion() {
         border-radius:10px;
         padding:12px;
         margin-bottom:10px;
+      }
+      .pf-modo-group {
+        display:inline-flex;
+        border:1px solid #cbd5e1;
+        border-radius:8px;
+        overflow:hidden;
+        background:#ffffff;
+      }
+      .pf-modo-btn {
+        appearance:none;
+        border:none;
+        background:#ffffff;
+        color:#334155;
+        font-size:11.5px;
+        font-weight:700;
+        padding:5px 10px;
+        cursor:pointer;
+      }
+      .pf-modo-btn.activo {
+        background:#2563eb;
+        color:#ffffff;
       }
       .pf-total-panel {
         background:#f8fafc;
@@ -1007,6 +1084,7 @@ function obtenerPlantillaPedidosFacturacion() {
               <tr>
                 <th>SKU / Producto</th>
                 <th style="text-align:right;">Cant.</th>
+                <th style="text-align:right;">Und. Reales</th>
                 <th style="text-align:right;">Precio USD</th>
                 <th style="text-align:right;">Subtotal USD</th>
                 <th style="text-align:right;">Casilleros</th>
@@ -1087,6 +1165,7 @@ function seleccionarClientePosPf() {
   _pfClienteActual = _pfCatalogoClientes.find(c => String(c.id) === String(idVal)) || null;
   renderizarResumenClientePosPf();
   renderizarCatalogoProductosPosPf();
+  renderizarCajaSeleccionadoPosPf();
   renderizarItemsPedidoPosPf();
 }
 
@@ -1165,18 +1244,19 @@ function renderizarCatalogoProductosPosPf() {
 
   const pintarTarjeta = (p) => {
     const sel = _pfProductoSeleccionado && String(_pfProductoSeleccionado.id) === String(p.id);
-    const precio = _precioProductoPorEscalaPf(p, tipoCli);
+    const precio = _precioBultoPorEscalaPf(p, tipoCli);
     const stock = _stockProductoPf(p);
+    const factor = _unidadesPorEmpaqueProductoPf(p);
     const idJs = _escaparJsStrPf(p.id);
     return `
       <div class="pf-prod-card ${sel ? 'seleccionado' : ''}" onclick="seleccionarProductoPosPf('${idJs}')">
         <div class="pf-prod-meta">
           <span>${_escaparPf(_skuProductoPf(p))}</span>
-          <span>Stock: ${stock}</span>
+          <span>Stock: ${stock}${factor > 1 ? ` (${factor}/bto)` : ''}</span>
         </div>
         <div class="pf-prod-banner">${_escaparPf(_siglaProductoPf(p))}</div>
         <div class="pf-prod-nombre">${_escaparPf(_nombreProductoPf(p))}</div>
-        <div class="pf-prod-precio">${_usdPf(precio)}</div>
+        <div class="pf-prod-precio">${_usdPf(precio)}${factor > 1 ? ' / bto' : ''}</div>
       </div>
     `;
   };
@@ -1189,7 +1269,18 @@ function seleccionarProductoPosPf(productoId) {
   const prod = _pfCatalogoProductos.find(p => String(p.id) === String(productoId));
   if (!prod) return;
   _pfProductoSeleccionado = prod;
+  const factor = _unidadesPorEmpaqueProductoPf(prod);
+  if (factor <= 1) {
+    _pfModoVentaSeleccionado = 'unidad';
+  }
   renderizarCatalogoProductosPosPf();
+  renderizarCajaSeleccionadoPosPf();
+}
+
+function cambiarModoVentaSeleccionadoPf(modo) {
+  if (!_pfProductoSeleccionado) return;
+  const factor = _unidadesPorEmpaqueProductoPf(_pfProductoSeleccionado);
+  _pfModoVentaSeleccionado = (modo === 'unidad' && factor > 1) ? 'unidad' : 'bulto';
   renderizarCajaSeleccionadoPosPf();
 }
 
@@ -1205,17 +1296,41 @@ function renderizarCajaSeleccionadoPosPf() {
   }
 
   const tipoCli = _pfClienteActual?.tipo_cliente || _pfClienteActual?.lista_precio || 'normal';
-  const precio = _precioProductoPorEscalaPf(_pfProductoSeleccionado, tipoCli);
+  const factor = _unidadesPorEmpaqueProductoPf(_pfProductoSeleccionado);
+  const pres = _presentacionProductoPf(_pfProductoSeleccionado);
+  const modo = factor > 1 ? (_pfModoVentaSeleccionado === 'unidad' ? 'unidad' : 'bulto') : 'unidad';
+  const precio = _precioPorModoVentaPf(_pfProductoSeleccionado, tipoCli, modo);
+  const precioBulto = _precioBultoPorEscalaPf(_pfProductoSeleccionado, tipoCli);
   const stock = _stockProductoPf(_pfProductoSeleccionado);
+  const bultosAprox = factor > 1 ? (stock / factor).toFixed(1) : stock;
+
+  const selectorModoHtml = factor > 1 ? `
+    <div style="display:flex; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap;">
+      <span style="font-size:11.5px; font-weight:700; color:#334155;">Vender por:</span>
+      <div class="pf-modo-group">
+        <button type="button" class="pf-modo-btn ${modo === 'bulto' ? 'activo' : ''}" onclick="cambiarModoVentaSeleccionadoPf('bulto')">
+          ${_escaparPf(pres)} (${factor} und.)
+        </button>
+        <button type="button" class="pf-modo-btn ${modo === 'unidad' ? 'activo' : ''}" onclick="cambiarModoVentaSeleccionadoPf('unidad')">
+          Unidad suelta (÷${factor})
+        </button>
+      </div>
+    </div>
+  ` : '';
+
+  const detalleCalculoHtml = factor > 1
+    ? `Bulto (${factor} und.): ${_usdPf(precioBulto)} · Unitario (÷${factor}): ${_usdPf(precioBulto / factor)} · Disp: ${stock} und. (~${bultosAprox} bultos)`
+    : `Stock: ${stock} und. · Precio: ${_usdPf(precio)}`;
 
   box.innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
       <div>
         <div style="font-size:11px; font-weight:800; color:#2563eb; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
         <div style="font-size:14px; font-weight:700; color:#0f172a; margin-top:2px;">${_escaparPf(_nombreProductoPf(_pfProductoSeleccionado))}</div>
-        <div class="pf-mini">SKU: ${_escaparPf(_skuProductoPf(_pfProductoSeleccionado))} · Stock: ${stock} · Precio: ${_usdPf(precio)}</div>
+        <div class="pf-mini">SKU: ${_escaparPf(_skuProductoPf(_pfProductoSeleccionado))} · ${detalleCalculoHtml}</div>
+        ${selectorModoHtml}
       </div>
-      <div style="display:flex; align-items:center; gap:6px;">
+      <div style="display:flex; align-items:center; gap:6px; margin-top:4px;">
         <input id="pf-pos-cant-input" type="number" min="1" step="1" value="1" style="width:72px; padding:5px 8px; font-size:13px;" />
         <button type="button" class="btn-accion-admin btn-primary-admin pf-btn-sm" style="height:32px;" onclick="agregarProductoSeleccionadoAlPedidoPf()">
           + Agregar
@@ -1229,12 +1344,20 @@ function agregarProductoSeleccionadoAlPedidoPf() {
   if (!_pfProductoSeleccionado) return;
   const cant = Math.max(1, parseInt(document.getElementById('pf-pos-cant-input')?.value, 10) || 1);
   const tipoCli = _pfClienteActual?.tipo_cliente || _pfClienteActual?.lista_precio || 'normal';
-  const precioUnit = _precioProductoPorEscalaPf(_pfProductoSeleccionado, tipoCli);
+  const factor = _unidadesPorEmpaqueProductoPf(_pfProductoSeleccionado);
+  const modo = factor > 1 ? (_pfModoVentaSeleccionado === 'unidad' ? 'unidad' : 'bulto') : 'unidad';
+  const precioUnit = _precioPorModoVentaPf(_pfProductoSeleccionado, tipoCli, modo);
+  const unidadesTotales = modo === 'bulto' ? cant * factor : cant;
   const pid = _pfProductoSeleccionado.id;
 
-  const existente = _pfItemsPedido.find(i => String(i.producto_id) === String(pid));
+  const existente = _pfItemsPedido.find(
+    i => String(i.producto_id) === String(pid) && (i.modo_venta || 'bulto') === modo
+  );
+
   if (existente) {
     existente.cantidad = Number(existente.cantidad || 0) + cant;
+    existente.unidades_por_empaque = factor;
+    existente.unidades_totales = Number(existente.unidades_totales || 0) + unidadesTotales;
     existente.precio_unitario_usd = precioUnit;
     existente.subtotal_usd = Number((existente.cantidad * precioUnit).toFixed(4));
   } else {
@@ -1243,6 +1366,9 @@ function agregarProductoSeleccionadoAlPedidoPf() {
       sku: _skuProductoPf(_pfProductoSeleccionado),
       nombre: _nombreProductoPf(_pfProductoSeleccionado),
       fefo: _loteFefoProductoPf(_pfProductoSeleccionado),
+      modo_venta: modo,
+      unidades_por_empaque: factor,
+      unidades_totales: unidadesTotales,
       cantidad: cant,
       precio_unitario_usd: precioUnit,
       subtotal_usd: Number((cant * precioUnit).toFixed(4))
@@ -1267,13 +1393,22 @@ function renderizarItemsPedidoPosPf() {
     tbody.innerHTML = '<tr><td colspan="6">Aún no hay productos añadidos al pedido.</td></tr>';
   } else {
     tbody.innerHTML = _pfItemsPedido.map((it, idx) => {
-      const sub = Number(it.cantidad || 0) * Number(it.precio_unitario_usd || 0);
+      const cant = Number(it.cantidad || 0);
+      const precio = Number(it.precio_unitario_usd || 0);
+      const sub = Number((cant * precio).toFixed(4));
+      const factor = Math.max(1, Number(it.unidades_por_empaque || 1));
+      const modo = it.modo_venta === 'unidad' ? 'unidad' : 'bulto';
+      const undReales = _unidadesRealesItemPf(it);
+      const etqTipo = factor > 1
+        ? (modo === 'bulto' ? `${cant} bto (${undReales} und.)` : `${cant} und. sueltas`)
+        : `${cant} und.`;
+
       return `
         <tr>
-          <td><strong>${_escaparPf(it.sku)}</strong></td>
+          <td><strong>${_escaparPf(it.sku)}</strong><span class="pf-mini">${_escaparPf(it.nombre || '')}</span></td>
           <td>${_escaparPf(it.fefo || '—')}</td>
-          <td>${Number(it.cantidad || 0)}</td>
-          <td>${_usdPf(it.precio_unitario_usd)}</td>
+          <td><strong>${_escaparPf(etqTipo)}</strong></td>
+          <td>${_usdPf(precio)}<span class="pf-mini">${factor > 1 ? (modo === 'bulto' ? 'por bulto' : 'por unidad') : 'por unidad'}</span></td>
           <td><strong>${_usdPf(sub)}</strong></td>
           <td><button type="button" class="btn-accion-admin btn-eliminar-usr pf-btn-sm" onclick="quitarItemPedidoPosPf(${idx})">✕</button></td>
         </tr>
@@ -1460,7 +1595,7 @@ function renderizarTablaPedidosPf() {
   tbody.innerHTML = filtrados.map(p => {
     const idJs = _escaparJsStrPf(p.id);
     const items = _itemsDesdePedidoPf(p);
-    const undTot = items.reduce((a, b) => a + Number(b.cantidad || 0), 0);
+    const undTot = items.reduce((a, b) => a + _unidadesRealesItemPf(b), 0);
     const fechaTxt = _fechaHoraPf(p.fecha_creacion || p.created_at || p.fecha);
     const nro = p.numero_pedido || `PED-${p.id}`;
     const vend = p.vendedor || p.creado_por || '—';
@@ -1473,7 +1608,7 @@ function renderizarTablaPedidosPf() {
         <td><strong>${_escaparPf(nro)}</strong><span class="pf-mini">${_escaparPf(fechaTxt)}</span></td>
         <td><strong>${_escaparPf(p.cliente_nombre || 'Cliente')}</strong><span class="pf-mini">Lista: ${_escaparPf(lista)}</span></td>
         <td>${_escaparPf(vend)}</td>
-        <td><strong>${undTot}</strong><span class="pf-mini">${items.length} renglón(es)</span></td>
+        <td><strong>${undTot} und.</strong><span class="pf-mini">${items.length} renglón(es)</span></td>
         <td style="text-align:right;"><strong>${_usdPf(totalUsd)}</strong></td>
         <td style="text-align:right;">${_bsPf(totalBs, 2)}</td>
         <td>${_badgeEstadoPedidoPf(p.estado)}</td>
@@ -1520,7 +1655,7 @@ function renderizarColaFacturacionPf() {
   tbody.innerHTML = cola.map(p => {
     const idJs = _escaparJsStrPf(p.id);
     const items = _itemsDesdePedidoPf(p);
-    const undTot = items.reduce((a, b) => a + Number(b.cantidad || 0), 0);
+    const undTot = items.reduce((a, b) => a + _unidadesRealesItemPf(b), 0);
     const fechaTxt = _fechaHoraPf(p.fecha_creacion || p.created_at || p.fecha);
     const nro = p.numero_pedido || `PED-${p.id}`;
     const vend = p.vendedor || p.creado_por || '—';
@@ -1533,7 +1668,7 @@ function renderizarColaFacturacionPf() {
         <td><strong>${_escaparPf(nro)}</strong><span class="pf-mini">${_escaparPf(fechaTxt)}</span></td>
         <td><strong>${_escaparPf(p.cliente_nombre || 'Cliente')}</strong><span class="pf-mini">Lista: ${_escaparPf(lista)}</span></td>
         <td>${_escaparPf(vend)}</td>
-        <td><strong>${undTot}</strong><span class="pf-mini">${items.length} renglón(es)</span></td>
+        <td><strong>${undTot} und.</strong><span class="pf-mini">${items.length} renglón(es)</span></td>
         <td style="text-align:right;"><strong>${_usdPf(totalUsd)}</strong></td>
         <td style="text-align:right;">${_bsPf(totalBs, 2)}</td>
         <td>
@@ -1680,13 +1815,16 @@ function abrirModalEvaluarPedidoPf(pedidoId) {
   const tbody = document.getElementById('pf-eval-items-tbody');
   tbody.innerHTML = _pfItemsEdicionFacturacion.map(it => {
     const cant = Number(it.cantidad || 0);
+    const undReales = _unidadesRealesItemPf(it);
     const pUnit = Number(it.precio_unitario_usd || 0);
     const sub = Number((cant * pUnit).toFixed(4));
     const cas = _calcularCasillerosItemPf(it);
+    const modoLbl = it.modo_venta === 'unidad' ? 'Unidad' : 'Bulto';
     return `
       <tr>
-        <td><strong>${_escaparPf(it.sku || '')}</strong> · ${_escaparPf(it.nombre || '')}</td>
+        <td><strong>${_escaparPf(it.sku || '')}</strong> · ${_escaparPf(it.nombre || '')}<span class="pf-mini">Modalidad: ${modoLbl}</span></td>
         <td style="text-align:right;">${cant}</td>
+        <td style="text-align:right;">${undReales} und.</td>
         <td style="text-align:right;">${_usdPf(pUnit)}</td>
         <td style="text-align:right;"><strong>${_usdPf(sub)}</strong></td>
         <td style="text-align:right;">${cas}</td>
@@ -1740,15 +1878,15 @@ async function _descontarStockProductosFacturaPf(items) {
 
   for (const it of items) {
     if (!it?.producto_id) continue;
-    const cant = Math.abs(Number(it.cantidad || 0));
-    if (cant <= 0) continue;
+    const undDescontar = Math.abs(_unidadesRealesItemPf(it));
+    if (undDescontar <= 0) continue;
 
     const prod = _pfCatalogoProductos.find(p => String(p.id) === String(it.producto_id));
     if (!prod) continue;
 
     const campoStock = _campoStockProductoPf(prod);
     const stockActual = _stockProductoPf(prod);
-    const nuevoStock = Math.max(0, stockActual - cant);
+    const nuevoStock = Math.max(0, stockActual - undDescontar);
 
     await clienteDb
       .from('productos')
@@ -1842,6 +1980,7 @@ function verDetalleFacturaPf(facturaId) {
         <tr>
           <th>SKU / Producto</th>
           <th style="text-align:right;">Cant.</th>
+          <th style="text-align:right;">Und. Reales</th>
           <th style="text-align:right;">Unit. USD</th>
           <th style="text-align:right;">Subtotal USD</th>
         </tr>
@@ -1849,12 +1988,15 @@ function verDetalleFacturaPf(facturaId) {
       <tbody>
         ${items.map(it => {
           const c = Number(it.cantidad || 0);
+          const undR = _unidadesRealesItemPf(it);
           const u = Number(it.precio_unitario_usd || 0);
           const s = Number(it.subtotal_usd ?? c * u);
+          const modoLbl = it.modo_venta === 'unidad' ? 'Unidad' : 'Bulto';
           return `
             <tr>
-              <td><strong>${_escaparPf(it.sku || '')}</strong> · ${_escaparPf(it.nombre || '')}</td>
+              <td><strong>${_escaparPf(it.sku || '')}</strong> · ${_escaparPf(it.nombre || '')} <span class="pf-mini">(${modoLbl})</span></td>
               <td style="text-align:right;">${c}</td>
+              <td style="text-align:right;">${undR} und.</td>
               <td style="text-align:right;">${_usdPf(u)}</td>
               <td style="text-align:right;"><strong>${_usdPf(s)}</strong></td>
             </tr>
@@ -1947,6 +2089,7 @@ Object.assign(window, {
   limpiarBusquedaPosPf,
   renderizarCatalogoProductosPosPf,
   seleccionarProductoPosPf,
+  cambiarModoVentaSeleccionadoPf,
   agregarProductoSeleccionadoAlPedidoPf,
   quitarItemPedidoPosPf,
   enviarPedidoPosAFacturacion,
