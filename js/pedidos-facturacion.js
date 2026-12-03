@@ -985,6 +985,8 @@ function cambiarSubpestanaPedidosFacturacion(sub) {
 function irACrearClienteDesdePedidoPf() {
   if (typeof window.cambiarPestana === 'function') {
     window.cambiarPestana('clientes');
+  } else if (typeof window.mostrarSeccion === 'function') {
+    window.mostrarSeccion('sec-clientes');
   }
 }
 
@@ -1700,9 +1702,13 @@ async function _leerTablaSeguraPf(tabla) {
 
 async function cargarPedidosFacturacion() {
   try {
-    const host = document.getElementById('contenedor-pedidos-facturacion');
-    if (host && (!document.getElementById('pf-tabla-pedidos') || !host.contains(document.getElementById('pf-tabla-pedidos')))) {
-      host.innerHTML = obtenerPlantillaPedidosFacturacion();
+    const host =
+      document.getElementById('contenedor-pedidos') ||
+      document.getElementById('contenedor-pedidos-facturacion');
+    if (host && typeof obtenerPlantillaPedidosFacturacion === 'function') {
+      if (!document.getElementById('pf-tabla-pedidos') || !host.contains(document.getElementById('pf-tabla-pedidos'))) {
+        host.innerHTML = obtenerPlantillaPedidosFacturacion();
+      }
     }
 
     const [clientes, productos, categorias, pedidos, facturas] = await Promise.all([
@@ -1758,6 +1764,7 @@ Object.assign(window, {
   enviarPedidoPosAFacturacion,
   limpiarFiltrosPedidosPf,
   eliminarPedidoPf,
+  renderizarColaFacturacionPf,
   renderizarTablaFacturasPf,
   abrirModalEvaluarPedidoPf,
   cerrarModalEvaluarPedidoPf,
@@ -1765,5 +1772,6 @@ Object.assign(window, {
   aprobarYFacturarPedidoPf,
   verDetalleFacturaPf,
   cerrarModalDetalleFacturaPf,
-  cargarPedidosFacturacion
+  cargarPedidosFacturacion,
+  cargarModuloPedidosFacturacion: cargarPedidosFacturacion
 });
