@@ -14,9 +14,179 @@ const ComprasModule = {
     return base.toISOString().slice(0, 10);
   },
 
+  renderProductoOptionsHtml(selectedId = "") {
+    const productos = (AppState.productos || []).filter(p => p.activo !== false);
+    return `
+      <option value="">-- Seleccionar producto --</option>
+      ${productos.map(p => {
+        const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+        const isSel = String(p.id) === String(selectedId) ? "selected" : "";
+        return `<option value="${p.id}" data-costo="${Number(p.costo_compra_usd || 0)}" data-upe="${upe}" ${isSel}>${escapeHtml(p.sku)} — ${escapeHtml(p.nombre)} (${escapeHtml(p.presentacion || "emp")} x${upe})</option>`;
+      }).join("")}
+    `;
+  },
+
+  openNuevoSkuModal() {
+    if (typeof hasPerm === "function" && !hasPerm("productos", "crear")) {
+      return showToast("Sin permiso para crear productos", "error");
+    }
+
+    const provActual = document.getElementById("comp-prov")?.value || "";
+
+    openModal("Crear Nuevo SKU al Instante", `
+      <form id="form-quick-sku">
+        <div class="grid-4">
+          <div class="form-group">
+            <label>Código SKU</label>
+            <input type="text" id="qsku-codigo" required />
+          </div>
+          <div class="form-group">
+            <label>Nombre del Producto</label>
+            <input type="text" id="qsku-nombre" required />
+          </div>
+          <div class="form-group">
+            <label>Categoría</label>
+            <select id="qsku-cat">
+              <option value="">-- Sin categoría --</option>
+              ${(AppState.categorias || []).map(c => `<option value="${c.id}">${escapeHtml(c.nombre)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Proveedor Principal</label>
+            <select id="qsku-prov">
+              <option value="">-- Sin proveedor --</option>
+              ${(AppState.proveedores || []).map(p => `<option value="${p.id}" ${String(p.id) === String(provActual) ? "selected" : ""}>${escapeHtml(p.nombre)}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-4">
+          <div class="form-group">
+            <label>Presentación</label>
+            <select id="qsku-pres">
+              <option value="caja">Caja</option>
+              <option value="bulto">Bulto</option>
+              <option value="fardo">Fardo</option>
+              <option value="unidad">Unidad</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Unidades por Presentación</label>
+            <input type="number" min="1" id="qsku-upe" value="24" required />
+          </div>
+          <div class="form-group">
+            <label>Stock Inicial (Unidades)</label>
+            <input type="number" min="0" id="qsku-stock" value="0" />
+          </div>
+          <div class="form-group">
+            <label>URL Imagen Miniatura</label>
+            <input type="text" id="qsku-img" placeholder="https://..." />
+          </div>
+        </div>
+
+        <div class="grid-4">
+          <div class="form-group">
+            <label>Precio Compra ($ / emp.)</label>
+            <input type="number" step="0.0001" min="0" id="qsku-pcompra" value="0" required />
+          </div>
+          <div class="form-group">
+            <label>Precio Venta Normal ($)</label>
+            <input type="number" step="0.0001" min="0" id="qsku-pnormal" value="0" required />
+          </div>
+          <div class="form-group">
+            <label>Precio Venta Mayorista ($)</label>
+            <input type="number" step="0.0001" min="0" id="qsku-pmay" value="0" required />
+          </div>
+          <div class="form-group">
+            <label>Precio Venta Distribuidor ($)</label>
+            <input type="number" step="0.0001" min="0" id="qsku-pdist" value="0" required />
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="form-group">
+            <label class="checkbox-inline">
+              <input type="checkbox" id="qsku-lleva-cas" />
+              ¿Lleva envase / casillero retornable en préstamo?
+            </label>
+          </div>
+          <div class="form-group">
+            <label>Tipo de Casillero Asignado</label>
+            <select id="qsku-tipo-cas">
+              <option value="">-- Ninguno --</option>
+              ${(AppState.tiposCasillero || []).map(t => `<option value="${t.id}">${escapeHtml(t.nombre)} (${fmtBs(t.costo_actual_bs)})</option>`).join("")}
+            </select>
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
+          <button type="button" class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar y Seleccionar SKU</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById("form-quick-sku").addEventListener("submit", async (e) => {
+      e.preventDefault();
+
+      const stockInicial = parseInt(document.getElementById("qsku-stock").value, 10) || 0;
+      const llevaCas = document.getElementById("qsku-lleva-cas").checked;
+      const tipoCasVal = document.getElementById("qsku-tipo-cas").value;
+      const costoCompra = parseFloat(document.getElementById("qsku-pcompra").value) || 0;
+
+      const payload = {
+        sku: document.getElementById("qsku-codigo").value.trim(),
+        nombre: document.getElementById("qsku-nombre").value.trim(),
+        categoria_id: document.getElementById("qsku-cat").value ? parseInt(document.getElementById("qsku-cat").value, 10) : null,
+        proveedor_id: document.getElementById("qsku-prov").value ? parseInt(document.getElementById("qsku-prov").value, 10) : null,
+        presentacion: document.getElementById("qsku-pres").value,
+        unidades_por_empaque: Math.max(1, parseInt(document.getElementById("qsku-upe").value, 10) || 1),
+        costo_compra_usd: costoCompra,
+        precio_normal_usd: parseFloat(document.getElementById("qsku-pnormal").value) || 0,
+        precio_mayorista_usd: parseFloat(document.getElementById("qsku-pmay").value) || 0,
+        precio_distribuidor_usd: parseFloat(document.getElementById("qsku-pdist").value) || 0,
+        lleva_casillero: llevaCas,
+        tipo_casillero_id: llevaCas && tipoCasVal ? parseInt(tipoCasVal, 10) : null,
+        imagen_url: document.getElementById("qsku-img").value.trim() || null,
+        stock_unidades: stockInicial,
+        creado_por: AppState.user?.nombre || ""
+      };
+
+      const { data, error } = await supabaseClient.from("productos").insert([payload]).select().single();
+      if (error) return showToast(error.message, "error");
+
+      if (stockInicial > 0) {
+        await supabaseClient.from("kardex_productos").insert([{
+          producto_id: data.id,
+          tipo_movimiento: "AJUSTE_INICIAL",
+          referencia: "ALTA SKU EN COMPRA",
+          cantidad_unidades: stockInicial,
+          stock_resultante: stockInicial,
+          costo_unitario_usd: costoCompra,
+          usuario_nombre: AppState.user?.nombre || ""
+        }]);
+      }
+
+      if (typeof App !== "undefined" && App.reloadAll) {
+        await App.reloadAll();
+      } else {
+        AppState.productos = [...(AppState.productos || []), data];
+      }
+
+      const prodSel = document.getElementById("comp-item-prod");
+      if (prodSel) {
+        prodSel.innerHTML = this.renderProductoOptionsHtml(data.id);
+        const costoInp = document.getElementById("comp-item-costo");
+        if (costoInp) costoInp.value = costoCompra;
+      }
+
+      closeModal();
+      showToast("SKU creado y seleccionado en la compra", "success");
+    });
+  },
+
   render(container) {
     const proveedores = AppState.proveedores || [];
-    const productos = (AppState.productos || []).filter(p => p.activo !== false);
     const tasa = Number(AppState.tasaActual || 1);
 
     container.innerHTML = `
@@ -57,13 +227,12 @@ const ComprasModule = {
 
           <div class="grid-4" style="background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:12px;">
             <div class="form-group" style="margin-bottom:0;">
-              <label>Producto (SKU)</label>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                <label style="margin-bottom:0;">Producto (SKU)</label>
+                <button type="button" class="btn btn-outline btn-sm" id="btn-open-new-sku" style="padding:2px 8px; font-size:0.74rem;">+ Nuevo SKU</button>
+              </div>
               <select id="comp-item-prod">
-                <option value="">-- Seleccionar producto --</option>
-                ${productos.map(p => {
-                  const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
-                  return `<option value="${p.id}" data-costo="${Number(p.costo_compra_usd || 0)}" data-upe="${upe}">${escapeHtml(p.sku)} — ${escapeHtml(p.nombre)} (${escapeHtml(p.presentacion || "emp")} x${upe})</option>`;
-                }).join("")}
+                ${this.renderProductoOptionsHtml()}
               </select>
             </div>
 
@@ -192,6 +361,10 @@ const ComprasModule = {
     const prodSel = document.getElementById("comp-item-prod");
     const costoInp = document.getElementById("comp-item-costo");
 
+    document.getElementById("btn-open-new-sku")?.addEventListener("click", () => {
+      this.openNuevoSkuModal();
+    });
+
     provSel?.addEventListener("change", () => {
       const dias = this.getProveedorDiasCredito(provSel.value);
       if (diasInp) diasInp.value = dias;
@@ -253,6 +426,8 @@ const ComprasModule = {
     if (saveBtn) saveBtn.textContent = "Guardar Compra";
     const emisionInp = document.getElementById("comp-emision");
     if (emisionInp) emisionInp.value = new Date().toISOString().slice(0, 10);
+    const prodSel = document.getElementById("comp-item-prod");
+    if (prodSel) prodSel.innerHTML = this.renderProductoOptionsHtml();
     this.syncVencimientoInput();
     this.refreshDraftUI();
   },
