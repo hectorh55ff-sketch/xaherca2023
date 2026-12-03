@@ -159,23 +159,48 @@ function _cbItemsFactura(fac) {
 }
 
 function _cbCasillerosFactura(fac) {
-  if (fac?.casilleros_entregados !== undefined && fac?.casilleros_entregados !== null && fac?.casilleros_entregados !== '') {
-    return Math.max(0, Math.round(_cbNum(fac.casilleros_entregados, 0)));
+  const camposDirectos = [
+    fac?.casilleros_entregados,
+    fac?.casilleros_despacho,
+    fac?.total_casilleros,
+    fac?.casilleros_total,
+    fac?.casilleros
+  ];
+  for (const val of camposDirectos) {
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      const n = Math.round(_cbNum(val, 0));
+      if (n > 0) return n;
+    }
   }
-  if (fac?.casilleros_despacho !== undefined && fac?.casilleros_despacho !== null && fac?.casilleros_despacho !== '') {
-    return Math.max(0, Math.round(_cbNum(fac.casilleros_despacho, 0)));
-  }
+
   let total = 0;
   for (const it of _cbItemsFactura(fac)) {
     if (typeof _calcularCasillerosItemPf === 'function') {
       total += _calcularCasillerosItemPf(it);
-    } else if (it?.casilleros_total !== undefined) {
+      continue;
+    }
+    const cantItem = Math.max(0, _cbNum(it?.cantidad ?? it?.qty ?? 1, 1));
+    const porCasillero = Math.max(0, _cbNum(
+      it?.unidades_por_casillero ?? it?.capacidad_casillero ?? it?.pack ?? it?.unidades ?? 0,
+      0
+    ));
+    if (it?.casilleros_total !== undefined && it?.casilleros_total !== null && String(it.casilleros_total).trim() !== '') {
       total += Math.max(0, Math.round(_cbNum(it.casilleros_total, 0)));
-    } else if (it?.casilleros !== undefined) {
-      total += Math.max(0, Math.round(_cbNum(it.casilleros, 0)));
+    } else if (it?.casilleros !== undefined && it?.casilleros !== null && String(it.casilleros).trim() !== '') {
+      const cVal = _cbNum(it.casilleros, 0);
+      total += Math.max(0, Math.round(cVal * (it?.multiplicar_cantidad ? cantItem : 1)));
+    } else if (it?.cajas !== undefined && it?.cajas !== null && String(it.cajas).trim() !== '') {
+      total += Math.max(0, Math.round(_cbNum(it.cajas, 0)));
+    } else if (porCasillero > 0 && cantItem > 0) {
+      total += Math.max(0, Math.round(cantItem / porCasillero));
     }
   }
-  return total;
+  return Math.max(0, total);
+}
+
+function _cbCantMovCasillero(mov) {
+  const raw = mov?.cantidad_casilleros ?? mov?.cantidad ?? mov?.casilleros ?? mov?.total_casilleros ?? 0;
+  return Math.max(0, Math.round(_cbNum(raw, 0)));
 }
 
 function _cbDiasAntiguedad(fac) {
@@ -298,15 +323,15 @@ function _cbResumenCasillerosPorCliente() {
   for (const mov of _cbMovCasilleros) {
     if (String(mov.estado || 'activo').toLowerCase() === 'anulado') continue;
     const row = asegurar(mov.cliente_id ?? mov.contraparte_id, mov.cliente_nombre ?? mov.contraparte_nombre);
-    const tipo = String(mov.tipo_movimiento || '').toLowerCase();
-    const cant = Math.max(0, Math.round(_cbNum(mov.cantidad_casilleros, 0)));
-    if (tipo === 'devolucion_fisica') {
+    const tipo = String(mov.tipo_movimiento || '').trim().toLowerCase();
+    const cant = _cbCantMovCasillero(mov);
+    if (tipo.includes('devol')) {
       row.devueltos += cant;
-    } else if (tipo === 'cobro_casillero') {
+    } else if (tipo.includes('cobro') || tipo.includes('pago')) {
       row.cobrados += cant;
       row.monto_cobrado_usd += _cbNum(mov.monto_usd, 0);
       row.monto_cobrado_bs += _cbNum(mov.monto_bs, 0);
-    } else if (tipo === 'cargo_adicional') {
+    } else if (tipo.includes('cargo') || tipo.includes('entrega') || tipo === 'salida') {
       row.entregados += cant;
     }
   }
@@ -453,7 +478,6 @@ function obtenerPlantillaCobranzas() {
         </button>
       </div>
 
-      <!-- SUBPESTAÑA 1: ANÁLISIS DE COBRANZA -->
       <div id="cb-vista-analisis" class="cb-subvista activa">
         <div class="cb-kpis">
           <div class="cb-kpi">
@@ -539,7 +563,6 @@ function obtenerPlantillaCobranzas() {
         </div>
       </div>
 
-      <!-- SUBPESTAÑA 2: CUENTAS POR COBRAR GLOBALES POR CLIENTE -->
       <div id="cb-vista-cxc" class="cb-subvista">
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; align-items:center;">
           <input id="cb-cxc-buscar" type="text" placeholder="Buscar por cliente o N° de factura..." oninput="renderizarCuentasPorCobrarCb()" style="flex:1 1 220px; padding:7px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:7px;" />
@@ -569,7 +592,6 @@ function obtenerPlantillaCobranzas() {
         </div>
       </div>
 
-      <!-- SUBPESTAÑA 3: MÓDULO ESPECIAL DE PAGOS DE CASILLEROS -->
       <div id="cb-vista-casilleros" class="cb-subvista">
         <div class="cb-grid-2" style="margin-bottom:16px;">
           <div class="cb-panel">
@@ -676,7 +698,6 @@ function obtenerPlantillaCobranzas() {
         </div>
       </div>
 
-      <!-- SUBPESTAÑA 4: HISTORIAL Y ANULACIÓN DE PAGOS -->
       <div id="cb-vista-historial" class="cb-subvista">
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; align-items:center;">
           <input id="cb-hist-buscar" type="text" placeholder="Buscar por recibo, factura, cliente o referencia..." oninput="renderizarHistorialPagosCb()" style="flex:1 1 220px; padding:7px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:7px;" />
@@ -713,7 +734,6 @@ function obtenerPlantillaCobranzas() {
       </div>
     </div>
 
-    <!-- MODAL REGISTRAR ABONO / PAGO DE FACTURA -->
     <div id="cb-modal-pago-overlay" class="cb-modal-bg">
       <div class="cb-modal-box">
         <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #e2e8f0; padding-bottom:10px; margin-bottom:12px;">
@@ -765,7 +785,6 @@ function obtenerPlantillaCobranzas() {
       </div>
     </div>
 
-    <!-- MODAL RECIBO IMPRIMIBLE -->
     <div id="cb-modal-recibo-overlay" class="cb-modal-bg">
       <div id="cb-recibo-printable" class="cb-modal-box">
         <div class="cb-no-print" style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px;">
@@ -1363,9 +1382,10 @@ function renderizarModuloCasillerosCb() {
         const badge = est === 'anulado'
           ? '<span class="badge-estado-inactivo" style="font-size:10.5px; padding:2px 7px;">Anulado</span>'
           : '<span class="badge-estado-activo" style="font-size:10.5px; padding:2px 7px;">Activo</span>';
-        const opLbl = m.tipo_movimiento === 'devolucion_fisica'
+        const tipo = String(m.tipo_movimiento || '').toLowerCase();
+        const opLbl = tipo.includes('devol')
           ? 'Devolución Física'
-          : m.tipo_movimiento === 'cargo_adicional'
+          : (tipo.includes('cargo') || tipo.includes('entrega'))
             ? 'Cargo Adicional'
             : 'Cobro Casilleros';
 
@@ -1374,7 +1394,7 @@ function renderizarModuloCasillerosCb() {
             <td><strong>${_cbEsc(m.recibo_codigo)}</strong><span class="cb-mini">${_cbEsc(_cbFechaHora(m.fecha_registro))}</span></td>
             <td><strong>${_cbEsc(m.cliente_nombre || m.contraparte_nombre || 'Cliente')}</strong></td>
             <td>${_cbEsc(opLbl)}</td>
-            <td style="text-align:right;"><strong>${_cbNum(m.cantidad_casilleros, 0)}</strong></td>
+            <td style="text-align:right;"><strong>${_cbCantMovCasillero(m)}</strong></td>
             <td>${_cbEsc(m.tipo_pago || '—')}<span class="cb-mini">${_cbEsc(m.referencia || '')}</span></td>
             <td style="text-align:right;"><strong>${_cbUsd(m.monto_usd)}</strong><span class="cb-mini">${_cbBs(m.monto_bs, 2)}</span></td>
             <td>${badge}</td>
@@ -1447,7 +1467,7 @@ function renderizarHistorialPagosCb() {
         id: m.id,
         recibo: m.recibo_codigo,
         fecha: m.fecha_registro,
-        docRef: `CAS (${m.cantidad_casilleros} und.)`,
+        docRef: `CAS (${_cbCantMovCasillero(m)} und.)`,
         cliente: m.cliente_nombre || m.contraparte_nombre || 'Cliente',
         tipoPago: m.tipo_pago || '',
         referencia: m.referencia || '',
@@ -1583,7 +1603,7 @@ function abrirReciboCobroCb(reciboCodigo, origen = 'factura') {
         recibo: m.recibo_codigo,
         fecha: m.fecha_registro,
         cliente: m.cliente_nombre || m.contraparte_nombre,
-        concepto: `Cobro de ${m.cantidad_casilleros} casillero(s)`,
+        concepto: `Cobro de ${_cbCantMovCasillero(m)} casillero(s)`,
         tipoPago: m.tipo_pago,
         referencia: m.referencia,
         tasa: m.tasa_cambio,
