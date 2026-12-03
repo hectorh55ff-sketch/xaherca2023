@@ -418,13 +418,22 @@
           `;
         }
       } else if (idSeccion === 'sec-pedidos') {
-        const hostPed = document.getElementById('contenedor-pedidos');
-        if (typeof cargarModuloPedidosFacturacion === 'function') {
-          cargarModuloPedidosFacturacion();
+        const hostPed =
+          document.getElementById('contenedor-pedidos') ||
+          document.getElementById('contenedor-pedidos-facturacion');
+        const fnCargarPed =
+          typeof cargarModuloPedidosFacturacion === 'function'
+            ? cargarModuloPedidosFacturacion
+            : typeof cargarPedidosFacturacion === 'function'
+              ? cargarPedidosFacturacion
+              : null;
+
+        if (fnCargarPed) {
+          fnCargarPed();
         } else if (hostPed) {
           hostPed.innerHTML = `
             <div style="padding:12px; border:1px solid #fecaca; background:#fef2f2; color:#991b1b; border-radius:6px;">
-              No se cargó <strong>js/pedidos-facturacion.js</strong>. Revisa que el archivo exista en <code>js/pedidos-facturacion.js</code> y no tenga errores en la consola (F12).
+              No se cargó <strong>js/pedidos-facturacion.js</strong>. Revisa que el archivo exista en <code>js/pedidos-facturacion.js</code> y no tenga errores de sintaxis en la consola (F12).
             </div>
           `;
         }
