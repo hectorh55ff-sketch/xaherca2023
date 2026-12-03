@@ -1,144 +1,45 @@
-const ComprasModule = {
-  items: [],
+const ComprasHistorialMixin = {
+  renderHistorialComprasCard() {
+    const proveedores = AppState.proveedores || [];
+    const compras = AppState.compras || [];
 
-  render(container) {
-    const totalCxP = AppState.compras.reduce((acc, c) => acc + Number(c.saldo_pendiente_usd || 0), 0);
-    const provMap = Object.fromEntries(AppState.proveedores.map(p => [p.id, p.nombre]));
-
-    container.innerHTML = `
-      <div class="kpi-grid">
-        <div class="kpi-card">
-          <div class="kpi-label">Cuentas por Pagar (USD)</div>
-          <div class="kpi-value" style="color:var(--danger);">${fmtUSD(totalCxP)}</div>
-          <div class="kpi-sub">${fmtBs(totalCxP * AppState.tasaActual)}</div>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Compras Registradas</div>
-          <div class="kpi-value">${AppState.compras.length}</div>
-          <div class="kpi-sub">En base de datos</div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h3>Nueva Compra e Ingreso de Inventario</h3>
-          <button type="button" class="btn btn-accent btn-sm" id="btn-quick-sku">+ Agregar SKU Nuevo</button>
-        </div>
-
-        <form id="form-compra">
-          <div class="grid-4">
-            <div class="form-group">
-              <label>N° Factura / Control Proveedor</label>
-              <input type="text" id="comp-doc" required />
-            </div>
-            <div class="form-group">
-              <label>Proveedor</label>
-              <select id="comp-prov" required>
-                <option value="">-- Seleccione --</option>
-                ${AppState.proveedores.map(p => `<option value="${p.id}" data-dias="${p.dias_credito}">${escapeHtml(p.nombre)} (${p.dias_credito}d)</option>`).join("")}
-              </select>
-            </div>
-            <div class="form-group">
-              <label>Fecha Emisión</label>
-              <input type="date" id="comp-fecha" value="${new Date().toISOString().slice(0, 10)}" required />
-            </div>
-            <div class="form-group">
-              <label>Días de Crédito</label>
-              <input type="number" min="0" id="comp-dias" value="0" />
-            </div>
-          </div>
-
-          <div class="card" style="background:var(--bg-subtle); margin-top:8px;">
-            <div class="grid-4">
-              <div class="form-group">
-                <label>Producto (SKU)</label>
-                <select id="comp-prod">
-                  <option value="">-- Seleccionar SKU --</option>
-                  ${AppState.productos.map(p => `<option value="${p.id}">${escapeHtml(p.sku)} — ${escapeHtml(p.nombre)}</option>`).join("")}
-                </select>
-              </div>
-              <div class="form-group">
-                <label>Cantidad</label>
-                <input type="number" step="0.01" min="0.01" id="comp-cant" value="1" />
-              </div>
-              <div class="form-group">
-                <label>Casilleros a deber Prov.</label>
-                <input type="number" min="0" id="comp-cas-cant" value="0" />
-              </div>
-              <div class="form-group">
-                <label>Precio Compra ($)</label>
-                <input type="number" step="0.0001" min="0" id="comp-pcompra" value="0" />
-              </div>
-            </div>
-            <div class="grid-4">
-              <div class="form-group">
-                <label>Precio Venta Normal ($)</label>
-                <input type="number" step="0.0001" min="0" id="comp-pventa" value="0" />
-              </div>
-              <div class="form-group">
-                <label>Precio Mayorista ($)</label>
-                <input type="number" step="0.0001" min="0" id="comp-pmay" value="0" />
-              </div>
-              <div class="form-group">
-                <label>Precio Distribuidor ($)</label>
-                <input type="number" step="0.0001" min="0" id="comp-pdist" value="0" />
-              </div>
-              <div class="form-group" style="display:flex; align-items:flex-end;">
-                <button type="button" class="btn btn-primary full-width" id="btn-add-comp-item">+ Añadir al Detalle</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="table-responsive" style="margin-bottom:14px;">
-            <table>
-              <thead>
-                <tr>
-                  <th>SKU</th>
-                  <th>Producto</th>
-                  <th>Cant.</th>
-                  <th>Unidades</th>
-                  <th>Casilleros</th>
-                  <th>Costo $</th>
-                  <th>Subtotal $</th>
-                  <th>Quitar</th>
-                </tr>
-              </thead>
-              <tbody id="tbody-comp-items">
-                ${this.renderCompItems()}
-              </tbody>
-            </table>
-          </div>
-
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-            <div><strong>Total Compra:</strong> <span id="comp-total-label" style="font-size:1.15rem; color:var(--primary);">${fmtUSD(this.getCompTotal())}</span></div>
-            <button type="submit" class="btn btn-success">Registrar Compra y Actualizar Stock</button>
-          </div>
-        </form>
-      </div>
-
+    return `
       <div class="card">
         <div class="card-header">
           <h3>Historial de Compras y Cuentas por Pagar</h3>
+          <span class="muted" style="font-size:0.82rem;">Mostrando últimas 10 compras</span>
         </div>
-        <div class="grid-3" style="margin-bottom:14px;">
+
+        <div class="grid-4" style="margin-bottom:14px;">
           <div class="form-group">
             <label>Filtrar por Proveedor</label>
             <select id="flt-comp-prov">
               <option value="">Todos</option>
-              ${AppState.proveedores.map(p => `<option value="${p.id}">${escapeHtml(p.nombre)}</option>`).join("")}
+              ${proveedores.map(p => `<option value="${p.id}">${escapeHtml(p.nombre)}</option>`).join("")}
             </select>
           </div>
+
           <div class="form-group">
             <label>Estado de Cuenta por Pagar</label>
             <select id="flt-comp-est">
               <option value="">Todos</option>
-              <option value="PENDIENTE">Pendiente por pagar</option>
+              <option value="PENDIENTE">Pendiente</option>
               <option value="PAGADA">Pagada</option>
+              <option value="ANULADA">Anulada</option>
             </select>
           </div>
+
           <div class="form-group">
             <label>N° Documento</label>
             <input type="text" id="flt-comp-doc" placeholder="Buscar factura..." />
+          </div>
+
+          <div class="form-group">
+            <label>Fecha Desde / Hasta</label>
+            <div style="display:flex; gap:6px;">
+              <input type="date" id="flt-comp-desde" title="Fecha desde" />
+              <input type="date" id="flt-comp-hasta" title="Fecha hasta" />
+            </div>
           </div>
         </div>
 
@@ -146,347 +47,247 @@ const ComprasModule = {
           <table>
             <thead>
               <tr>
-                <th>Documento</th>
-                <th>Proveedor</th>
-                <th>Emisión / Vence</th>
-                <th>Total $</th>
-                <th>Saldo CxP $</th>
-                <th>Estado</th>
+                <th>DOCUMENTO</th>
+                <th>PROVEEDOR</th>
+                <th>EMISIÓN / VENCE</th>
+                <th>TOTAL $</th>
+                <th>SALDO CXP $</th>
+                <th>ESTADO</th>
+                <th>ACCIONES</th>
               </tr>
             </thead>
-            <tbody id="tbody-compras-hist">
-              ${this.renderComprasRows(AppState.compras, provMap)}
+            <tbody id="tbody-historial-compras">
+              ${this.renderHistorialComprasRows(compras)}
             </tbody>
           </table>
         </div>
       </div>
     `;
-
-    this.bindEvents(provMap);
   },
 
-  getCompTotal() {
-    return this.items.reduce((acc, i) => acc + Number(i.subtotal_usd || 0), 0);
+  getFilteredCompras() {
+    const provId = document.getElementById("flt-comp-prov")?.value || "";
+    const estado = document.getElementById("flt-comp-est")?.value || "";
+    const docQ = (document.getElementById("flt-comp-doc")?.value || "").trim().toLowerCase();
+    const desde = document.getElementById("flt-comp-desde")?.value || "";
+    const hasta = document.getElementById("flt-comp-hasta")?.value || "";
+
+    return (AppState.compras || []).filter(c => {
+      const fDate = String(c.fecha_emision || c.creado_en || "").slice(0, 10);
+      const estActual = String(c.estado || "PENDIENTE").toUpperCase();
+      const docNum = String(c.numero_documento || c.id || "").toLowerCase();
+
+      if (provId && String(c.proveedor_id) !== String(provId)) return false;
+      if (estado && estActual !== estado) return false;
+      if (docQ && !docNum.includes(docQ)) return false;
+      if (desde && (!fDate || fDate < desde)) return false;
+      if (hasta && (!fDate || fDate > hasta)) return false;
+      return true;
+    });
   },
 
-  renderCompItems() {
-    if (!this.items.length) {
-      return `<tr><td colspan="8" class="text-center muted">Agrega productos a la compra.</td></tr>`;
+  renderHistorialComprasRows(comprasList) {
+    const provMap = Object.fromEntries((AppState.proveedores || []).map(p => [p.id, p.nombre]));
+
+    const ultimas10 = [...comprasList]
+      .sort((a, b) => {
+        const da = new Date(a.fecha_emision || a.creado_en || 0).getTime();
+        const db = new Date(b.fecha_emision || b.creado_en || 0).getTime();
+        return db - da || Number(b.id || 0) - Number(a.id || 0);
+      })
+      .slice(0, 10);
+
+    if (!ultimas10.length) {
+      return `<tr><td colspan="7" class="text-center muted">No hay compras registradas para este filtro.</td></tr>`;
     }
-    return this.items.map((it, idx) => `
-      <tr>
-        <td>${escapeHtml(it.sku)}</td>
-        <td>${escapeHtml(it.nombre)}</td>
-        <td>${it.cantidad}</td>
-        <td>${it.unidades_totales} und</td>
-        <td>${it.cantidad_casilleros > 0 ? `${it.cantidad_casilleros} cas.` : "-"}</td>
-        <td>${fmtUSD(it.costo_unitario_usd)}</td>
-        <td><strong>${fmtUSD(it.subtotal_usd)}</strong></td>
-        <td><button type="button" class="btn btn-danger btn-sm" onclick="ComprasModule.removeItem(${idx})">✕</button></td>
-      </tr>
-    `).join("");
+
+    return ultimas10.map(c => {
+      const estado = String(c.estado || "PENDIENTE").toUpperCase();
+      const badgeClass =
+        estado === "ANULADA" ? "badge-danger" :
+        estado === "PAGADA" ? "badge-success" : "badge-warning";
+
+      const diasText = c.dias_credito ? ` (${c.dias_credito}d)` : "";
+      const venceText = c.fecha_vencimiento
+        ? ` → <strong>${fmtFecha(c.fecha_vencimiento)}</strong>${diasText}`
+        : "";
+      const anulada = estado === "ANULADA";
+      const saldoCxp = c.saldo_cxp_usd !== undefined && c.saldo_cxp_usd !== null
+        ? c.saldo_cxp_usd
+        : c.total_usd;
+
+      return `
+        <tr>
+          <td><strong>${escapeHtml(c.numero_documento || c.id)}</strong></td>
+          <td>${escapeHtml(provMap[c.proveedor_id] || c.proveedor_nombre || "-")}</td>
+          <td>${fmtFecha(c.fecha_emision || c.creado_en)}${venceText}</td>
+          <td>${fmtUSD(c.total_usd)}</td>
+          <td><strong>${fmtUSD(saldoCxp)}</strong></td>
+          <td><span class="badge ${badgeClass}">${escapeHtml(estado)}</span></td>
+          <td class="actions-cell">
+            <button type="button" class="btn btn-outline btn-sm" ${anulada ? "disabled" : ""} onclick="ComprasModule.editarCompra(${c.id})">Editar</button>
+            <button type="button" class="btn btn-outline btn-sm" ${anulada ? "disabled" : ""} onclick="ComprasModule.modificarCompraModal(${c.id})">Modificar</button>
+            <button type="button" class="btn btn-danger btn-sm" ${anulada ? "disabled" : ""} onclick="ComprasModule.anularCompra(${c.id})">Anular</button>
+          </td>
+        </tr>
+      `;
+    }).join("");
   },
 
-  removeItem(idx) {
-    this.items.splice(idx, 1);
-    document.getElementById("tbody-comp-items").innerHTML = this.renderCompItems();
-    document.getElementById("comp-total-label").textContent = fmtUSD(this.getCompTotal());
-  },
-
-  renderComprasRows(list, provMap) {
-    if (!list.length) return `<tr><td colspan="6" class="text-center muted">Sin compras registradas.</td></tr>`;
-    return list.map(c => `
-      <tr>
-        <td><strong>${escapeHtml(c.numero_documento)}</strong></td>
-        <td>${escapeHtml(provMap[c.proveedor_id] || "-")}</td>
-        <td>${fmtFecha(c.fecha_emision)} → <strong>${fmtFecha(c.fecha_vencimiento)}</strong> (${c.dias_credito}d)</td>
-        <td>${fmtUSD(c.total_usd)}</td>
-        <td><strong>${fmtUSD(c.saldo_pendiente_usd)}</strong></td>
-        <td><span class="badge ${c.estado === "PAGADA" ? "badge-success" : "badge-warning"}">${escapeHtml(c.estado)}</span></td>
-      </tr>
-    `).join("");
-  },
-
-  bindEvents(provMap) {
-    const syncCasDefault = () => {
-      const prod = AppState.productos.find(x => x.id === parseInt(document.getElementById("comp-prod").value, 10));
-      const cant = parseFloat(document.getElementById("comp-cant").value) || 0;
-      const casInput = document.getElementById("comp-cas-cant");
-      if (prod && prod.lleva_casillero && prod.tipo_casillero_id) {
-        casInput.value = Math.round(cant);
-      } else {
-        casInput.value = 0;
-      }
+  bindHistorialComprasEvents() {
+    const refreshRows = () => {
+      const tbody = document.getElementById("tbody-historial-compras");
+      if (!tbody) return;
+      tbody.innerHTML = this.renderHistorialComprasRows(this.getFilteredCompras());
     };
 
-    document.getElementById("comp-prov").addEventListener("change", (e) => {
-      const opt = e.target.selectedOptions[0];
-      if (opt && opt.dataset.dias) {
-        document.getElementById("comp-dias").value = opt.dataset.dias;
-      }
+    ["flt-comp-prov", "flt-comp-est", "flt-comp-doc", "flt-comp-desde", "flt-comp-hasta"].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("input", refreshRows);
+      el.addEventListener("change", refreshRows);
     });
+  },
 
-    document.getElementById("comp-prod").addEventListener("change", (e) => {
-      const p = AppState.productos.find(x => x.id === parseInt(e.target.value, 10));
-      if (!p) return;
-      document.getElementById("comp-pcompra").value = p.costo_compra_usd;
-      document.getElementById("comp-pventa").value = p.precio_normal_usd;
-      document.getElementById("comp-pmay").value = p.precio_mayorista_usd;
-      document.getElementById("comp-pdist").value = p.precio_distribuidor_usd;
-      syncCasDefault();
-    });
+  editarCompra(id) {
+    if (typeof hasPerm === "function" && !hasPerm("compras", "editar")) {
+      return showToast("Sin permiso para editar compras", "error");
+    }
+    const c = (AppState.compras || []).find(x => Number(x.id) === Number(id));
+    if (!c) return;
 
-    document.getElementById("comp-cant").addEventListener("input", syncCasDefault);
+    if (typeof this.cargarCompraEnFormulario === "function") {
+      this.cargarCompraEnFormulario(c);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
 
-    document.getElementById("btn-add-comp-item").addEventListener("click", () => {
-      const prodId = parseInt(document.getElementById("comp-prod").value, 10);
-      const prod = AppState.productos.find(x => x.id === prodId);
-      if (!prod) return showToast("Selecciona un SKU", "error");
+    this.modificarCompraModal(id);
+  },
 
-      const cant = parseFloat(document.getElementById("comp-cant").value) || 0;
-      const costo = parseFloat(document.getElementById("comp-pcompra").value) || 0;
-      const casCant = parseInt(document.getElementById("comp-cas-cant").value, 10) || 0;
-      if (cant <= 0) return showToast("Cantidad inválida", "error");
+  modificarCompraModal(id) {
+    if (typeof hasPerm === "function" && !hasPerm("compras", "editar")) {
+      return showToast("Sin permiso para modificar compras", "error");
+    }
+    const c = (AppState.compras || []).find(x => Number(x.id) === Number(id));
+    if (!c) return;
 
-      const upe = Math.max(1, Number(prod.unidades_por_empaque || 1));
-      const unidadesTotales = Math.round(cant * upe);
-      const subtotal = Number((cant * costo).toFixed(2));
-      const aplicaCas = Boolean(prod.lleva_casillero && prod.tipo_casillero_id && casCant > 0);
+    const proveedores = AppState.proveedores || [];
+    const saldoActual = c.saldo_cxp_usd !== undefined && c.saldo_cxp_usd !== null
+      ? Number(c.saldo_cxp_usd)
+      : Number(c.total_usd || 0);
 
-      this.items.push({
-        producto_id: prod.id,
-        sku: prod.sku,
-        nombre: prod.nombre,
-        cantidad: cant,
-        unidades_totales: unidadesTotales,
-        costo_unitario_usd: costo,
-        precio_normal_usd: parseFloat(document.getElementById("comp-pventa").value) || prod.precio_normal_usd,
-        precio_mayorista_usd: parseFloat(document.getElementById("comp-pmay").value) || prod.precio_mayorista_usd,
-        precio_distribuidor_usd: parseFloat(document.getElementById("comp-pdist").value) || prod.precio_distribuidor_usd,
-        subtotal_usd: subtotal,
-        lleva_casillero: aplicaCas,
-        tipo_casillero_id: aplicaCas ? prod.tipo_casillero_id : null,
-        cantidad_casilleros: aplicaCas ? casCant : 0
-      });
-
-      document.getElementById("tbody-comp-items").innerHTML = this.renderCompItems();
-      document.getElementById("comp-total-label").textContent = fmtUSD(this.getCompTotal());
-    });
-
-    document.getElementById("btn-quick-sku").addEventListener("click", () => {
-      const provSeleccionado = document.getElementById("comp-prov").value || "";
-
-      openModal("Crear SKU Rápido durante Compra", `
-        <form id="form-quick-sku">
-          <div class="grid-2">
-            <div class="form-group"><label>SKU</label><input type="text" id="qsku-cod" required /></div>
-            <div class="form-group"><label>Nombre</label><input type="text" id="qsku-nom" required /></div>
-          </div>
-          <div class="grid-2">
-            <div class="form-group">
-              <label>Categoría</label>
-              <select id="qsku-cat">
-                <option value="">-- Sin categoría --</option>
-                ${AppState.categorias.map(c => `<option value="${c.id}">${escapeHtml(c.nombre)}</option>`).join("")}
-              </select>
-            </div>
-            <div class="form-group">
-              <label>Proveedor</label>
-              <select id="qsku-prov">
-                <option value="">-- Sin proveedor --</option>
-                ${AppState.proveedores.map(p => `<option value="${p.id}" ${String(p.id) === String(provSeleccionado) ? "selected" : ""}>${escapeHtml(p.nombre)}</option>`).join("")}
-              </select>
-            </div>
-          </div>
-          <div class="grid-3">
-            <div class="form-group"><label>Presentación</label>
-              <select id="qsku-pres"><option value="caja">Caja</option><option value="bulto">Bulto</option><option value="fardo">Fardo</option><option value="unidad">Unidad</option></select>
-            </div>
-            <div class="form-group"><label>Unid./Empaque</label><input type="number" min="1" id="qsku-upe" value="24" required /></div>
-            <div class="form-group"><label>Costo Compra $</label><input type="number" step="0.0001" id="qsku-costo" value="10" required /></div>
-          </div>
-          <div class="grid-3">
-            <div class="form-group"><label>Venta Normal $</label><input type="number" step="0.0001" id="qsku-norm" value="14" required /></div>
-            <div class="form-group"><label>Venta Mayorista $</label><input type="number" step="0.0001" id="qsku-may" value="13" required /></div>
-            <div class="form-group"><label>Venta Distribuidor $</label><input type="number" step="0.0001" id="qsku-dist" value="12" required /></div>
-          </div>
-          <div class="grid-2">
-            <div class="form-group">
-              <label class="checkbox-inline">
-                <input type="checkbox" id="qsku-lleva-cas" />
-                ¿Lleva envase / casillero retornable?
-              </label>
-            </div>
-            <div class="form-group">
-              <label>Tipo de Casillero</label>
-              <select id="qsku-tipo-cas">
-                <option value="">-- Ninguno --</option>
-                ${AppState.tiposCasillero.map(t => `<option value="${t.id}">${escapeHtml(t.nombre)} (${fmtBs(t.costo_actual_bs)})</option>`).join("")}
-              </select>
-            </div>
+    openModal(`Modificar Compra #${escapeHtml(c.numero_documento || c.id)}`, `
+      <form id="form-mod-compra">
+        <div class="grid-2">
+          <div class="form-group">
+            <label>N° Documento</label>
+            <input type="text" id="mod-comp-doc" value="${escapeHtml(c.numero_documento || "")}" required />
           </div>
           <div class="form-group">
-            <label>URL Imagen Miniatura</label>
-            <input type="text" id="qsku-img" placeholder="https://..." />
+            <label>Proveedor</label>
+            <select id="mod-comp-prov">
+              ${proveedores.map(p => `<option value="${p.id}" ${Number(p.id) === Number(c.proveedor_id) ? "selected" : ""}>${escapeHtml(p.nombre)}</option>`).join("")}
+            </select>
           </div>
-          <button type="submit" class="btn btn-primary">Guardar SKU y Seleccionar</button>
-        </form>
-      `);
+        </div>
 
-      document.getElementById("form-quick-sku").addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        const llevaCas = document.getElementById("qsku-lleva-cas").checked;
-        const tipoCasVal = document.getElementById("qsku-tipo-cas").value;
-        const catVal = document.getElementById("qsku-cat").value;
-        const provVal = document.getElementById("qsku-prov").value;
+        <div class="grid-2">
+          <div class="form-group">
+            <label>Fecha Emisión</label>
+            <input type="date" id="mod-comp-emision" value="${escapeHtml(String(c.fecha_emision || c.creado_en || "").slice(0, 10))}" />
+          </div>
+          <div class="form-group">
+            <label>Fecha Vencimiento</label>
+            <input type="date" id="mod-comp-vence" value="${escapeHtml(String(c.fecha_vencimiento || "").slice(0, 10))}" />
+          </div>
+        </div>
 
-        const { data, error } = await supabaseClient.from("productos").insert([{
-          sku: document.getElementById("qsku-cod").value.trim(),
-          nombre: document.getElementById("qsku-nom").value.trim(),
-          categoria_id: catVal ? parseInt(catVal, 10) : null,
-          proveedor_id: provVal ? parseInt(provVal, 10) : null,
-          presentacion: document.getElementById("qsku-pres").value,
-          unidades_por_empaque: Math.max(1, parseInt(document.getElementById("qsku-upe").value, 10) || 1),
-          costo_compra_usd: parseFloat(document.getElementById("qsku-costo").value) || 0,
-          precio_normal_usd: parseFloat(document.getElementById("qsku-norm").value) || 0,
-          precio_mayorista_usd: parseFloat(document.getElementById("qsku-may").value) || 0,
-          precio_distribuidor_usd: parseFloat(document.getElementById("qsku-dist").value) || 0,
-          lleva_casillero: llevaCas,
-          tipo_casillero_id: llevaCas && tipoCasVal ? parseInt(tipoCasVal, 10) : null,
-          imagen_url: document.getElementById("qsku-img").value.trim() || null,
-          stock_unidades: 0,
-          creado_por: AppState.user.nombre
-        }]).select().single();
+        <div class="grid-2">
+          <div class="form-group">
+            <label>Total Compra ($)</label>
+            <input type="number" step="0.01" min="0" id="mod-comp-total" value="${Number(c.total_usd || 0)}" required />
+          </div>
+          <div class="form-group">
+            <label>Saldo CxP ($)</label>
+            <input type="number" step="0.01" min="0" id="mod-comp-saldo" value="${saldoActual}" required />
+          </div>
+        </div>
 
-        if (error) return showToast(error.message, "error");
-        closeModal();
-        showToast("SKU creado con toda su información", "success");
-        await App.reloadAll();
-        const sel = document.getElementById("comp-prod");
-        if (sel) {
-          sel.value = data.id;
-          sel.dispatchEvent(new Event("change"));
-        }
-      });
-    });
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+          <button type="button" class="btn btn-outline" onclick="closeModal()">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar Cambios</button>
+        </div>
+      </form>
+    `);
 
-    document.getElementById("form-compra").addEventListener("submit", async (e) => {
+    document.getElementById("form-mod-compra").addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (!hasPerm("compras", "crear")) return showToast("Sin permiso para registrar compras", "error");
-      if (!this.items.length) return showToast("Agrega al menos un producto", "error");
+      const nuevoDoc = document.getElementById("mod-comp-doc").value.trim();
+      const nuevoProvId = document.getElementById("mod-comp-prov").value
+        ? parseInt(document.getElementById("mod-comp-prov").value, 10)
+        : c.proveedor_id;
+      const nuevaEmision = document.getElementById("mod-comp-emision").value || c.fecha_emision;
+      const nuevoVence = document.getElementById("mod-comp-vence").value || null;
+      const nuevoTotal = parseFloat(document.getElementById("mod-comp-total").value) || 0;
+      const nuevoSaldo = parseFloat(document.getElementById("mod-comp-saldo").value) || 0;
+      const nuevoEstado = nuevoSaldo <= 0 ? "PAGADA" : "PENDIENTE";
 
-      const numDoc = document.getElementById("comp-doc").value.trim();
-      const provId = parseInt(document.getElementById("comp-prov").value, 10);
-      const fechaEmision = document.getElementById("comp-fecha").value;
-      const diasCred = parseInt(document.getElementById("comp-dias").value, 10) || 0;
-      const venc = new Date(fechaEmision + "T12:00:00");
-      venc.setDate(venc.getDate() + diasCred);
-      const fechaVenc = venc.toISOString().slice(0, 10);
-      const totalUsd = Number(this.getCompTotal().toFixed(2));
-      const tasa = DB.getTasaPorFecha(fechaEmision);
-
-      const { data: compra, error } = await supabaseClient.from("compras").insert([{
-        numero_documento: numDoc,
-        proveedor_id: provId,
-        fecha_emision: fechaEmision,
-        dias_credito: diasCred,
-        fecha_vencimiento: fechaVenc,
-        tasa_cambio: tasa,
-        total_usd: totalUsd,
-        saldo_pendiente_usd: totalUsd,
-        estado: "PENDIENTE",
-        creado_por: AppState.user.nombre
-      }]).select().single();
+      const { error } = await supabaseClient
+        .from("compras")
+        .update({
+          numero_documento: nuevoDoc,
+          proveedor_id: nuevoProvId,
+          fecha_emision: nuevaEmision,
+          fecha_vencimiento: nuevoVence,
+          total_usd: nuevoTotal,
+          saldo_cxp_usd: nuevoSaldo,
+          estado: nuevoEstado,
+          modificado_por: AppState.user?.nombre || "",
+          modificado_en: new Date().toISOString()
+        })
+        .eq("id", c.id);
 
       if (error) return showToast(error.message, "error");
-
-      const acumuladosPorCasillero = {};
-
-      for (const it of this.items) {
-        await supabaseClient.from("compras_detalle").insert([{
-          compra_id: compra.id,
-          producto_id: it.producto_id,
-          modo_ingreso: "empaque",
-          cantidad_ingresada: it.cantidad,
-          unidades_totales: it.unidades_totales,
-          costo_unitario_usd: it.costo_unitario_usd,
-          subtotal_usd: it.subtotal_usd
-        }]);
-
-        const prodActual = AppState.productos.find(p => p.id === it.producto_id);
-        const nuevoStock = Number(prodActual.stock_unidades || 0) + Number(it.unidades_totales || 0);
-
-        await supabaseClient.from("productos").update({
-          stock_unidades: nuevoStock,
-          costo_compra_usd: it.costo_unitario_usd,
-          precio_normal_usd: it.precio_normal_usd,
-          precio_mayorista_usd: it.precio_mayorista_usd,
-          precio_distribuidor_usd: it.precio_distribuidor_usd,
-          modificado_por: AppState.user.nombre,
-          modificado_en: new Date().toISOString()
-        }).eq("id", it.producto_id);
-
-        await supabaseClient.from("kardex_productos").insert([{
-          producto_id: it.producto_id,
-          tipo_movimiento: "CARGO_COMPRA",
-          referencia: `COMPRA ${compra.numero_documento}`,
-          cantidad_unidades: it.unidades_totales,
-          stock_resultante: nuevoStock,
-          costo_unitario_usd: it.costo_unitario_usd,
-          usuario_nombre: AppState.user.nombre
-        }]);
-
-        if (it.lleva_casillero && it.tipo_casillero_id && Number(it.cantidad_casilleros || 0) > 0) {
-          const tipoCas = AppState.tiposCasillero.find(t => t.id === it.tipo_casillero_id);
-          const cantCas = Number(it.cantidad_casilleros);
-          const montoBs = Number((cantCas * Number((tipoCas && tipoCas.costo_actual_bs) || 0)).toFixed(2));
-
-          await supabaseClient.from("movimientos_casilleros").insert([{
-            tipo_casillero_id: it.tipo_casillero_id,
-            entidad: "PROVEEDOR",
-            proveedor_id: provId,
-            compra_id: compra.id,
-            tipo_movimiento: "DEUDA_COMPRA",
-            cantidad: cantCas,
-            monto_bs: montoBs,
-            referencia: `COMPRA ${numDoc}`,
-            usuario_nombre: AppState.user.nombre
-          }]);
-
-          acumuladosPorCasillero[it.tipo_casillero_id] = (acumuladosPorCasillero[it.tipo_casillero_id] || 0) + cantCas;
-        }
-      }
-
-      for (const [tipoIdStr, cantSumada] of Object.entries(acumuladosPorCasillero)) {
-        const tipoId = parseInt(tipoIdStr, 10);
-        const tipoCas = AppState.tiposCasillero.find(t => t.id === tipoId);
-        if (tipoCas) {
-          await supabaseClient.from("tipos_casillero").update({
-            stock_almacen_vacios: Number(tipoCas.stock_almacen_vacios || 0) + cantSumada
-          }).eq("id", tipoId);
-        }
-      }
-
-      this.items = [];
-      showToast("Compra registrada, inventario, almacén y deuda de casilleros actualizados", "success");
-      await App.reloadAll();
+      closeModal();
+      showToast("Compra modificada correctamente", "success");
+      if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
     });
+  },
 
-    const filterCompras = () => {
-      const p = document.getElementById("flt-comp-prov").value;
-      const est = document.getElementById("flt-comp-est").value;
-      const doc = document.getElementById("flt-comp-doc").value.trim().toLowerCase();
-      const rows = AppState.compras.filter(c =>
-        (!p || String(c.proveedor_id) === p) &&
-        (!est || c.estado === est) &&
-        (!doc || c.numero_documento.toLowerCase().includes(doc))
-      );
-      document.getElementById("tbody-compras-hist").innerHTML = this.renderComprasRows(rows, provMap);
-    };
+  async anularCompra(id) {
+    if (typeof hasPerm === "function" && !hasPerm("compras", "eliminar") && !hasPerm("compras", "editar")) {
+      return showToast("Sin permiso para anular compras", "error");
+    }
+    const c = (AppState.compras || []).find(x => Number(x.id) === Number(id));
+    if (!c) return;
 
-    ["flt-comp-prov", "flt-comp-est", "flt-comp-doc"].forEach(id => {
-      document.getElementById(id).addEventListener("input", filterCompras);
-      document.getElementById(id).addEventListener("change", filterCompras);
-    });
+    const docLabel = c.numero_documento || c.id;
+    if (!confirm(`¿Anular la compra #${docLabel}? El documento quedará marcado como ANULADA y el saldo CxP en $0,00.`)) {
+      return;
+    }
+
+    const { error } = await supabaseClient
+      .from("compras")
+      .update({
+        estado: "ANULADA",
+        saldo_cxp_usd: 0,
+        modificado_por: AppState.user?.nombre || "",
+        modificado_en: new Date().toISOString()
+      })
+      .eq("id", c.id);
+
+    if (error) return showToast(error.message, "error");
+    showToast("Compra anulada correctamente", "success");
+    if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
+  }
+};
+
+const ComprasModule = {
+  ...ComprasHistorialMixin,
+
+  render(container) {
+    container.innerHTML = this.renderHistorialComprasCard();
+    this.bindHistorialComprasEvents();
   }
 };
