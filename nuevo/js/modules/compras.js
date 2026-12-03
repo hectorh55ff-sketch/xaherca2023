@@ -1,4 +1,445 @@
-const ComprasHistorialMixin = {
+const ComprasModule = {
+  itemsDraft: [],
+  editingCompraId: null,
+
+  getProveedorDiasCredito(provId) {
+    const prov = (AppState.proveedores || []).find(p => Number(p.id) === Number(provId));
+    return Number((prov && prov.dias_credito) || 0);
+  },
+
+  calcularFechaVencimiento(fechaEmisionStr, diasCredito) {
+    const base = fechaEmisionStr ? new Date(`${fechaEmisionStr}T12:00:00`) : new Date();
+    if (Number.isNaN(base.getTime())) return null;
+    base.setDate(base.getDate() + Math.max(0, Number(diasCredito || 0)));
+    return base.toISOString().slice(0, 10);
+  },
+
+  render(container) {
+    const proveedores = AppState.proveedores || [];
+    const productos = (AppState.productos || []).filter(p => p.activo !== false);
+    const tasa = Number(AppState.tasaActual || 1);
+
+    container.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <h3 id="comp-form-title">Registrar Nueva Compra / Factura de Proveedor</h3>
+          <span class="muted" style="font-size:0.82rem;">Tasa ref.: <strong>${fmtTasa(tasa)}</strong></span>
+        </div>
+
+        <form id="form-compra">
+          <div class="grid-4">
+            <div class="form-group">
+              <label>Proveedor</label>
+              <select id="comp-prov" required>
+                <option value="">-- Seleccionar proveedor --</option>
+                ${proveedores.map(p => `<option value="${p.id}" data-dias="${Number(p.dias_credito || 0)}">${escapeHtml(p.nombre)} (${Number(p.dias_credito || 0)}d)</option>`).join("")}
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label>N° Documento / Factura</label>
+              <input type="text" id="comp-doc" placeholder="Ej: 0005" required />
+            </div>
+
+            <div class="form-group">
+              <label>Fecha Emisión</label>
+              <input type="date" id="comp-emision" value="${new Date().toISOString().slice(0, 10)}" required />
+            </div>
+
+            <div class="form-group">
+              <label>Días Crédito / Vencimiento</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input type="number" min="0" id="comp-dias" value="0" style="width:78px;" />
+                <input type="date" id="comp-vence" />
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-4" style="background:#f8fafc; padding:10px; border-radius:8px; border:1px solid #e2e8f0; margin-bottom:12px;">
+            <div class="form-group" style="margin-bottom:0;">
+              <label>Producto (SKU)</label>
+              <select id="comp-item-prod">
+                <option value="">-- Seleccionar producto --</option>
+                ${productos.map(p => {
+                  const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+                  return `<option value="${p.id}" data-costo="${Number(p.costo_compra_usd || 0)}" data-upe="${upe}">${escapeHtml(p.sku)} — ${escapeHtml(p.nombre)} (${escapeHtml(p.presentacion || "emp")} x${upe})</option>`;
+                }).join("")}
+              </select>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label>Cantidad (Empaques / Und)</label>
+              <input type="number" min="0.01" step="0.01" id="comp-item-cant" value="1" />
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label>Costo Unitario ($)</label>
+              <input type="number" min="0" step="0.0001" id="comp-item-costo" value="0" />
+            </div>
+
+            <div class="form-group" style="margin-bottom:0; display:flex; align-items:flex-end;">
+              <button type="button" class="btn btn-outline" id="btn-add-comp-item" style="width:100%;">+ Agregar Ítem</button>
+            </div>
+          </div>
+
+          <div class="table-responsive" style="margin-bottom:12px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>SKU / Producto</th>
+                  <th>Presentación</th>
+                  <th>Cantidad</th>
+                  <th>Unidades Tot.</th>
+                  <th>Costo Unit. ($)</th>
+                  <th>Subtotal ($)</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-comp-items">
+                ${this.renderDraftItemsRows()}
+              </tbody>
+            </table>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+            <div id="comp-totales-box" style="font-size:0.9rem;">
+              ${this.renderTotalesHtml()}
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button type="submit" class="btn btn-primary" id="btn-save-compra">Guardar Compra</button>
+              <button type="button" class="btn btn-outline" id="btn-reset-compra">Limpiar</button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      ${this.renderHistorialComprasCard()}
+    `;
+
+    this.bindFormularioEvents();
+    this.bindHistorialComprasEvents();
+  },
+
+  renderDraftItemsRows() {
+    if (!this.itemsDraft.length) {
+      return `<tr><td colspan="7" class="text-center muted">No hay ítems agregados a la compra.</td></tr>`;
+    }
+
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
+
+    return this.itemsDraft.map((item, idx) => {
+      const p = prodMap[Number(item.producto_id)] || {};
+      const upe = Math.max(1, Number(item.unidades_por_empaque || p.unidades_por_empaque || 1));
+      const cant = Number(item.cantidad || 0);
+      const costo = Number(item.costo_unitario_usd || 0);
+      const undTotales = cant * upe;
+      const subtotal = cant * costo;
+
+      return `
+        <tr>
+          <td><strong>${escapeHtml(p.sku || "")}</strong> — ${escapeHtml(p.nombre || item.nombre || "Producto")}</td>
+          <td>${escapeHtml(p.presentacion || "unidad")} (${upe} und)</td>
+          <td>${cant}</td>
+          <td><strong>${undTotales}</strong> und</td>
+          <td>${fmtUSD(costo)}</td>
+          <td><strong>${fmtUSD(subtotal)}</strong></td>
+          <td>
+            <button type="button" class="btn btn-danger btn-sm" onclick="ComprasModule.removeDraftItem(${idx})">Quitar</button>
+          </td>
+        </tr>
+      `;
+    }).join("");
+  },
+
+  renderTotalesHtml() {
+    const tasa = Number(AppState.tasaActual || 1);
+    const totalUsd = this.itemsDraft.reduce(
+      (acc, item) => acc + Number(item.cantidad || 0) * Number(item.costo_unitario_usd || 0),
+      0
+    );
+    return `
+      Total Compra: <strong>${fmtUSD(totalUsd)}</strong>
+      <span class="muted">(${fmtBs(totalUsd * tasa)})</span>
+    `;
+  },
+
+  refreshDraftUI() {
+    const tbody = document.getElementById("tbody-comp-items");
+    if (tbody) tbody.innerHTML = this.renderDraftItemsRows();
+    const totBox = document.getElementById("comp-totales-box");
+    if (totBox) totBox.innerHTML = this.renderTotalesHtml();
+  },
+
+  removeDraftItem(index) {
+    this.itemsDraft.splice(index, 1);
+    this.refreshDraftUI();
+  },
+
+  syncVencimientoInput() {
+    const emisionEl = document.getElementById("comp-emision");
+    const diasEl = document.getElementById("comp-dias");
+    const venceEl = document.getElementById("comp-vence");
+    if (!emisionEl || !diasEl || !venceEl) return;
+
+    const vence = this.calcularFechaVencimiento(emisionEl.value, diasEl.value);
+    if (vence) venceEl.value = vence;
+  },
+
+  bindFormularioEvents() {
+    const provSel = document.getElementById("comp-prov");
+    const diasInp = document.getElementById("comp-dias");
+    const emisionInp = document.getElementById("comp-emision");
+    const prodSel = document.getElementById("comp-item-prod");
+    const costoInp = document.getElementById("comp-item-costo");
+
+    provSel?.addEventListener("change", () => {
+      const dias = this.getProveedorDiasCredito(provSel.value);
+      if (diasInp) diasInp.value = dias;
+      this.syncVencimientoInput();
+    });
+
+    diasInp?.addEventListener("input", () => this.syncVencimientoInput());
+    emisionInp?.addEventListener("change", () => this.syncVencimientoInput());
+    this.syncVencimientoInput();
+
+    prodSel?.addEventListener("change", () => {
+      const opt = prodSel.options[prodSel.selectedIndex];
+      const costo = Number(opt?.dataset?.costo || 0);
+      if (costoInp) costoInp.value = costo;
+    });
+
+    document.getElementById("btn-add-comp-item")?.addEventListener("click", () => {
+      const prodId = parseInt(prodSel?.value || "0", 10);
+      const cant = parseFloat(document.getElementById("comp-item-cant")?.value || "0");
+      const costo = parseFloat(costoInp?.value || "0");
+
+      if (!prodId || cant <= 0) {
+        return showToast("Selecciona un producto y una cantidad válida", "error");
+      }
+
+      const p = (AppState.productos || []).find(x => Number(x.id) === prodId);
+      const upe = Math.max(1, Number(p?.unidades_por_empaque || 1));
+
+      this.itemsDraft.push({
+        producto_id: prodId,
+        nombre: p?.nombre || "",
+        presentacion: p?.presentacion || "unidad",
+        unidades_por_empaque: upe,
+        cantidad: cant,
+        costo_unitario_usd: costo >= 0 ? costo : 0
+      });
+
+      this.refreshDraftUI();
+    });
+
+    document.getElementById("btn-reset-compra")?.addEventListener("click", () => {
+      this.resetFormulario();
+    });
+
+    document.getElementById("form-compra")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await this.guardarCompra();
+    });
+  },
+
+  resetFormulario() {
+    this.editingCompraId = null;
+    this.itemsDraft = [];
+    const form = document.getElementById("form-compra");
+    if (form) form.reset();
+    const titleEl = document.getElementById("comp-form-title");
+    if (titleEl) titleEl.textContent = "Registrar Nueva Compra / Factura de Proveedor";
+    const saveBtn = document.getElementById("btn-save-compra");
+    if (saveBtn) saveBtn.textContent = "Guardar Compra";
+    const emisionInp = document.getElementById("comp-emision");
+    if (emisionInp) emisionInp.value = new Date().toISOString().slice(0, 10);
+    this.syncVencimientoInput();
+    this.refreshDraftUI();
+  },
+
+  cargarCompraEnFormulario(compra) {
+    this.editingCompraId = compra.id;
+    const titleEl = document.getElementById("comp-form-title");
+    if (titleEl) {
+      titleEl.textContent = `Editando Compra #${compra.numero_documento || compra.id}`;
+    }
+    const saveBtn = document.getElementById("btn-save-compra");
+    if (saveBtn) saveBtn.textContent = "Actualizar Compra";
+
+    const provSel = document.getElementById("comp-prov");
+    if (provSel) provSel.value = compra.proveedor_id || "";
+
+    const docInp = document.getElementById("comp-doc");
+    if (docInp) docInp.value = compra.numero_documento || "";
+
+    const emisionInp = document.getElementById("comp-emision");
+    if (emisionInp) {
+      emisionInp.value = String(compra.fecha_emision || compra.creado_en || "").slice(0, 10);
+    }
+
+    const diasInp = document.getElementById("comp-dias");
+    if (diasInp) diasInp.value = Number(compra.dias_credito || 0);
+
+    const venceInp = document.getElementById("comp-vence");
+    if (venceInp && compra.fecha_vencimiento) {
+      venceInp.value = String(compra.fecha_vencimiento).slice(0, 10);
+    } else {
+      this.syncVencimientoInput();
+    }
+
+    const detalles = (AppState.comprasDetalle || []).filter(d => Number(d.compra_id) === Number(compra.id));
+    if (detalles.length) {
+      this.itemsDraft = detalles.map(d => {
+        const p = (AppState.productos || []).find(x => Number(x.id) === Number(d.producto_id));
+        const upe = Math.max(1, Number(d.unidades_por_empaque || p?.unidades_por_empaque || 1));
+        const undTot = Number(d.unidades_totales || 0);
+        const cant = d.cantidad !== undefined && d.cantidad !== null
+          ? Number(d.cantidad)
+          : (undTot / upe);
+        return {
+          producto_id: d.producto_id,
+          nombre: p?.nombre || "",
+          presentacion: p?.presentacion || "unidad",
+          unidades_por_empaque: upe,
+          cantidad: cant,
+          costo_unitario_usd: Number(d.costo_unitario_usd || 0)
+        };
+      });
+    } else {
+      this.itemsDraft = [];
+    }
+
+    this.refreshDraftUI();
+  },
+
+  async guardarCompra() {
+    const isEdit = Boolean(this.editingCompraId);
+    if (typeof hasPerm === "function") {
+      if (!isEdit && !hasPerm("compras", "crear")) {
+        return showToast("Sin permiso para registrar compras", "error");
+      }
+      if (isEdit && !hasPerm("compras", "editar")) {
+        return showToast("Sin permiso para editar compras", "error");
+      }
+    }
+
+    const provId = parseInt(document.getElementById("comp-prov")?.value || "0", 10);
+    const numDoc = (document.getElementById("comp-doc")?.value || "").trim();
+    const fechaEmision = document.getElementById("comp-emision")?.value || new Date().toISOString().slice(0, 10);
+    const diasCredito = parseInt(document.getElementById("comp-dias")?.value || "0", 10) || 0;
+    const fechaVencimiento = document.getElementById("comp-vence")?.value || this.calcularFechaVencimiento(fechaEmision, diasCredito);
+    const tasa = Number(AppState.tasaActual || 1);
+
+    if (!provId || !numDoc) {
+      return showToast("Completa el proveedor y el número de documento", "error");
+    }
+
+    if (!this.itemsDraft.length) {
+      return showToast("Agrega al menos un producto a la compra", "error");
+    }
+
+    const totalUsd = this.itemsDraft.reduce(
+      (acc, item) => acc + Number(item.cantidad || 0) * Number(item.costo_unitario_usd || 0),
+      0
+    );
+
+    if (isEdit) {
+      const anterior = (AppState.compras || []).find(c => Number(c.id) === Number(this.editingCompraId));
+      const pagadoAnterior = anterior
+        ? Math.max(0, Number(anterior.total_usd || 0) - Number(anterior.saldo_cxp_usd ?? anterior.total_usd ?? 0))
+        : 0;
+      const nuevoSaldo = Math.max(0, totalUsd - pagadoAnterior);
+      const nuevoEstado = nuevoSaldo <= 0 ? "PAGADA" : "PENDIENTE";
+
+      const { error } = await supabaseClient
+        .from("compras")
+        .update({
+          proveedor_id: provId,
+          numero_documento: numDoc,
+          fecha_emision: fechaEmision,
+          dias_credito: diasCredito,
+          fecha_vencimiento: fechaVencimiento,
+          total_usd: totalUsd,
+          saldo_cxp_usd: nuevoSaldo,
+          estado: nuevoEstado,
+          tasa_cambio: tasa,
+          modificado_por: AppState.user?.nombre || "",
+          modificado_en: new Date().toISOString()
+        })
+        .eq("id", this.editingCompraId);
+
+      if (error) return showToast(error.message, "error");
+      showToast("Compra actualizada correctamente", "success");
+      this.resetFormulario();
+      if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
+      return;
+    }
+
+    const { data: compraCreada, error: compErr } = await supabaseClient
+      .from("compras")
+      .insert([{
+        proveedor_id: provId,
+        numero_documento: numDoc,
+        fecha_emision: fechaEmision,
+        dias_credito: diasCredito,
+        fecha_vencimiento: fechaVencimiento,
+        total_usd: totalUsd,
+        saldo_cxp_usd: totalUsd,
+        estado: "PENDIENTE",
+        tasa_cambio: tasa,
+        creado_por: AppState.user?.nombre || ""
+      }])
+      .select()
+      .single();
+
+    if (compErr) return showToast(compErr.message, "error");
+
+    for (const item of this.itemsDraft) {
+      const upe = Math.max(1, Number(item.unidades_por_empaque || 1));
+      const undTotales = Math.round(Number(item.cantidad || 0) * upe);
+      const costoUnit = Number(item.costo_unitario_usd || 0);
+      const prod = (AppState.productos || []).find(p => Number(p.id) === Number(item.producto_id));
+
+      if (typeof supabaseClient.from === "function") {
+        await supabaseClient.from("compras_detalle").insert([{
+          compra_id: compraCreada.id,
+          producto_id: item.producto_id,
+          cantidad: Number(item.cantidad || 0),
+          unidades_por_empaque: upe,
+          unidades_totales: undTotales,
+          costo_unitario_usd: costoUnit
+        }]);
+      }
+
+      if (prod && undTotales > 0) {
+        const stockResultante = Number(prod.stock_unidades || 0) + undTotales;
+        await supabaseClient
+          .from("productos")
+          .update({
+            stock_unidades: stockResultante,
+            costo_compra_usd: costoUnit
+          })
+          .eq("id", prod.id);
+
+        await supabaseClient
+          .from("kardex_productos")
+          .insert([{
+            producto_id: prod.id,
+            tipo_movimiento: "COMPRA",
+            referencia: `COMPRA #${numDoc}`,
+            cantidad_unidades: undTotales,
+            stock_resultante: stockResultante,
+            costo_unitario_usd: costoUnit,
+            usuario_nombre: AppState.user?.nombre || ""
+          }]);
+      }
+    }
+
+    showToast("Compra registrada e inventario actualizado", "success");
+    this.resetFormulario();
+    if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
+  },
+
   renderHistorialComprasCard() {
     const proveedores = AppState.proveedores || [];
     const compras = AppState.compras || [];
@@ -155,14 +596,8 @@ const ComprasHistorialMixin = {
     }
     const c = (AppState.compras || []).find(x => Number(x.id) === Number(id));
     if (!c) return;
-
-    if (typeof this.cargarCompraEnFormulario === "function") {
-      this.cargarCompraEnFormulario(c);
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      return;
-    }
-
-    this.modificarCompraModal(id);
+    this.cargarCompraEnFormulario(c);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   },
 
   modificarCompraModal(id) {
@@ -280,14 +715,5 @@ const ComprasHistorialMixin = {
     if (error) return showToast(error.message, "error");
     showToast("Compra anulada correctamente", "success");
     if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
-  }
-};
-
-const ComprasModule = {
-  ...ComprasHistorialMixin,
-
-  render(container) {
-    container.innerHTML = this.renderHistorialComprasCard();
-    this.bindHistorialComprasEvents();
   }
 };
