@@ -1543,3 +1543,5 @@ window.abrirModalListaPreciosPdf = abrirModalListaPreciosPdf;
 window.cerrarModalListaPreciosPdf = cerrarModalListaPreciosPdf;
 window.generarListaPreciosPdfSql = generarListaPreciosPdfSql;
 
+
+¿Quieres que en el siguiente paso revisemos los resultados del conteo de tablas paralelas o actualicemos `productos-casilleros.js` completo con el consolidado de proveedores?
