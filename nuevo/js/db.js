@@ -10,6 +10,18 @@ const supabaseClient = window.supabase.createClient(
   }
 );
 
+async function safeSelect(tableName, orderCol = null, ascending = true, limitNum = null) {
+  try {
+    let query = supabaseClient.from(tableName).select("*");
+    if (orderCol) query = query.order(orderCol, { ascending });
+    if (limitNum) query = query.limit(limitNum);
+    const { data, error } = await query;
+    return { data: data || [], error: error || null };
+  } catch (err) {
+    return { data: [], error: err };
+  }
+}
+
 const DB = {
   async loadAll() {
     const [
@@ -31,44 +43,40 @@ const DB = {
       pedidosDetRes,
       facturasRes,
       facturasDetRes,
+      consolCargaRes,
       consolRes,
       cobranzasRes,
       pagosProvRes
     ] = await Promise.all([
-      supabaseClient.from("empresa").select("*").order("id", { ascending: true }).limit(1),
-      supabaseClient.from("roles").select("*").order("id", { ascending: true }),
-      supabaseClient.from("usuarios").select("*").order("id", { ascending: true }),
-      supabaseClient.from("historial_tasa_cambiaria").select("*").order("registrado_en", { ascending: false }),
-      supabaseClient.from("clientes").select("*").order("id", { ascending: false }),
-      supabaseClient.from("proveedores").select("*").order("id", { ascending: true }),
-      supabaseClient.from("categorias").select("*").order("nombre", { ascending: true }),
-      supabaseClient.from("tipos_casillero").select("*").order("id", { ascending: true }),
-      supabaseClient.from("historial_precio_casillero").select("*").order("registrado_en", { ascending: false }),
-      supabaseClient.from("movimientos_casilleros").select("*").order("fecha_movimiento", { ascending: false }),
-      supabaseClient.from("productos").select("*").order("id", { ascending: false }),
-      supabaseClient.from("kardex_productos").select("*").order("registrado_en", { ascending: false }),
-      supabaseClient.from("compras").select("*").order("creado_en", { ascending: false }),
-      supabaseClient.from("compras_detalle").select("*").order("id", { ascending: true }),
-      supabaseClient.from("pedidos").select("*").order("creado_en", { ascending: false }),
-      supabaseClient.from("pedidos_detalle").select("*").order("id", { ascending: true }),
-      supabaseClient.from("facturas").select("*").order("facturado_en", { ascending: false }),
-      supabaseClient.from("facturas_detalle").select("*").order("id", { ascending: true }),
-      supabaseClient.from("consolidaciones_carga").select("*").order("creado_en", { ascending: false }),
-      supabaseClient.from("cobranzas_clientes").select("*").order("registrado_en", { ascending: false }),
-      supabaseClient.from("pagos_proveedores").select("*").order("registrado_en", { ascending: false })
+      safeSelect("empresa", "id", true, 1),
+      safeSelect("roles", "id", true),
+      safeSelect("usuarios", "id", true),
+      safeSelect("historial_tasa_cambiaria", "registrado_en", false),
+      safeSelect("clientes", "id", false),
+      safeSelect("proveedores", "id", true),
+      safeSelect("categorias", "nombre", true),
+      safeSelect("tipos_casillero", "id", true),
+      safeSelect("historial_precio_casillero", "registrado_en", false),
+      safeSelect("movimientos_casilleros", "fecha_movimiento", false),
+      safeSelect("productos", "id", false),
+      safeSelect("kardex_productos", "registrado_en", false),
+      safeSelect("compras", "creado_en", false),
+      safeSelect("compras_detalle", "id", true),
+      safeSelect("pedidos", "creado_en", false),
+      safeSelect("pedidos_detalle", "id", true),
+      safeSelect("facturas", "facturado_en", false),
+      safeSelect("facturas_detalle", "id", true),
+      safeSelect("consolidaciones_carga", "creado_en", false),
+      safeSelect("consolidaciones", "id", false),
+      safeSelect("cobranzas_clientes", "registrado_en", false),
+      safeSelect("pagos_proveedores", "registrado_en", false)
     ]);
 
-    const errors = [
-      empresaRes.error, rolesRes.error, usuariosRes.error, tasasRes.error,
-      clientesRes.error, proveedoresRes.error, categoriasRes.error, casillerosRes.error,
-      histCasRes.error, movCasRes.error, productosRes.error, kardexRes.error,
-      comprasRes.error, comprasDetRes.error, pedidosRes.error, pedidosDetRes.error,
-      facturasRes.error, facturasDetRes.error, consolRes.error, cobranzasRes.error,
-      pagosProvRes.error
-    ].filter(Boolean);
-
-    if (errors.length > 0) {
-      throw new Error(errors[0].message);
+    if (usuariosRes.error) {
+      throw new Error(`Tabla usuarios: ${usuariosRes.error.message}`);
+    }
+    if (rolesRes.error) {
+      throw new Error(`Tabla roles: ${rolesRes.error.message}`);
     }
 
     AppState.empresa = (empresaRes.data && empresaRes.data[0]) || null;
@@ -97,7 +105,8 @@ const DB = {
     AppState.pedidosDetalle = pedidosDetRes.data || [];
     AppState.facturas = facturasRes.data || [];
     AppState.facturasDetalle = facturasDetRes.data || [];
-    AppState.consolidaciones = consolRes.data || [];
+    AppState.consolidaciones =
+      (consolRes.data && consolRes.data.length ? consolRes.data : consolCargaRes.data) || [];
     AppState.cobranzas = cobranzasRes.data || [];
     AppState.pagosProveedores = pagosProvRes.data || [];
 
