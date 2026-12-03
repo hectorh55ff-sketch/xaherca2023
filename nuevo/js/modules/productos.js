@@ -74,11 +74,10 @@ const ProductosModule = {
   formatPriceByCurrency(usdVal, moneda, tasa) {
     const usd = Number(usdVal || 0);
     const bs = usd * Number(tasa || AppState.tasaActual || 1);
-    if (moneda === "USD") return `<div><strong>${fmtUSD(usd)}</strong></div>`;
-    if (moneda === "BS") return `<div><strong>${fmtBs(bs)}</strong></div>`;
+    if (moneda === "USD") return `<span><strong>${fmtUSD(usd)}</strong></span>`;
+    if (moneda === "BS") return `<span><strong>${fmtBs(bs)}</strong></span>`;
     return `
-      <div><strong>${fmtUSD(usd)}</strong></div>
-      <div style="font-size:0.76rem; color:#475569;">${fmtBs(bs)}</div>
+      <div><strong>${fmtUSD(usd)}</strong> <span class="bs-sub">/ ${fmtBs(bs)}</span></div>
     `;
   },
 
@@ -118,7 +117,7 @@ const ProductosModule = {
           </label>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:10px;">
-          <button type="submit" class="btn btn-primary">Generar y Abrir Vista de Impresión</button>
+          <button type="submit" class="btn btn-primary">Generar Lista (Carta Vertical)</button>
         </div>
       </form>
     `);
@@ -163,17 +162,17 @@ const ProductosModule = {
     }
 
     const clienteLabelMap = {
-      todos: "Todos los Niveles de Precio",
+      todos: "Todos los Niveles",
       normal: "Cliente Normal",
       mayorista: "Cliente Mayorista",
       distribuidor: "Cliente Distribuidor"
     };
 
-    const placeholderImg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='44'%3E%3Crect width='44' height='44' rx='6' fill='%23f1f5f9'/%3E%3Ctext x='50%25' y='55%25' font-size='10' font-family='sans-serif' text-anchor='middle' fill='%2364748b'%3ESKU%3C/text%3E%3C/svg%3E";
+    const placeholderImg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28'%3E%3Crect width='28' height='28' rx='4' fill='%23f1f5f9'/%3E%3Ctext x='50%25' y='58%25' font-size='8' font-family='sans-serif' text-anchor='middle' fill='%2364748b'%3ESKU%3C/text%3E%3C/svg%3E";
 
     const priceHeaders = opts.tipoCliente === "todos"
-      ? `<th>Normal</th><th>Mayorista</th><th>Distribuidor</th>`
-      : `<th>Precio ${escapeHtml(clienteLabelMap[opts.tipoCliente] || "")}</th>`;
+      ? `<th class="num">Normal</th><th class="num">Mayorista</th><th class="num">Distribuidor</th>`
+      : `<th class="num">Precio ${escapeHtml(clienteLabelMap[opts.tipoCliente] || "")}</th>`;
 
     const sectionsHtml = grupos.length
       ? grupos.map(g => {
@@ -182,7 +181,7 @@ const ProductosModule = {
             const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
             const imgSrc = escapeHtml(p.imagen_url || placeholderImg);
             const casText = p.lleva_casillero
-              ? `<span class="cas-pill">${escapeHtml(casMap[p.tipo_casillero_id] || "Retornable")}</span>`
+              ? `<span class="cas-pill">${escapeHtml(casMap[p.tipo_casillero_id] || "Ret.")}</span>`
               : `<span class="muted">—</span>`;
 
             const priceCells = opts.tipoCliente === "todos"
@@ -205,14 +204,11 @@ const ProductosModule = {
               <tr>
                 <td class="img-col"><img src="${imgSrc}" alt="${escapeHtml(p.sku)}" class="thumb" /></td>
                 <td>
-                  <div class="sku-code">${escapeHtml(p.sku)}</div>
-                  <div class="sku-name">${escapeHtml(p.nombre)}</div>
+                  <span class="sku-code">${escapeHtml(p.sku)}</span>
+                  <span class="sku-name">${escapeHtml(p.nombre)}</span>
                 </td>
-                <td>
-                  <div>${escapeHtml(p.presentacion)}</div>
-                  <div class="sub-info">${upe} und/emp.</div>
-                </td>
-                <td>${casText}</td>
+                <td class="pres-col">${escapeHtml(p.presentacion)} <span class="sub-info">(${upe})</span></td>
+                <td class="cas-col">${casText}</td>
                 ${priceCells}
               </tr>
             `;
@@ -222,16 +218,16 @@ const ProductosModule = {
             <section class="cat-block" style="background:${pal.bg}; border-color:${pal.border};">
               <div class="cat-header" style="border-bottom-color:${pal.border};">
                 <span class="cat-dot" style="background:${pal.accent};"></span>
-                <h2 class="cat-title" style="color:${pal.badgeText};">${escapeHtml(g.nombre)}</h2>
-                <span class="cat-count" style="background:${pal.badgeBg}; color:${pal.badgeText};">${g.items.length} SKU</span>
+                <span class="cat-title" style="color:${pal.badgeText};">${escapeHtml(g.nombre)}</span>
+                <span class="cat-count" style="background:${pal.badgeBg}; color:${pal.badgeText};">${g.items.length}</span>
               </div>
               <table>
                 <thead>
                   <tr>
-                    <th style="width:54px;">Foto</th>
+                    <th style="width:34px;">Img</th>
                     <th>SKU / Producto</th>
-                    <th>Presentación</th>
-                    <th>Envase</th>
+                    <th style="width:92px;">Pres.</th>
+                    <th style="width:74px;">Envase</th>
                     ${priceHeaders}
                   </tr>
                 </thead>
@@ -244,7 +240,7 @@ const ProductosModule = {
         }).join("")
       : `<div class="empty-state">No hay productos que coincidan con los filtros seleccionados.</div>`;
 
-    const printWindow = window.open("", "_blank", "width=980,height=760");
+    const printWindow = window.open("", "_blank", "width=820,height=980");
     if (!printWindow) {
       return showToast("Permite las ventanas emergentes para imprimir la lista de precios", "error");
     }
@@ -256,152 +252,162 @@ const ProductosModule = {
         <meta charset="UTF-8" />
         <title>Lista de Precios — ${escapeHtml(emp.nombre)}</title>
         <style>
+          @page {
+            size: letter portrait;
+            margin: 9mm 8mm;
+          }
           * { box-sizing: border-box; margin: 0; padding: 0; }
           body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             background: #f8fafc;
             color: #1e293b;
-            padding: 24px;
-            line-height: 1.4;
+            padding: 10px;
+            line-height: 1.25;
+            font-size: 11px;
           }
           .sheet {
-            max-width: 1020px;
+            width: 100%;
+            max-width: 794px;
             margin: 0 auto;
             background: #ffffff;
-            border-radius: 14px;
-            padding: 28px;
-            box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+            border-radius: 8px;
+            padding: 12px 14px;
             border: 1px solid #e2e8f0;
           }
           .doc-header {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            gap: 20px;
-            padding-bottom: 18px;
-            border-bottom: 2px solid #e2e8f0;
-            margin-bottom: 22px;
-            flex-wrap: wrap;
+            gap: 10px;
+            padding-bottom: 8px;
+            border-bottom: 1.5px solid #cbd5e1;
+            margin-bottom: 10px;
           }
           .brand-box {
             display: flex;
             align-items: center;
-            gap: 14px;
+            gap: 9px;
           }
           .brand-logo {
-            width: 62px;
-            height: 62px;
+            width: 38px;
+            height: 38px;
             object-fit: contain;
-            border-radius: 10px;
+            border-radius: 6px;
             border: 1px solid #e2e8f0;
             background: #f8fafc;
-            padding: 4px;
+            padding: 2px;
           }
           .brand-logo-fallback {
-            width: 62px;
-            height: 62px;
-            border-radius: 10px;
+            width: 38px;
+            height: 38px;
+            border-radius: 6px;
             background: linear-gradient(135deg, #e0f2fe, #dcfce7);
             color: #0f172a;
             display: flex;
             align-items: center;
             justify-content: center;
             font-weight: 700;
-            font-size: 1.15rem;
+            font-size: 0.85rem;
             border: 1px solid #cbd5e1;
           }
-          .brand-name { font-size: 1.3rem; font-weight: 700; color: #0f172a; }
-          .brand-meta { font-size: 0.82rem; color: #64748b; margin-top: 2px; }
-          .list-meta { text-align: right; font-size: 0.83rem; color: #475569; }
-          .list-title { font-size: 1.05rem; font-weight: 700; color: #0f172a; margin-bottom: 4px; }
+          .brand-name { font-size: 0.98rem; font-weight: 700; color: #0f172a; }
+          .brand-meta { font-size: 0.72rem; color: #64748b; }
+          .list-meta { text-align: right; font-size: 0.72rem; color: #475569; }
+          .list-title { font-size: 0.86rem; font-weight: 700; color: #0f172a; }
           .cat-block {
             border: 1px solid;
-            border-radius: 12px;
-            padding: 14px 16px;
-            margin-bottom: 18px;
-            break-inside: avoid;
+            border-radius: 7px;
+            padding: 6px 8px;
+            margin-bottom: 8px;
           }
           .cat-header {
             display: flex;
             align-items: center;
-            gap: 8px;
-            padding-bottom: 8px;
-            margin-bottom: 10px;
+            gap: 6px;
+            padding-bottom: 4px;
+            margin-bottom: 4px;
             border-bottom: 1px solid;
+            break-after: avoid;
           }
-          .cat-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
-          .cat-title { font-size: 1rem; font-weight: 700; }
+          .cat-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+          .cat-title { font-size: 0.8rem; font-weight: 700; }
           .cat-count {
             margin-left: auto;
-            font-size: 0.74rem;
-            font-weight: 600;
-            padding: 2px 9px;
+            font-size: 0.66rem;
+            font-weight: 700;
+            padding: 1px 6px;
             border-radius: 999px;
           }
-          table { width: 100%; border-collapse: collapse; background: #ffffff; border-radius: 8px; overflow: hidden; }
+          table { width: 100%; border-collapse: collapse; background: #ffffff; border-radius: 5px; overflow: hidden; }
           th {
             text-align: left;
-            font-size: 0.75rem;
+            font-size: 0.65rem;
             text-transform: uppercase;
-            letter-spacing: 0.03em;
+            letter-spacing: 0.02em;
             color: #64748b;
             background: #f8fafc;
-            padding: 8px 10px;
+            padding: 3px 5px;
             border-bottom: 1px solid #e2e8f0;
           }
           td {
-            padding: 8px 10px;
+            padding: 3px 5px;
             border-bottom: 1px solid #f1f5f9;
             vertical-align: middle;
-            font-size: 0.86rem;
+            font-size: 0.74rem;
           }
+          tr { break-inside: avoid; }
           tr:last-child td { border-bottom: none; }
+          .img-col { padding: 2px 4px; }
           .thumb {
-            width: 40px;
-            height: 40px;
+            width: 24px;
+            height: 24px;
             object-fit: cover;
-            border-radius: 7px;
+            border-radius: 4px;
             border: 1px solid #e2e8f0;
             display: block;
           }
-          .sku-code { font-size: 0.75rem; font-weight: 700; color: #64748b; }
+          .sku-code { font-size: 0.68rem; font-weight: 700; color: #64748b; margin-right: 4px; }
           .sku-name { font-weight: 600; color: #0f172a; }
-          .sub-info { font-size: 0.75rem; color: #64748b; }
+          .pres-col { white-space: nowrap; font-size: 0.71rem; }
+          .sub-info { font-size: 0.67rem; color: #64748b; }
+          .cas-col { white-space: nowrap; }
           .cas-pill {
             display: inline-block;
-            font-size: 0.72rem;
-            padding: 2px 7px;
-            border-radius: 6px;
+            font-size: 0.64rem;
+            padding: 1px 5px;
+            border-radius: 4px;
             background: #fef3c7;
             color: #92400e;
             font-weight: 600;
           }
+          .bs-sub { font-size: 0.67rem; color: #475569; font-weight: 400; }
           .num { text-align: right; white-space: nowrap; }
           th.num { text-align: right; }
           .muted { color: #94a3b8; }
-          .empty-state { text-align: center; padding: 36px; color: #64748b; }
+          .empty-state { text-align: center; padding: 20px; color: #64748b; }
           .doc-footer {
-            margin-top: 16px;
-            padding-top: 12px;
+            margin-top: 8px;
+            padding-top: 6px;
             border-top: 1px solid #e2e8f0;
             display: flex;
             justify-content: space-between;
-            font-size: 0.78rem;
+            font-size: 0.68rem;
             color: #64748b;
           }
-          .no-print { margin-bottom: 16px; display: flex; justify-content: flex-end; }
+          .no-print { margin-bottom: 8px; display: flex; justify-content: flex-end; }
           .btn-print {
             background: #0f172a;
             color: #fff;
             border: none;
-            padding: 9px 16px;
-            border-radius: 8px;
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 0.76rem;
             font-weight: 600;
             cursor: pointer;
           }
           @media print {
             body { background: #fff; padding: 0; }
-            .sheet { box-shadow: none; border: none; padding: 10px; max-width: 100%; }
+            .sheet { border: none; padding: 0; max-width: 100%; border-radius: 0; }
             .no-print { display: none !important; }
           }
         </style>
@@ -409,7 +415,7 @@ const ProductosModule = {
       <body>
         <div class="sheet">
           <div class="no-print">
-            <button class="btn-print" onclick="window.print()">🖨️ Imprimir / Guardar PDF</button>
+            <button class="btn-print" onclick="window.print()">🖨️ Imprimir Carta Vertical</button>
           </div>
           <header class="doc-header">
             <div class="brand-box">
@@ -421,21 +427,21 @@ const ProductosModule = {
                 <div class="brand-meta">
                   ${emp.rif ? `RIF: <strong>${escapeHtml(emp.rif)}</strong>` : ""}
                   ${emp.telefono ? ` • Tel: ${escapeHtml(emp.telefono)}` : ""}
+                  ${emp.direccion ? ` • ${escapeHtml(emp.direccion)}` : ""}
                 </div>
-                ${emp.direccion ? `<div class="brand-meta">${escapeHtml(emp.direccion)}</div>` : ""}
               </div>
             </div>
             <div class="list-meta">
-              <div class="list-title">Lista de Precios</div>
-              <div>Segmento: <strong>${escapeHtml(clienteLabelMap[opts.tipoCliente] || opts.tipoCliente)}</strong></div>
-              <div>Fecha: ${fmtFecha(new Date().toISOString().slice(0, 10))} • Tasa: ${fmtTasa(tasa)}</div>
+              <div class="list-title">Lista de Precios (Carta)</div>
+              <div><strong>${escapeHtml(clienteLabelMap[opts.tipoCliente] || opts.tipoCliente)}</strong> • ${fmtFecha(new Date().toISOString().slice(0, 10))}</div>
+              <div>Tasa: <strong>${fmtTasa(tasa)}</strong></div>
             </div>
           </header>
 
           ${sectionsHtml}
 
           <footer class="doc-footer">
-            <span>Precios sujetos a cambio sin previo aviso • Tasa de referencia: ${fmtTasa(tasa)}</span>
+            <span>Precios sujetos a cambio • Tasa ref.: ${fmtTasa(tasa)}</span>
             <span>${escapeHtml(emp.nombre)}</span>
           </footer>
         </div>
