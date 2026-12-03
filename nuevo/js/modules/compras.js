@@ -62,15 +62,19 @@ const ComprasModule = {
                 <input type="number" step="0.01" min="0.01" id="comp-cant" value="1" />
               </div>
               <div class="form-group">
+                <label>Casilleros a deber Prov.</label>
+                <input type="number" min="0" id="comp-cas-cant" value="0" />
+              </div>
+              <div class="form-group">
                 <label>Precio Compra ($)</label>
                 <input type="number" step="0.0001" min="0" id="comp-pcompra" value="0" />
               </div>
+            </div>
+            <div class="grid-4">
               <div class="form-group">
                 <label>Precio Venta Normal ($)</label>
                 <input type="number" step="0.0001" min="0" id="comp-pventa" value="0" />
               </div>
-            </div>
-            <div class="grid-3">
               <div class="form-group">
                 <label>Precio Mayorista ($)</label>
                 <input type="number" step="0.0001" min="0" id="comp-pmay" value="0" />
@@ -93,6 +97,7 @@ const ComprasModule = {
                   <th>Producto</th>
                   <th>Cant.</th>
                   <th>Unidades</th>
+                  <th>Casilleros</th>
                   <th>Costo $</th>
                   <th>Subtotal $</th>
                   <th>Quitar</th>
@@ -166,7 +171,7 @@ const ComprasModule = {
 
   renderCompItems() {
     if (!this.items.length) {
-      return `<tr><td colspan="7" class="text-center muted">Agrega productos a la compra.</td></tr>`;
+      return `<tr><td colspan="8" class="text-center muted">Agrega productos a la compra.</td></tr>`;
     }
     return this.items.map((it, idx) => `
       <tr>
@@ -174,6 +179,7 @@ const ComprasModule = {
         <td>${escapeHtml(it.nombre)}</td>
         <td>${it.cantidad}</td>
         <td>${it.unidades_totales} und</td>
+        <td>${it.cantidad_casilleros > 0 ? `${it.cantidad_casilleros} cas.` : "-"}</td>
         <td>${fmtUSD(it.costo_unitario_usd)}</td>
         <td><strong>${fmtUSD(it.subtotal_usd)}</strong></td>
         <td><button type="button" class="btn btn-danger btn-sm" onclick="ComprasModule.removeItem(${idx})">✕</button></td>
@@ -202,6 +208,17 @@ const ComprasModule = {
   },
 
   bindEvents(provMap) {
+    const syncCasDefault = () => {
+      const prod = AppState.productos.find(x => x.id === parseInt(document.getElementById("comp-prod").value, 10));
+      const cant = parseFloat(document.getElementById("comp-cant").value) || 0;
+      const casInput = document.getElementById("comp-cas-cant");
+      if (prod && prod.lleva_casillero && prod.tipo_casillero_id) {
+        casInput.value = Math.round(cant);
+      } else {
+        casInput.value = 0;
+      }
+    };
+
     document.getElementById("comp-prov").addEventListener("change", (e) => {
       const opt = e.target.selectedOptions[0];
       if (opt && opt.dataset.dias) {
@@ -216,7 +233,10 @@ const ComprasModule = {
       document.getElementById("comp-pventa").value = p.precio_normal_usd;
       document.getElementById("comp-pmay").value = p.precio_mayorista_usd;
       document.getElementById("comp-pdist").value = p.precio_distribuidor_usd;
+      syncCasDefault();
     });
+
+    document.getElementById("comp-cant").addEventListener("input", syncCasDefault);
 
     document.getElementById("btn-add-comp-item").addEventListener("click", () => {
       const prodId = parseInt(document.getElementById("comp-prod").value, 10);
@@ -225,11 +245,13 @@ const ComprasModule = {
 
       const cant = parseFloat(document.getElementById("comp-cant").value) || 0;
       const costo = parseFloat(document.getElementById("comp-pcompra").value) || 0;
+      const casCant = parseInt(document.getElementById("comp-cas-cant").value, 10) || 0;
       if (cant <= 0) return showToast("Cantidad inválida", "error");
 
       const upe = Math.max(1, Number(prod.unidades_por_empaque || 1));
       const unidadesTotales = Math.round(cant * upe);
       const subtotal = Number((cant * costo).toFixed(2));
+      const aplicaCas = Boolean(prod.lleva_casillero && prod.tipo_casillero_id && casCant > 0);
 
       this.items.push({
         producto_id: prod.id,
@@ -241,7 +263,10 @@ const ComprasModule = {
         precio_normal_usd: parseFloat(document.getElementById("comp-pventa").value) || prod.precio_normal_usd,
         precio_mayorista_usd: parseFloat(document.getElementById("comp-pmay").value) || prod.precio_mayorista_usd,
         precio_distribuidor_usd: parseFloat(document.getElementById("comp-pdist").value) || prod.precio_distribuidor_usd,
-        subtotal_usd: subtotal
+        subtotal_usd: subtotal,
+        lleva_casillero: aplicaCas,
+        tipo_casillero_id: aplicaCas ? prod.tipo_casillero_id : null,
+        cantidad_casilleros: aplicaCas ? casCant : 0
       });
 
       document.getElementById("tbody-comp-items").innerHTML = this.renderCompItems();
@@ -303,6 +328,7 @@ const ComprasModule = {
       if (!hasPerm("compras", "crear")) return showToast("Sin permiso para registrar compras", "error");
       if (!this.items.length) return showToast("Agrega al menos un producto", "error");
 
+      const numDoc = document.getElementById("comp-doc").value.trim();
       const provId = parseInt(document.getElementById("comp-prov").value, 10);
       const fechaEmision = document.getElementById("comp-fecha").value;
       const diasCred = parseInt(document.getElementById("comp-dias").value, 10) || 0;
@@ -313,7 +339,7 @@ const ComprasModule = {
       const tasa = DB.getTasaPorFecha(fechaEmision);
 
       const { data: compra, error } = await supabaseClient.from("compras").insert([{
-        numero_documento: document.getElementById("comp-doc").value.trim(),
+        numero_documento: numDoc,
         proveedor_id: provId,
         fecha_emision: fechaEmision,
         dias_credito: diasCred,
@@ -360,10 +386,28 @@ const ComprasModule = {
           costo_unitario_usd: it.costo_unitario_usd,
           usuario_nombre: AppState.user.nombre
         }]);
+
+        if (it.lleva_casillero && it.tipo_casillero_id && Number(it.cantidad_casilleros || 0) > 0) {
+          const tipoCas = AppState.tiposCasillero.find(t => t.id === it.tipo_casillero_id);
+          const cantCas = Number(it.cantidad_casilleros);
+          const montoBs = Number((cantCas * Number((tipoCas && tipoCas.costo_actual_bs) || 0)).toFixed(2));
+
+          await supabaseClient.from("movimientos_casilleros").insert([{
+            tipo_casillero_id: it.tipo_casillero_id,
+            entidad: "PROVEEDOR",
+            proveedor_id: provId,
+            compra_id: compra.id,
+            tipo_movimiento: "DEUDA_COMPRA",
+            cantidad: cantCas,
+            monto_bs: montoBs,
+            referencia: `COMPRA ${numDoc}`,
+            usuario_nombre: AppState.user.nombre
+          }]);
+        }
       }
 
       this.items = [];
-      showToast("Compra registrada, inventario actualizado y CxP generada", "success");
+      showToast("Compra registrada, inventario y cuenta por pagar de casilleros actualizados", "success");
       await App.reloadAll();
     });
 
