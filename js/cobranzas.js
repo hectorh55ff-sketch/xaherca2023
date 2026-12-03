@@ -8,6 +8,7 @@ let _cbProductos = [];
 let _cbSubpestana = 'analisis';
 let _cbFacturaAbonoActiva = null;
 let _cbErroresCarga = [];
+const _cbClientesExpandidos = new Set();
 
 const _CB_TIPOS_PAGO = [
   'Efectivo USD',
@@ -37,7 +38,6 @@ function _cbNum(val, def = 0) {
   if (typeof _parsearNumeroPf === 'function') return _parsearNumeroPf(val, def);
   const s = String(val ?? '').trim();
   if (!s) return def;
-  // Soporta formato "928,5454" o "1,234.56" o "928.5454"
   let limpio = s.replace(/[^0-9.,-]/g, '');
   if (limpio.includes(',') && limpio.includes('.')) {
     if (limpio.lastIndexOf(',') > limpio.lastIndexOf('.')) {
@@ -108,6 +108,17 @@ function _cbFechaHora(iso) {
 function _cbUsuario() {
   if (typeof _usuarioActualPf === 'function') return _usuarioActualPf();
   return 'Administrador';
+}
+
+function _cbNormNombre(nom) {
+  return String(nom || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function _cbClaveCliente(cliId, cliNombre) {
+  if (cliId != null && String(cliId).trim() !== '') {
+    return `id:${String(cliId).trim()}`;
+  }
+  return `nom:${_cbNormNombre(cliNombre) || 'cliente'}`;
 }
 
 function _cbTasaActiva() {
@@ -241,11 +252,23 @@ function _cbSiguienteRecibo(prefijo = 'COB') {
 
 function _cbResumenCasillerosPorCliente() {
   const mapa = new Map();
+  const indiceNombre = new Map();
 
   const asegurar = (cliId, cliNombre) => {
-    const key = cliId != null && String(cliId).trim() !== ''
-      ? `id:${cliId}`
-      : `nom:${String(cliNombre || 'Cliente').trim().toLowerCase()}`;
+    const nomNorm = _cbNormNombre(cliNombre);
+    let key = _cbClaveCliente(cliId, cliNombre);
+    if ((!cliId || String(cliId).trim() === '') && nomNorm && indiceNombre.has(nomNorm)) {
+      key = indiceNombre.get(nomNorm);
+    } else if (cliId != null && String(cliId).trim() !== '' && nomNorm && indiceNombre.has(nomNorm)) {
+      const previaKey = indiceNombre.get(nomNorm);
+      if (previaKey !== key && mapa.has(previaKey)) {
+        const prevRow = mapa.get(previaKey);
+        mapa.delete(previaKey);
+        mapa.set(key, { ...prevRow, key, cliente_id: cliId, cliente_nombre: cliNombre || prevRow.cliente_nombre });
+        indiceNombre.set(nomNorm, key);
+      }
+    }
+
     if (!mapa.has(key)) {
       mapa.set(key, {
         key,
@@ -258,6 +281,7 @@ function _cbResumenCasillerosPorCliente() {
         monto_cobrado_usd: 0,
         monto_cobrado_bs: 0
       });
+      if (nomNorm) indiceNombre.set(nomNorm, key);
     }
     return mapa.get(key);
   };
@@ -295,6 +319,72 @@ function _cbResumenCasillerosPorCliente() {
   return lista.sort((a, b) => b.pendientes - a.pendientes || a.cliente_nombre.localeCompare(b.cliente_nombre, 'es'));
 }
 
+function _cbResumenCuentasPorCliente() {
+  const mapa = new Map();
+  const casMap = new Map();
+  for (const r of _cbResumenCasillerosPorCliente()) {
+    casMap.set(r.key, r.pendientes);
+    const nn = _cbNormNombre(r.cliente_nombre);
+    if (nn) casMap.set(`nom:${nn}`, r.pendientes);
+  }
+
+  for (const fac of _cbFacturas) {
+    if (String(fac.estado || 'emitida').toLowerCase() === 'anulada') continue;
+    const key = _cbClaveCliente(fac.cliente_id, fac.cliente_nombre);
+    if (!mapa.has(key)) {
+      mapa.set(key, {
+        key,
+        cliente_id: fac.cliente_id ?? null,
+        cliente_nombre: fac.cliente_nombre || 'Cliente',
+        facturas: [],
+        facturas_pendientes: 0,
+        total_usd: 0,
+        total_bs: 0,
+        pagado_usd: 0,
+        saldo_usd: 0,
+        saldo_bs: 0,
+        max_dias: 0,
+        casilleros_pendientes: 0
+      });
+    }
+    const row = mapa.get(key);
+    const totUsd = Math.max(0, _cbNum(fac.total_usd, 0));
+    const totBs = Math.max(0, _cbNum(fac.total_bs, 0));
+    const salUsd = _cbSaldoUsdFactura(fac);
+    const salBs = _cbSaldoBsFactura(fac);
+    const pagUsd = Math.max(0, totUsd - salUsd);
+    const dias = _cbDiasAntiguedad(fac);
+
+    row.facturas.push(fac);
+    row.total_usd += totUsd;
+    row.total_bs += totBs;
+    row.pagado_usd += pagUsd;
+    row.saldo_usd += salUsd;
+    row.saldo_bs += salBs;
+    if (salUsd > 0.009) {
+      row.facturas_pendientes += 1;
+      if (dias > row.max_dias) row.max_dias = dias;
+    }
+  }
+
+  const lista = Array.from(mapa.values()).map(r => {
+    const nn = `nom:${_cbNormNombre(r.cliente_nombre)}`;
+    r.casilleros_pendientes = casMap.get(r.key) ?? casMap.get(nn) ?? 0;
+    return r;
+  });
+
+  return lista.sort((a, b) => b.saldo_usd - a.saldo_usd || a.cliente_nombre.localeCompare(b.cliente_nombre, 'es'));
+}
+
+function toggleDetalleClienteCxC(clienteKey) {
+  if (_cbClientesExpandidos.has(clienteKey)) {
+    _cbClientesExpandidos.delete(clienteKey);
+  } else {
+    _cbClientesExpandidos.add(clienteKey);
+  }
+  renderizarCuentasPorCobrarCb();
+}
+
 function obtenerPlantillaCobranzas() {
   return `
     <style>
@@ -315,6 +405,7 @@ function obtenerPlantillaCobranzas() {
       .cb-table { width:100%; border-collapse:collapse; font-size:12px; min-width:560px; margin-top:0; }
       .cb-table th { background:#f8fafc; padding:8px; text-align:left; font-size:11px; color:#475569; border-bottom:1px solid #e2e8f0; white-space:nowrap; }
       .cb-table td { padding:8px; border-bottom:1px solid #f1f5f9; vertical-align:middle; font-size:12px; }
+      .cb-subpanel { background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:10px 12px; margin:6px 0; }
       .cb-mini { display:block; font-size:10.5px; color:#64748b; margin-top:2px; }
       .cb-subvista { display:none; }
       .cb-subvista.activa { display:block; }
@@ -335,7 +426,7 @@ function obtenerPlantillaCobranzas() {
         <div>
           <h4 style="margin:0; font-size:17px; color:#0f172a;">Gestión Integral de Cobranzas y Casilleros</h4>
           <small style="color:#64748b; font-size:12px;">
-            Análisis de cartera, cuentas por cobrar por tipo de pago, pagos/devoluciones de casilleros e historial con anulación.
+            Análisis de cartera, cuentas por cobrar globales por cliente con desglose de facturas, casilleros e historial con anulación.
           </small>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -448,16 +539,13 @@ function obtenerPlantillaCobranzas() {
         </div>
       </div>
 
-      <!-- SUBPESTAÑA 2: CUENTAS POR COBRAR -->
+      <!-- SUBPESTAÑA 2: CUENTAS POR COBRAR GLOBALES POR CLIENTE -->
       <div id="cb-vista-cxc" class="cb-subvista">
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; align-items:center;">
-          <input id="cb-cxc-buscar" type="text" placeholder="Buscar por N° factura o cliente..." oninput="renderizarCuentasPorCobrarCb()" style="flex:1 1 220px; padding:7px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:7px;" />
-          <select id="cb-cxc-estado" onchange="renderizarCuentasPorCobrarCb()" style="width:auto; min-width:160px; padding:7px 10px; font-size:12.5px;">
-            <option value="pendientes">Pendientes y Parciales</option>
-            <option value="pendiente">Solo Pendientes</option>
-            <option value="parcial">Solo Parciales</option>
-            <option value="pagada">Pagadas</option>
-            <option value="todas">Todas las facturas</option>
+          <input id="cb-cxc-buscar" type="text" placeholder="Buscar por cliente o N° de factura..." oninput="renderizarCuentasPorCobrarCb()" style="flex:1 1 220px; padding:7px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:7px;" />
+          <select id="cb-cxc-estado" onchange="renderizarCuentasPorCobrarCb()" style="width:auto; min-width:170px; padding:7px 10px; font-size:12.5px;">
+            <option value="con_saldo">Clientes con saldo pendiente</option>
+            <option value="todos">Todos los clientes con facturas</option>
           </select>
         </div>
 
@@ -465,18 +553,17 @@ function obtenerPlantillaCobranzas() {
           <table class="cb-table">
             <thead>
               <tr>
-                <th>Factura / Fecha</th>
                 <th>Cliente</th>
-                <th style="text-align:right;">Antigüedad</th>
-                <th style="text-align:right;">Total Factura</th>
+                <th style="text-align:right;">Facturas Pend.</th>
+                <th style="text-align:right;">Casilleros Pend.</th>
+                <th style="text-align:right;">Total Facturado</th>
                 <th style="text-align:right;">Pagado</th>
-                <th style="text-align:right;">Saldo Pendiente</th>
-                <th>Estado</th>
-                <th>Acción</th>
+                <th style="text-align:right;">Saldo Global</th>
+                <th>Detalle</th>
               </tr>
             </thead>
             <tbody id="cb-tabla-cxc">
-              <tr><td colspan="8">Cargando cuentas por cobrar...</td></tr>
+              <tr><td colspan="7">Cargando cuentas por cobrar...</td></tr>
             </tbody>
           </table>
         </div>
@@ -727,7 +814,7 @@ function renderizarAnalisisCobranzaCb() {
   const cobUsd = cobrosActivos.reduce((acc, c) => acc + _cbNum(c.monto_usd, 0), 0) + casActivos.reduce((acc, m) => acc + _cbNum(m.monto_usd, 0), 0);
   const cobBs = cobrosActivos.reduce((acc, c) => acc + _cbNum(c.monto_bs, 0), 0) + casActivos.reduce((acc, m) => acc + _cbNum(m.monto_bs, 0), 0);
 
-  const clientesDeudores = new Set(conSaldo.map(f => String(f.cliente_id || f.cliente_nombre || '')).filter(Boolean));
+  const clientesDeudores = new Set(conSaldo.map(f => _cbClaveCliente(f.cliente_id, f.cliente_nombre)).filter(Boolean));
   const resumenCas = _cbResumenCasillerosPorCliente();
   const casPendTotal = resumenCas.reduce((acc, r) => acc + r.pendientes, 0);
   const casCobUsd = casActivos.reduce((acc, m) => acc + _cbNum(m.monto_usd, 0), 0);
@@ -794,34 +881,20 @@ function renderizarAnalisisCobranzaCb() {
       `).join('');
   }
 
-  const mapaCli = new Map();
-  for (const f of conSaldo) {
-    const key = String(f.cliente_id || f.cliente_nombre || 'Cliente');
-    const row = mapaCli.get(key) || { nombre: f.cliente_nombre || 'Cliente', fac: 0, usd: 0, bs: 0 };
-    row.fac += 1;
-    row.usd += _cbSaldoUsdFactura(f);
-    row.bs += _cbSaldoBsFactura(f);
-    mapaCli.set(key, row);
-  }
-  const mapaCasCli = new Map(resumenCas.map(r => [String(r.cliente_id || r.cliente_nombre), r.pendientes]));
-
+  const filasCli = _cbResumenCuentasPorCliente().filter(r => r.saldo_usd > 0.009 || r.casilleros_pendientes > 0);
   const tbodyCli = document.getElementById('cb-analisis-clientes-tbody');
   if (tbodyCli) {
-    const filasCli = Array.from(mapaCli.values()).sort((a, b) => b.usd - a.usd);
     tbodyCli.innerHTML = filasCli.length === 0
       ? '<tr><td colspan="5" class="cb-mini">No hay clientes con saldo pendiente.</td></tr>'
-      : filasCli.map(r => {
-        const casPend = mapaCasCli.get(String(r.nombre)) || 0;
-        return `
-          <tr>
-            <td><strong>${_cbEsc(r.nombre)}</strong></td>
-            <td style="text-align:right;">${r.fac}</td>
-            <td style="text-align:right;">${casPend}</td>
-            <td style="text-align:right;"><strong>${_cbUsd(r.usd)}</strong></td>
-            <td style="text-align:right;">${_cbBs(r.bs, 2)}</td>
-          </tr>
-        `;
-      }).join('');
+      : filasCli.map(r => `
+        <tr>
+          <td><strong>${_cbEsc(r.cliente_nombre)}</strong></td>
+          <td style="text-align:right;">${r.facturas_pendientes}</td>
+          <td style="text-align:right;">${r.casilleros_pendientes}</td>
+          <td style="text-align:right;"><strong>${_cbUsd(r.saldo_usd)}</strong></td>
+          <td style="text-align:right;">${_cbBs(r.saldo_bs, 2)}</td>
+        </tr>
+      `).join('');
   }
 }
 
@@ -830,62 +903,121 @@ function renderizarCuentasPorCobrarCb() {
   if (!tbody) return;
 
   const q = (document.getElementById('cb-cxc-buscar')?.value || '').trim().toLowerCase();
-  const filtroEst = document.getElementById('cb-cxc-estado')?.value || 'pendientes';
+  const filtroEst = document.getElementById('cb-cxc-estado')?.value || 'con_saldo';
 
-  const lista = _cbFacturas.filter(fac => {
-    const estFac = String(fac.estado || 'emitida').toLowerCase();
-    if (estFac === 'anulada' && filtroEst !== 'todas') return false;
-
-    const estCob = _cbEstadoCobroFactura(fac);
-    if (filtroEst === 'pendientes' && !['pendiente', 'parcial'].includes(estCob)) return false;
-    if (['pendiente', 'parcial', 'pagada'].includes(filtroEst) && estCob !== filtroEst) return false;
-
+  const clientesResumen = _cbResumenCuentasPorCliente().filter(cli => {
+    if (filtroEst === 'con_saldo' && cli.saldo_usd <= 0.009 && cli.casilleros_pendientes <= 0) {
+      return false;
+    }
     if (!q) return true;
-    const nro = String(fac.numero_factura || fac.id || '').toLowerCase();
-    const cli = String(fac.cliente_nombre || '').toLowerCase();
-    return nro.includes(q) || cli.includes(q);
+    const matchCli = String(cli.cliente_nombre || '').toLowerCase().includes(q);
+    const matchFac = cli.facturas.some(f => String(f.numero_factura || f.id || '').toLowerCase().includes(q));
+    return matchCli || matchFac;
   });
 
-  if (lista.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8">No hay facturas que coincidan con el filtro.</td></tr>';
+  if (clientesResumen.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7">No hay clientes con cuentas por cobrar que coincidan con el filtro.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = lista.map(fac => {
-    const idJs = _cbJsStr(fac.id);
-    const nro = fac.numero_factura || `FAC-${fac.id}`;
-    const fecha = _cbFecha(fac.fecha_emision || fac.fecha_creacion || fac.created_at);
-    const dias = _cbDiasAntiguedad(fac);
-    const totUsd = _cbNum(fac.total_usd, 0);
-    const totBs = _cbNum(fac.total_bs, 0);
-    const salUsd = _cbSaldoUsdFactura(fac);
-    const salBs = _cbSaldoBsFactura(fac);
-    const pagUsd = Math.max(0, totUsd - salUsd);
-    const estCob = _cbEstadoCobroFactura(fac);
+  const filasHtml = [];
+  for (const cli of clientesResumen) {
+    const keyJs = _cbJsStr(cli.key);
+    const expandida = _cbClientesExpandidos.has(cli.key);
 
-    const badge = estCob === 'pagada'
-      ? '<span class="badge-estado-activo" style="font-size:10.5px; padding:2px 7px;">Pagada</span>'
-      : estCob === 'parcial'
-        ? '<span class="badge-estado-activo" style="font-size:10.5px; padding:2px 7px; background:#fef3c7; color:#92400e; border-color:#fcd34d;">Parcial</span>'
-        : '<span class="badge-estado-inactivo" style="font-size:10.5px; padding:2px 7px;">Pendiente</span>';
-
-    return `
+    filasHtml.push(`
       <tr>
-        <td><strong>${_cbEsc(nro)}</strong><span class="cb-mini">${_cbEsc(fecha)}</span></td>
-        <td><strong>${_cbEsc(fac.cliente_nombre || 'Cliente')}</strong></td>
-        <td style="text-align:right;">${dias} d</td>
-        <td style="text-align:right;"><strong>${_cbUsd(totUsd)}</strong><span class="cb-mini">${_cbBs(totBs, 2)}</span></td>
-        <td style="text-align:right;">${_cbUsd(pagUsd)}</td>
-        <td style="text-align:right;"><strong style="color:#b91c1c;">${_cbUsd(salUsd)}</strong><span class="cb-mini">${_cbBs(salBs, 2)}</span></td>
-        <td>${badge}</td>
         <td>
-          ${salUsd > 0.009 && String(fac.estado || '').toLowerCase() !== 'anulada'
-            ? `<button type="button" class="btn-accion-admin btn-primary-admin pf-btn-sm" onclick="abrirModalPagoFacturaCb('${idJs}')">Cobrar</button>`
-            : '—'}
+          <strong>${_cbEsc(cli.cliente_nombre)}</strong>
+          <span class="cb-mini">${cli.facturas.length} factura(s) · Máx. antigüedad: ${cli.max_dias} d</span>
+        </td>
+        <td style="text-align:right;"><strong>${cli.facturas_pendientes}</strong></td>
+        <td style="text-align:right;"><strong>${cli.casilleros_pendientes}</strong></td>
+        <td style="text-align:right;"><strong>${_cbUsd(cli.total_usd)}</strong><span class="cb-mini">${_cbBs(cli.total_bs, 2)}</span></td>
+        <td style="text-align:right;">${_cbUsd(cli.pagado_usd)}</td>
+        <td style="text-align:right;">
+          <strong style="color:${cli.saldo_usd > 0.009 ? '#b91c1c' : '#15803d'};">${_cbUsd(cli.saldo_usd)}</strong>
+          <span class="cb-mini">${_cbBs(cli.saldo_bs, 2)}</span>
+        </td>
+        <td>
+          <button type="button" class="btn-accion-admin btn-secundario-admin pf-btn-sm" onclick="toggleDetalleClienteCxC('${keyJs}')">
+            ${expandida ? 'Ocultar facturas' : 'Ver facturas'}
+          </button>
         </td>
       </tr>
-    `;
-  }).join('');
+    `);
+
+    if (expandida) {
+      const facturasOrdenadas = [...cli.facturas].sort((a, b) => _cbSaldoUsdFactura(b) - _cbSaldoUsdFactura(a));
+      const detalleFacturas = facturasOrdenadas.map(fac => {
+        const idJs = _cbJsStr(fac.id);
+        const nro = fac.numero_factura || `FAC-${fac.id}`;
+        const fecha = _cbFecha(fac.fecha_emision || fac.fecha_creacion || fac.created_at);
+        const dias = _cbDiasAntiguedad(fac);
+        const totUsd = _cbNum(fac.total_usd, 0);
+        const salUsd = _cbSaldoUsdFactura(fac);
+        const salBs = _cbSaldoBsFactura(fac);
+        const casFac = _cbCasillerosFactura(fac);
+        const estCob = _cbEstadoCobroFactura(fac);
+        const items = _cbItemsFactura(fac);
+        const resumenItems = items.length
+          ? items.map(it => `${_cbEsc(it.nombre || it.producto_nombre || it.sku || 'Ítem')} (${_cbNum(it.cantidad, 1)})`).join(', ')
+          : 'Sin detalle de ítems';
+
+        const badge = estCob === 'pagada'
+          ? '<span class="badge-estado-activo" style="font-size:10.5px; padding:2px 7px;">Pagada</span>'
+          : estCob === 'parcial'
+            ? '<span class="badge-estado-activo" style="font-size:10.5px; padding:2px 7px; background:#fef3c7; color:#92400e; border-color:#fcd34d;">Parcial</span>'
+            : '<span class="badge-estado-inactivo" style="font-size:10.5px; padding:2px 7px;">Pendiente</span>';
+
+        return `
+          <tr>
+            <td><strong>${_cbEsc(nro)}</strong><span class="cb-mini">${_cbEsc(fecha)} (${dias} d)</span></td>
+            <td><span class="cb-mini" style="margin:0;">${resumenItems}</span></td>
+            <td style="text-align:right;">${casFac}</td>
+            <td style="text-align:right;">${_cbUsd(totUsd)}</td>
+            <td style="text-align:right;"><strong style="color:#b91c1c;">${_cbUsd(salUsd)}</strong><span class="cb-mini">${_cbBs(salBs, 2)}</span></td>
+            <td>${badge}</td>
+            <td>
+              ${salUsd > 0.009
+                ? `<button type="button" class="btn-accion-admin btn-primary-admin pf-btn-sm" onclick="abrirModalPagoFacturaCb('${idJs}')">Cobrar</button>`
+                : '—'}
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      filasHtml.push(`
+        <tr>
+          <td colspan="7" style="background:#f8fafc; padding:10px 12px;">
+            <div class="cb-subpanel" style="margin:0; background:#ffffff;">
+              <div style="font-size:11.5px; font-weight:800; color:#0f172a; margin-bottom:6px;">
+                Facturas de ${_cbEsc(cli.cliente_nombre)}
+              </div>
+              <div class="cb-table-wrap">
+                <table class="cb-table" style="min-width:520px;">
+                  <thead>
+                    <tr>
+                      <th>Factura / Fecha</th>
+                      <th>Detalle de Productos</th>
+                      <th style="text-align:right;">Casilleros</th>
+                      <th style="text-align:right;">Total</th>
+                      <th style="text-align:right;">Saldo Pend.</th>
+                      <th>Estado</th>
+                      <th>Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody>${detalleFacturas}</tbody>
+                </table>
+              </div>
+            </div>
+          </td>
+        </tr>
+      `);
+    }
+  }
+
+  tbody.innerHTML = filasHtml.join('');
 }
 
 function abrirModalPagoFacturaCb(facturaId) {
@@ -1029,7 +1161,7 @@ async function guardarCobroFacturaCb() {
     .eq('id', fac.id);
 
   if (errFac) {
-    alert('El cobro se guardó, pero ocurrió un error actualizando el saldo en facturas: ' + errFac.message);
+    alert('El cobro se guardó, pero hubo un error actualizando el saldo en facturas: ' + errFac.message);
   }
 
   cerrarModalPagoCb();
@@ -1055,6 +1187,11 @@ function _poblarSelectClientesCasillerosCb() {
   for (const f of _cbFacturas) {
     if (f.cliente_id != null) mapa.set(String(f.cliente_id), f.cliente_nombre || `Cliente ${f.cliente_id}`);
   }
+  for (const r of _cbResumenCasillerosPorCliente()) {
+    if (r.cliente_id != null && !mapa.has(String(r.cliente_id))) {
+      mapa.set(String(r.cliente_id), r.cliente_nombre);
+    }
+  }
 
   const opciones = Array.from(mapa.entries())
     .map(([id, nombre]) => ({ id, nombre }))
@@ -1063,16 +1200,29 @@ function _poblarSelectClientesCasillerosCb() {
   sel.innerHTML = '<option value="">-- Selecciona cliente --</option>' +
     opciones.map(o => `<option value="${_cbEsc(o.id)}">${_cbEsc(o.nombre)}</option>`).join('');
 
-  if (actual) sel.value = actual;
+  if (actual && opciones.some(o => String(o.id) === String(actual))) {
+    sel.value = actual;
+  } else if (opciones.length > 0 && !actual) {
+    sel.value = opciones[0].id;
+  }
 }
 
 function autocompletarCasillerosClienteCb() {
-  const cliId = document.getElementById('cb-cas-cliente')?.value || '';
-  if (!cliId) return;
-  const res = _cbResumenCasillerosPorCliente().find(r => String(r.cliente_id) === String(cliId));
+  const sel = document.getElementById('cb-cas-cliente');
+  const cliId = sel?.value || '';
+  const cliNombre = sel?.selectedOptions?.[0]?.textContent || '';
   const cantEl = document.getElementById('cb-cas-cant');
-  if (res && res.pendientes > 0 && cantEl) {
-    cantEl.value = String(res.pendientes);
+
+  if (!cliId && !cliNombre) return;
+
+  const lista = _cbResumenCasillerosPorCliente();
+  const res = lista.find(r =>
+    (cliId && String(r.cliente_id) === String(cliId)) ||
+    (cliNombre && _cbNormNombre(r.cliente_nombre) === _cbNormNombre(cliNombre))
+  );
+
+  if (res && cantEl) {
+    cantEl.value = String(res.pendientes > 0 ? res.pendientes : 1);
   }
   recalcularMontoCasilleroCb();
 }
@@ -1178,6 +1328,7 @@ async function registrarMovimientoCasilleroCb() {
 
 function renderizarModuloCasillerosCb() {
   _poblarSelectClientesCasillerosCb();
+  autocompletarCasillerosClienteCb();
   toggleCamposPagoCasilleroCb();
 
   const tbodyCli = document.getElementById('cb-tabla-casilleros-clientes');
@@ -1556,6 +1707,7 @@ Object.assign(window, {
   cambiarSubpestanaCobranzas,
   renderizarAnalisisCobranzaCb,
   renderizarCuentasPorCobrarCb,
+  toggleDetalleClienteCxC,
   abrirModalPagoFacturaCb,
   cerrarModalPagoCb,
   llenarSaldoTotalModalCb,
