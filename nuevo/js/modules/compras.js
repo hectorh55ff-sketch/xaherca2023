@@ -554,9 +554,7 @@ const ComprasModule = {
           total_usd: totalUsd,
           saldo_cxp_usd: nuevoSaldo,
           estado: nuevoEstado,
-          tasa_cambio: tasa,
-          modificado_por: AppState.user?.nombre || "",
-          modificado_en: new Date().toISOString()
+          tasa_cambio: tasa
         })
         .eq("id", this.editingCompraId);
 
@@ -869,9 +867,7 @@ const ComprasModule = {
           fecha_vencimiento: nuevoVence,
           total_usd: nuevoTotal,
           saldo_cxp_usd: nuevoSaldo,
-          estado: nuevoEstado,
-          modificado_por: AppState.user?.nombre || "",
-          modificado_en: new Date().toISOString()
+          estado: nuevoEstado
         })
         .eq("id", c.id);
 
@@ -890,7 +886,7 @@ const ComprasModule = {
     if (!c) return;
 
     const docLabel = c.numero_documento || c.id;
-    if (!confirm(`¿Anular la compra #${docLabel}? El documento quedará marcado como ANULADA y el saldo CxP en $0,00.`)) {
+    if (!confirm(`¿Anular la compra #${docLabel}? Se eliminará su información de Cuentas por Pagar, casilleros y se revertirá el inventario.`)) {
       return;
     }
 
@@ -898,14 +894,61 @@ const ComprasModule = {
       .from("compras")
       .update({
         estado: "ANULADA",
-        saldo_cxp_usd: 0,
-        modificado_por: AppState.user?.nombre || "",
-        modificado_en: new Date().toISOString()
+        saldo_cxp_usd: 0
       })
       .eq("id", c.id);
 
     if (error) return showToast(error.message, "error");
-    showToast("Compra anulada correctamente", "success");
+
+    try {
+      await supabaseClient.from("cuentas_por_pagar").delete().eq("compra_id", c.id);
+    } catch (_) {}
+    try {
+      await supabaseClient.from("pagos_proveedores").delete().eq("compra_id", c.id);
+    } catch (_) {}
+
+    try {
+      await supabaseClient.from("movimientos_casilleros").delete().eq("compra_id", c.id);
+    } catch (_) {}
+    try {
+      await supabaseClient
+        .from("movimientos_casilleros")
+        .delete()
+        .ilike("referencia", `%${docLabel}%`);
+    } catch (_) {}
+
+    const detalles = (AppState.comprasDetalle || []).filter(d => Number(d.compra_id) === Number(c.id));
+    for (const d of detalles) {
+      const prod = (AppState.productos || []).find(p => Number(p.id) === Number(d.producto_id));
+      const upe = Math.max(1, Number(d.unidades_por_empaque || prod?.unidades_por_empaque || 1));
+      const undTotales = Number(d.unidades_totales || (Number(d.cantidad || 0) * upe) || 0);
+
+      if (prod && undTotales > 0) {
+        const stockResultante = Math.max(0, Number(prod.stock_unidades || 0) - undTotales);
+        await supabaseClient
+          .from("productos")
+          .update({ stock_unidades: stockResultante })
+          .eq("id", prod.id);
+
+        await supabaseClient
+          .from("kardex_productos")
+          .insert([{
+            producto_id: prod.id,
+            tipo_movimiento: "ANULACION_COMPRA",
+            referencia: `ANULACIÓN COMPRA #${docLabel}`,
+            cantidad_unidades: -undTotales,
+            stock_resultante: stockResultante,
+            costo_unitario_usd: Number(d.costo_unitario_usd || prod.costo_compra_usd || 0),
+            usuario_nombre: AppState.user?.nombre || ""
+          }]);
+      }
+    }
+
+    if (this.editingCompraId && Number(this.editingCompraId) === Number(c.id)) {
+      this.resetFormulario();
+    }
+
+    showToast("Compra anulada y registros de CxP y casilleros eliminados", "success");
     if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
   }
 };
