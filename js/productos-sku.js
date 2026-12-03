@@ -1542,11 +1542,4 @@ window.eliminarCategoriaSku = eliminarCategoriaSku;
 window.abrirModalListaPreciosPdf = abrirModalListaPreciosPdf;
 window.cerrarModalListaPreciosPdf = cerrarModalListaPreciosPdf;
 window.generarListaPreciosPdfSql = generarListaPreciosPdfSql;
-```[cite: 3, 4]
 
----
-
-### Qué hacemos a continuación (Paso 3)
-Con `productos-sku.js` restaurado y completo[cite: 3], el **Paso 3** es el **SQL de consolidación en Supabase**: una vista o consulta SQL para unificar las cuentas por cobrar/pagar de casilleros y verificar las tablas paralelas en `public`.
-
-¿Probamos primero que cargue bien la vista de **Productos (SKU)** y luego pasamos al **SQL del Paso 3**?
