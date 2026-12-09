@@ -12,6 +12,13 @@ const FacturacionModule = {
     return `FAC-${String(next).padStart(6, "0")}`;
   },
 
+  getPedidosPendientes() {
+    return (AppState.pedidos || []).filter(p => {
+      const est = String(p.estado || "").trim().toUpperCase();
+      return est !== "FACTURADO" && est !== "ANULADO";
+    });
+  },
+
   getLimiteCreditoCliente(cliente) {
     if (!cliente) return 0;
     return Number(
@@ -29,7 +36,7 @@ const FacturacionModule = {
       return Number(cli.saldo_pendiente_usd || 0);
     }
     return (AppState.facturas || [])
-      .filter(f => Number(f.cliente_id) === cid && String(f.estado || "").toUpperCase() !== "ANULADA")
+      .filter(f => Number(f.cliente_id) === cid && String(f.estado || "").trim().toUpperCase() !== "ANULADA")
       .reduce((acc, f) => acc + Number(f.saldo_pendiente_usd ?? f.total_usd ?? 0), 0);
   },
 
@@ -80,13 +87,13 @@ const FacturacionModule = {
 
   render(container) {
     const tasaActual = Number(AppState.tasaActual || 1);
-    const pendientes = (AppState.pedidos || []).filter(p => p.estado !== "FACTURADO" && p.estado !== "ANULADO");
-    const facturasActivas = (AppState.facturas || []).filter(f => f.estado !== "ANULADA");
+    const pendientes = this.getPedidosPendientes();
+    const facturasActivas = (AppState.facturas || []).filter(f => String(f.estado || "").trim().toUpperCase() !== "ANULADA");
     const totalFacturadoUsd = facturasActivas.reduce((acc, f) => acc + Number(f.total_usd || 0), 0);
-    const saldoPorCobrarUsd = facturasActivas.reduce((acc, f) => acc + Number(f.saldo_pendiente_usd || 0), 0);
+    const saldoPorCobrarUsd = facturasActivas.reduce((acc, f) => acc + Number(f.saldo_pendiente_usd ?? f.total_usd ?? 0), 0);
 
-    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [c.id, c]));
-    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [p.id, p]));
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [Number(c.id), c]));
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
 
     container.innerHTML = `
       <div class="kpi-grid">
@@ -112,6 +119,51 @@ const FacturacionModule = {
         </div>
       </div>
 
+      ${pendientes.length ? `
+        <div class="card" style="border-left:4px solid var(--accent);">
+          <div class="card-header">
+            <h3>Pedidos Pendientes por Facturar (${pendientes.length})</h3>
+            <span class="muted">Haz clic en "Cargar en Factura" para tomar un pedido de preventa</span>
+          </div>
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>N° Pedido</th>
+                  <th>Cliente</th>
+                  <th>Fecha</th>
+                  <th>Condición</th>
+                  <th>Total $</th>
+                  <th>Estado</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${pendientes.map(p => {
+                  const cli = cliMap[Number(p.cliente_id)];
+                  const isSel = Number(this.selectedPedidoId) === Number(p.id);
+                  return `
+                    <tr style="${isSel ? "background:#eff6ff;" : ""}">
+                      <td><strong>${escapeHtml(p.numero_pedido || "PED-" + p.id)}</strong></td>
+                      <td>${escapeHtml(cli ? cli.razon_social : "Cliente #" + p.cliente_id)}</td>
+                      <td>${fmtFecha(p.fecha_pedido || p.fecha || p.created_at)}</td>
+                      <td>${escapeHtml(p.condicion_pago || "-")}</td>
+                      <td><strong>${fmtUSD(p.total_usd || 0)}</strong></td>
+                      <td><span class="badge badge-warning">${escapeHtml(p.estado || "PENDIENTE")}</span></td>
+                      <td>
+                        <button type="button" class="btn ${isSel ? "btn-success" : "btn-primary"} btn-sm" onclick="FacturacionModule.seleccionarPedido(${p.id})">
+                          ${isSel ? "✓ Cargado" : "Cargar en Factura"}
+                        </button>
+                      </td>
+                    </tr>
+                  `;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ""}
+
       <div class="card">
         <div class="card-header">
           <h3>Procesar Nueva Factura</h3>
@@ -124,9 +176,9 @@ const FacturacionModule = {
               <select id="fac-pedido">
                 <option value="">-- Venta / Facturación directa --</option>
                 ${pendientes.map(p => {
-                  const cli = cliMap[p.cliente_id];
+                  const cli = cliMap[Number(p.cliente_id)];
                   return `<option value="${p.id}" ${Number(this.selectedPedidoId) === Number(p.id) ? "selected" : ""}>
-                    ${escapeHtml(p.numero_pedido || "PED-" + p.id)} — ${escapeHtml(cli ? cli.razon_social : "Cliente")} (${fmtUSD(p.total_usd || 0)})
+                    ${escapeHtml(p.numero_pedido || "PED-" + p.id)} — ${escapeHtml(cli ? cli.razon_social : "Cliente #" + p.cliente_id)} (${fmtUSD(p.total_usd || 0)})
                   </option>`;
                 }).join("")}
               </select>
@@ -270,11 +322,11 @@ const FacturacionModule = {
             </thead>
             <tbody>
               ${(AppState.facturas || []).length ? (AppState.facturas || []).map(f => {
-                const cli = cliMap[f.cliente_id];
+                const cli = cliMap[Number(f.cliente_id)];
                 return `
                   <tr>
                     <td><strong>${escapeHtml(f.numero_factura || f.id)}</strong></td>
-                    <td>${escapeHtml(cli ? cli.razon_social : "Cliente")}</td>
+                    <td>${escapeHtml(cli ? cli.razon_social : "Cliente #" + f.cliente_id)}</td>
                     <td>${fmtFecha(f.fecha_emision)}</td>
                     <td>${fmtFecha(f.fecha_vencimiento)}</td>
                     <td>${escapeHtml(f.condicion_pago || "-")}</td>
@@ -295,7 +347,21 @@ const FacturacionModule = {
     `;
 
     this.bindEvents();
-    this.updateLimiteAlerta();
+    if (this.selectedPedidoId) {
+      const selPedido = document.getElementById("fac-pedido");
+      if (selPedido) selPedido.value = String(this.selectedPedidoId);
+      this.cargarDesdePedido(this.selectedPedidoId);
+    } else {
+      this.updateLimiteAlerta();
+    }
+  },
+
+  seleccionarPedido(pedidoId) {
+    this.selectedPedidoId = pedidoId ? parseInt(pedidoId, 10) : null;
+    const selPedido = document.getElementById("fac-pedido");
+    if (selPedido) selPedido.value = this.selectedPedidoId ? String(this.selectedPedidoId) : "";
+    this.cargarDesdePedido(this.selectedPedidoId);
+    document.getElementById("form-facturacion")?.scrollIntoView({ behavior: "smooth", block: "start" });
   },
 
   getTotalUsd() {
@@ -336,13 +402,13 @@ const FacturacionModule = {
   },
 
   renderItemsRows(prodMap = null) {
-    const map = prodMap || Object.fromEntries((AppState.productos || []).map(p => [p.id, p]));
+    const map = prodMap || Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
     if (!this.items || !this.items.length) {
       return `<tr><td colspan="8" class="text-center muted">Agregue productos o seleccione un pedido para facturar.</td></tr>`;
     }
 
     return this.items.map((it, idx) => {
-      const p = map[it.producto_id] || {};
+      const p = map[Number(it.producto_id)] || {};
       return `
         <tr>
           <td><strong>${escapeHtml(p.sku || "")}</strong> — ${escapeHtml(p.nombre || it.nombre || "Producto")}</td>
@@ -391,41 +457,58 @@ const FacturacionModule = {
     if (!ped) return;
 
     const cliSelect = document.getElementById("fac-cliente");
-    if (cliSelect && ped.cliente_id) cliSelect.value = ped.cliente_id;
+    if (cliSelect && ped.cliente_id) cliSelect.value = String(ped.cliente_id);
 
     const condSelect = document.getElementById("fac-condicion");
-    if (condSelect && ped.condicion_pago) condSelect.value = ped.condicion_pago;
+    if (condSelect && ped.condicion_pago) condSelect.value = String(ped.condicion_pago).toUpperCase();
 
     const obsInput = document.getElementById("fac-obs");
     if (obsInput && ped.observaciones) obsInput.value = ped.observaciones;
 
     const dets = (AppState.pedidosDetalle || []).filter(d => Number(d.pedido_id) === this.selectedPedidoId);
-    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [p.id, p]));
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
 
-    this.items = dets.map(d => {
-      const p = prodMap[d.producto_id] || {};
-      const factor = Math.max(1, Number(p.unidades_por_empaque || 1));
-      const ventaPorUnidad = Boolean(d.venta_por_unidad);
-      const cant = Number(d.cantidad || 1);
-      const unds = Number(d.unidades_totales || (ventaPorUnidad ? cant : cant * factor));
-      const precioUnit = Number(d.precio_unitario_usd || 0);
-      const subtotal = Number(d.subtotal_usd || (cant * precioUnit));
-      const llevaCas = Boolean(p.lleva_casillero ?? d.lleva_casillero);
-      const cantCas = llevaCas && !ventaPorUnidad ? Number(d.cantidad_casilleros || cant) : 0;
+    if (dets.length) {
+      this.items = dets.map(d => {
+        const p = prodMap[Number(d.producto_id)] || {};
+        const factor = Math.max(1, Number(p.unidades_por_empaque || 1));
+        const ventaPorUnidad = Boolean(d.venta_por_unidad);
+        const cant = Number(d.cantidad || 1);
+        const unds = Number(d.unidades_totales || (ventaPorUnidad ? cant : cant * factor));
+        const precioUnit = Number(d.precio_unitario_usd || (cant > 0 ? Number(d.subtotal_usd || 0) / cant : 0));
+        const subtotal = Number(d.subtotal_usd || (cant * precioUnit));
+        const llevaCas = Boolean(p.lleva_casillero ?? d.lleva_casillero);
+        const cantCas = llevaCas && !ventaPorUnidad ? Number(d.cantidad_casilleros || cant) : 0;
 
-      return {
-        producto_id: d.producto_id,
-        nombre: p.nombre || "Producto",
-        venta_por_unidad: ventaPorUnidad,
-        cantidad: cant,
-        unidades_totales: unds,
-        precio_unitario_usd: precioUnit,
-        subtotal_usd: subtotal,
-        lleva_casillero: llevaCas,
-        tipo_casillero_id: p.tipo_casillero_id || d.tipo_casillero_id || null,
-        cantidad_casilleros: cantCas
-      };
-    });
+        return {
+          producto_id: d.producto_id,
+          nombre: p.nombre || d.producto_nombre || "Producto",
+          venta_por_unidad: ventaPorUnidad,
+          cantidad: cant,
+          unidades_totales: unds,
+          precio_unitario_usd: precioUnit,
+          subtotal_usd: subtotal,
+          lleva_casillero: llevaCas,
+          tipo_casillero_id: p.tipo_casillero_id || d.tipo_casillero_id || null,
+          cantidad_casilleros: cantCas
+        };
+      });
+    } else if (Number(ped.total_usd || 0) > 0) {
+      this.items = [{
+        producto_id: null,
+        nombre: `Pedido ${ped.numero_pedido || "PED-" + ped.id}`,
+        venta_por_unidad: false,
+        cantidad: 1,
+        unidades_totales: 1,
+        precio_unitario_usd: Number(ped.total_usd || 0),
+        subtotal_usd: Number(ped.total_usd || 0),
+        lleva_casillero: false,
+        tipo_casillero_id: null,
+        cantidad_casilleros: 0
+      }];
+    } else {
+      this.items = [];
+    }
 
     this.refreshTotalsAndTable();
   },
@@ -580,25 +663,30 @@ const FacturacionModule = {
 
       const facturaId = facInsertada.id;
 
-      const detallePayload = itemsSnapshot.map(it => ({
-        factura_id: facturaId,
-        producto_id: it.producto_id,
-        venta_por_unidad: it.venta_por_unidad,
-        cantidad: it.cantidad,
-        unidades_totales: it.unidades_totales,
-        precio_unitario_usd: it.precio_unitario_usd,
-        subtotal_usd: it.subtotal_usd,
-        lleva_casillero: it.lleva_casillero,
-        tipo_casillero_id: it.tipo_casillero_id,
-        cantidad_casilleros: it.cantidad_casilleros
-      }));
+      const detallePayload = itemsSnapshot
+        .filter(it => it.producto_id)
+        .map(it => ({
+          factura_id: facturaId,
+          producto_id: it.producto_id,
+          venta_por_unidad: it.venta_por_unidad,
+          cantidad: it.cantidad,
+          unidades_totales: it.unidades_totales,
+          precio_unitario_usd: it.precio_unitario_usd,
+          subtotal_usd: it.subtotal_usd,
+          lleva_casillero: it.lleva_casillero,
+          tipo_casillero_id: it.tipo_casillero_id,
+          cantidad_casilleros: it.cantidad_casilleros
+        }));
 
-      const { error: detErr } = await supabaseClient.from("facturas_detalle").insert(detallePayload);
-      if (detErr) {
-        showToast(`Factura creada, pero falló el detalle: ${detErr.message}`, "error");
+      if (detallePayload.length) {
+        const { error: detErr } = await supabaseClient.from("facturas_detalle").insert(detallePayload);
+        if (detErr) {
+          showToast(`Factura creada, pero falló el detalle: ${detErr.message}`, "error");
+        }
       }
 
       for (const it of itemsSnapshot) {
+        if (!it.producto_id) continue;
         const prod = (AppState.productos || []).find(p => Number(p.id) === Number(it.producto_id));
         if (prod) {
           const stockActual = Number(prod.stock_unidades || 0);
@@ -669,8 +757,8 @@ const FacturacionModule = {
     const emp = AppState.empresa || {};
     const redes = emp.redes_sociales || {};
     const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(fac.cliente_id)) || {};
-    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [p.id, p]));
-    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [t.id, t.nombre]));
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
+    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [Number(t.id), t.nombre]));
     const dets = (AppState.facturasDetalle || []).filter(d => Number(d.factura_id) === Number(fac.id));
 
     const tasa = Number(fac.tasa_cambio || AppState.tasaActual || 1);
@@ -680,10 +768,10 @@ const FacturacionModule = {
 
     const filasHtml = dets.length
       ? dets.map(d => {
-          const p = prodMap[d.producto_id] || {};
+          const p = prodMap[Number(d.producto_id)] || {};
           const modalidad = d.venta_por_unidad ? "Unidad" : (p.presentacion || "Empaque");
           const casTexto = Number(d.cantidad_casilleros || 0) > 0
-            ? `${Number(d.cantidad_casilleros)} (${escapeHtml(casMap[d.tipo_casillero_id] || "Casillero")})`
+            ? `${Number(d.cantidad_casilleros)} (${escapeHtml(casMap[Number(d.tipo_casillero_id)] || "Casillero")})`
             : "-";
           return `
             <tr>
