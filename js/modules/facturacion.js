@@ -65,6 +65,72 @@ const FacturacionModule = {
     return { ok: true, limiteUsd, saldoActualUsd, disponibleUsd, nuevoSaldoUsd };
   },
 
+  getResumenCasillerosFactura(fac, dets = []) {
+    const cid = Number(fac.cliente_id);
+    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [Number(t.id), t.nombre]));
+    const movs = (AppState.movimientosCasilleros || []).filter(m => {
+      const esCliente = !m.entidad || String(m.entidad).toUpperCase() === "CLIENTE";
+      return esCliente && Number(m.cliente_id) === cid;
+    });
+
+    const porTipo = {};
+    const ensureTipo = (tipoId) => {
+      const key = tipoId ? Number(tipoId) : 0;
+      if (!porTipo[key]) {
+        porTipo[key] = {
+          tipoId: key,
+          nombre: key ? (casMap[key] || `Casillero #${key}`) : "Casillero",
+          saldoTotal: 0,
+          enEstaFactura: 0
+        };
+      }
+      return porTipo[key];
+    };
+
+    const refFac = String(fac.numero_factura || "").trim();
+
+    for (const m of movs) {
+      const entry = ensureTipo(m.tipo_casillero_id);
+      const tipoMov = String(m.tipo_movimiento || "").trim().toUpperCase();
+      let cant = Number(m.cantidad || 0);
+
+      if (tipoMov.includes("DEVOL") || tipoMov.includes("RETORNO") || tipoMov.includes("ENTRADA") || tipoMov.includes("PAGO")) {
+        cant = -Math.abs(cant);
+      } else if (tipoMov.includes("PREST") || tipoMov.includes("ENTREGA") || tipoMov.includes("CARGO") || tipoMov.includes("FACTURA") || tipoMov.includes("SALIDA")) {
+        cant = Math.abs(cant);
+      }
+
+      entry.saldoTotal += cant;
+      if (refFac && String(m.referencia || "").trim() === refFac && cant > 0) {
+        entry.enEstaFactura += cant;
+      }
+    }
+
+    const tieneMovEstaFactura = Object.values(porTipo).some(x => x.enEstaFactura > 0);
+    for (const d of dets) {
+      const cantCas = Number(d.cantidad_casilleros || 0);
+      if (cantCas > 0) {
+        const entry = ensureTipo(d.tipo_casillero_id);
+        entry.enEstaFactura += cantCas;
+        if (!tieneMovEstaFactura) {
+          entry.saldoTotal += cantCas;
+        }
+      }
+    }
+
+    const lista = Object.values(porTipo).filter(x => x.saldoTotal !== 0 || x.enEstaFactura > 0);
+    const totalConDespacho = lista.reduce((acc, x) => acc + x.saldoTotal, 0);
+    const totalDespacho = lista.reduce((acc, x) => acc + x.enEstaFactura, 0);
+    const saldoAnterior = totalConDespacho - totalDespacho;
+
+    return {
+      lista,
+      totalConDespacho,
+      totalDespacho,
+      saldoAnterior
+    };
+  },
+
   getPrecioProducto(prod, cliente, ventaPorUnidad = false) {
     if (!prod) return 0;
     const tipo = (cliente && cliente.tipo_cliente) || "normal";
@@ -734,6 +800,8 @@ const FacturacionModule = {
         }
       }
 
+      const nuevosMovCas = [];
+
       for (const it of itemsSnapshot) {
         if (!it.producto_id) continue;
         const prod = (AppState.productos || []).find(p => Number(p.id) === Number(it.producto_id));
@@ -754,7 +822,7 @@ const FacturacionModule = {
         }
 
         if (it.lleva_casillero && Number(it.cantidad_casilleros || 0) > 0 && it.tipo_casillero_id) {
-          await supabaseClient.from("movimientos_casilleros").insert([{
+          const movCas = {
             entidad: "CLIENTE",
             cliente_id: clienteId,
             tipo_casillero_id: it.tipo_casillero_id,
@@ -764,7 +832,9 @@ const FacturacionModule = {
             referencia: numeroFactura,
             usuario_nombre: usuarioNombre,
             fecha_movimiento: new Date().toISOString()
-          }]);
+          };
+          await supabaseClient.from("movimientos_casilleros").insert([movCas]);
+          nuevosMovCas.push({ id: `tmp-cas-${Date.now()}-${nuevosMovCas.length}`, ...movCas });
         }
       }
 
@@ -787,6 +857,9 @@ const FacturacionModule = {
       }
       const nuevosDetalles = detallePayload.map((d, i) => ({ id: `tmp-${Date.now()}-${i}`, ...d }));
       AppState.facturasDetalle = [...nuevosDetalles, ...(AppState.facturasDetalle || [])];
+      if (nuevosMovCas.length) {
+        AppState.movimientosCasilleros = [...nuevosMovCas, ...(AppState.movimientosCasilleros || [])];
+      }
 
       const container = document.getElementById("module-container");
       if (container) this.render(container);
@@ -814,6 +887,13 @@ const FacturacionModule = {
     const totalUsd = Number(fac.total_usd || 0);
     const totalBs = Number(fac.total_bs || (totalUsd * tasa));
     const saldoUsd = Number(fac.saldo_pendiente_usd ?? totalUsd);
+    const casRes = this.getResumenCasillerosFactura(fac, dets);
+
+    const detalleTiposTexto = casRes.lista.length
+      ? casRes.lista
+          .map(x => `${escapeHtml(x.nombre)}: <strong>${x.saldoTotal}</strong> (despacho: +${x.enEstaFactura})`)
+          .join(" • ")
+      : "Sin casilleros pendientes ni en este despacho";
 
     const filasHtml = dets.length
       ? dets.map(d => {
@@ -888,7 +968,10 @@ const FacturacionModule = {
         <div class="fac-print-footer">
           <div class="fac-print-notas">
             <div><strong>Tasa:</strong> ${fmtTasa(tasa)} • <strong>Estado:</strong> ${escapeHtml(fac.estado || "PENDIENTE")} • <strong>Saldo:</strong> ${fmtUSD(saldoUsd)}</div>
-            ${fac.observaciones ? `<div><strong>Obs.:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
+            <div style="margin-top:4px; padding:4px 6px; border:1px dashed #64748b; border-radius:4px;">
+              <strong>Ref. Casilleros Cliente (con este despacho):</strong> Total adeudado: <strong>${casRes.totalConDespacho}</strong> (Anterior: ${casRes.saldoAnterior} + Despacho: ${casRes.totalDespacho}) — ${detalleTiposTexto}
+            </div>
+            ${fac.observaciones ? `<div style="margin-top:3px;"><strong>Obs.:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
             <div class="fac-print-firmas">
               <span>Elaborado por: ${escapeHtml(fac.creado_por || (AppState.user && AppState.user.nombre) || "-")}</span>
               <span>Firma / Sello: ____________________</span>
