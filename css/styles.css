@@ -533,7 +533,7 @@ tr:hover td { background: #f8fafc; }
   overflow-y: auto;
 }
 
-/* IMPRESIÓN FACTURA: 2 COPIAS EN 1 SOLA HOJA CARTA VERTICAL */
+/* IMPRESIÓN FACTURA: 2 COPIAS (MEDIA HOJA CADA UNA) EN 1 HOJA CARTA VERTICAL */
 #print-area {
   position: fixed;
   inset: 0;
@@ -565,14 +565,15 @@ tr:hover td { background: #f8fafc; }
 
 .media-carta-copia {
   width: 8.5in;
+  min-height: 5.2in;
   max-width: 100%;
   background: #ffffff;
   color: #0f172a;
-  padding: 8px 12px;
+  padding: 10px 14px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
-  font-size: 9px;
-  line-height: 1.18;
+  font-size: 9.5px;
+  line-height: 1.22;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -595,35 +596,35 @@ tr:hover td { background: #f8fafc; }
   justify-content: space-between;
   align-items: flex-start;
   border-bottom: 1.5px solid #0f172a;
-  padding-bottom: 3px;
-  margin-bottom: 4px;
+  padding-bottom: 4px;
+  margin-bottom: 5px;
   gap: 8px;
 }
 
 .fac-print-membrete h2 {
-  font-size: 11px;
+  font-size: 11.5px;
   margin-bottom: 1px;
   color: #0f172a;
 }
 
 .fac-print-membrete p {
-  font-size: 7.8px;
+  font-size: 8px;
   color: #334155;
   margin: 0;
 }
 
 .fac-print-meta {
   text-align: right;
-  font-size: 8px;
-  min-width: 140px;
+  font-size: 8.2px;
+  min-width: 145px;
 }
 
 .fac-copia-tag {
   display: inline-block;
-  font-size: 7px;
+  font-size: 7.2px;
   font-weight: 800;
   letter-spacing: 0.03em;
-  padding: 1px 4px;
+  padding: 1px 5px;
   border: 1px solid #0f172a;
   border-radius: 3px;
   margin-bottom: 2px;
@@ -635,29 +636,29 @@ tr:hover td { background: #f8fafc; }
   gap: 2px 8px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
-  padding: 3px 6px;
+  padding: 4px 7px;
   border-radius: 4px;
-  margin-bottom: 4px;
-  font-size: 8px;
+  margin-bottom: 5px;
+  font-size: 8.2px;
 }
 
 .fac-print-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 8px;
-  margin-bottom: 4px;
+  font-size: 8.2px;
+  margin-bottom: 5px;
 }
 
 .fac-print-table th,
 .fac-print-table td {
   border: 1px solid #cbd5e1;
-  padding: 2px 4px;
+  padding: 2.5px 4px;
   text-align: left;
 }
 
 .fac-print-table th {
   background: #f1f5f9;
-  font-size: 7.5px;
+  font-size: 7.6px;
   text-transform: uppercase;
 }
 
@@ -665,10 +666,10 @@ tr:hover td { background: #f8fafc; }
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 8px;
+  gap: 10px;
   border-top: 1px solid #cbd5e1;
-  padding-top: 3px;
-  font-size: 8px;
+  padding-top: 4px;
+  font-size: 8.2px;
 }
 
 .fac-print-notas {
@@ -676,16 +677,16 @@ tr:hover td { background: #f8fafc; }
 }
 
 .fac-print-firmas {
-  margin-top: 3px;
-  font-size: 7.5px;
+  margin-top: 4px;
+  font-size: 7.6px;
   color: #334155;
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 }
 
 .fac-print-totales {
-  min-width: 150px;
+  min-width: 155px;
   text-align: right;
 }
 
@@ -693,11 +694,11 @@ tr:hover td { background: #f8fafc; }
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 1px;
+  margin-bottom: 1.5px;
 }
 
 .fac-print-totales .total-final {
-  font-size: 9px;
+  font-size: 9.5px;
   font-weight: 800;
   border-top: 1px solid #0f172a;
   padding-top: 2px;
@@ -738,8 +739,11 @@ tr:hover td { background: #f8fafc; }
   }
 
   .print-factura-wrapper {
-    display: block !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
     width: 100% !important;
+    height: 10.65in !important;
     margin: 0 !important;
     padding: 0 !important;
   }
@@ -747,13 +751,17 @@ tr:hover td { background: #f8fafc; }
   .media-carta-copia {
     width: 100% !important;
     max-width: 100% !important;
-    max-height: 5in !important;
+    height: 5.18in !important;
+    max-height: 5.18in !important;
     overflow: hidden !important;
     border: 1px solid #94a3b8 !important;
     border-radius: 3px !important;
-    padding: 4px 6px !important;
+    padding: 6px 8px !important;
     margin: 0 !important;
     box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
@@ -762,7 +770,7 @@ tr:hover td { background: #f8fafc; }
     width: 100% !important;
     max-width: 100% !important;
     padding: 1px 0 !important;
-    font-size: 7px !important;
+    font-size: 7.5px !important;
     line-height: 1 !important;
     break-inside: avoid !important;
     page-break-inside: avoid !important;
@@ -878,3 +886,6 @@ tr:hover td { background: #f8fafc; }
     width: auto;
   }
 }
+```[cite: 3, 5, 10]
+
+Recuerda dejar **Escala** en **Predeterminado** (100%) en el cuadro de impresión del navegador para que cada copia respete la medida de media hoja[cite: 10].
