@@ -131,6 +131,45 @@ const FacturacionModule = {
     };
   },
 
+  async insertarFacturaResiliente(basePayload) {
+    const estados = ["PENDIENTE", "EMITIDA"];
+    let lastError = null;
+
+    for (const estadoCandidato of estados) {
+      let row = { ...basePayload, estado: estadoCandidato };
+
+      for (let intento = 0; intento < 8; intento++) {
+        const res = await supabaseClient
+          .from("facturas")
+          .insert([row])
+          .select()
+          .single();
+
+        if (!res.error && res.data) {
+          return { data: res.data, error: null };
+        }
+
+        lastError = res.error;
+        const msg = String(res.error?.message || "");
+        const matchCol = msg.match(/Could not find the '([^']+)' column of 'facturas'/i);
+
+        if (matchCol && matchCol[1] && Object.prototype.hasOwnProperty.call(row, matchCol[1])) {
+          const { [matchCol[1]]: _omit, ...rest } = row;
+          row = rest;
+          continue;
+        }
+
+        if (msg.toLowerCase().includes("check")) {
+          break;
+        }
+
+        return { data: null, error: res.error };
+      }
+    }
+
+    return { data: null, error: lastError };
+  },
+
   getPrecioProducto(prod, cliente, ventaPorUnidad = false) {
     if (!prod) return 0;
     const tipo = (cliente && cliente.tipo_cliente) || "normal";
@@ -737,42 +776,25 @@ const FacturacionModule = {
       const usuarioNombre = (AppState.user && AppState.user.nombre) || "Sistema";
       const itemsSnapshot = [...this.items];
 
-      let facInsertada = null;
-      let facErr = null;
-
-      for (const estadoCandidato of ["PENDIENTE", "EMITIDA"]) {
-        const res = await supabaseClient
-          .from("facturas")
-          .insert([{
-            numero_factura: numeroFactura,
-            cliente_id: clienteId,
-            pedido_id: this.selectedPedidoId || null,
-            fecha_emision: fechaEmision,
-            fecha_vencimiento: fechaVencimiento,
-            condicion_pago: condicionPago,
-            tasa_cambio: tasaCambio,
-            total_usd: totalUsd,
-            total_bs: totalBs,
-            saldo_pendiente_usd: totalUsd,
-            estado: estadoCandidato,
-            observaciones: observaciones || null
-          }])
-          .select()
-          .single();
-
-        if (!res.error && res.data) {
-          facInsertada = res.data;
-          facErr = null;
-          break;
-        }
-        facErr = res.error;
-        if (!String(res.error?.message || "").toLowerCase().includes("check")) {
-          break;
-        }
-      }
+      const { data: facInsertada, error: facErr } = await this.insertarFacturaResiliente({
+        numero_factura: numeroFactura,
+        cliente_id: clienteId,
+        pedido_id: this.selectedPedidoId || null,
+        fecha_emision: fechaEmision,
+        fecha_vencimiento: fechaVencimiento,
+        condicion_pago: condicionPago,
+        tasa_cambio: tasaCambio,
+        total_usd: totalUsd,
+        total_bs: totalBs,
+        saldo_pendiente_usd: totalUsd
+      });
 
       if (facErr || !facInsertada) {
         return showToast(facErr ? facErr.message : "Error al crear la factura", "error");
+      }
+
+      if (observaciones && !facInsertada.observaciones) {
+        facInsertada.observaciones = observaciones;
       }
 
       const facturaId = facInsertada.id;
