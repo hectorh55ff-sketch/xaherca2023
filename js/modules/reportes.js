@@ -1,5 +1,6 @@
 const ReportesModule = {
   activeTab: "cxc_analisis",
+  expandedClienteId: null,
   filters: {
     search: "",
     clienteId: "",
@@ -41,7 +42,6 @@ const ReportesModule = {
     return Number(AppState.tasaActual || 1);
   },
 
-  // Calcula saldo neto de casilleros por cliente y tipo
   getResumenCasilleros() {
     const movs = AppState.movimientosCasilleros || [];
     const clientes = AppState.clientes || [];
@@ -49,7 +49,6 @@ const ReportesModule = {
     const cliMap = Object.fromEntries(clientes.map(c => [Number(c.id), c]));
     const tipoMap = Object.fromEntries(tipos.map(t => [Number(t.id), t]));
 
-    // Agrupa por cliente_id + tipo_casillero_id
     const acc = new Map();
 
     for (const m of movs) {
@@ -87,7 +86,6 @@ const ReportesModule = {
       if (tipoMov.includes("DEVOL") || tipoMov.includes("RETORNO") || tipoMov.includes("ENTRADA")) {
         row.devueltos += cant;
       } else if (tipoMov.includes("AJUSTE")) {
-        // Si viene firmado en cantidad, respeta signo; si no, suma
         const signedCant = Number(m.cantidad || 0);
         if (signedCant >= 0) row.prestados += signedCant;
         else row.devueltos += Math.abs(signedCant);
@@ -105,7 +103,6 @@ const ReportesModule = {
       }
     }
 
-    // También incluye clientes que tengan casilleros pendientes registrados directamente en el objeto cliente si aplica
     for (const c of clientes) {
       const cid = Number(c.id);
       const saldoDirecto = Number(c.casilleros_pendientes || c.saldo_casilleros || 0);
@@ -133,7 +130,6 @@ const ReportesModule = {
     return Array.from(acc.values());
   },
 
-  // Filtra CxC (facturas activas)
   getFilteredCxC() {
     const f = this.filters;
     const search = (f.search || "").trim().toLowerCase();
@@ -206,7 +202,6 @@ const ReportesModule = {
       .sort((a, b) => b.saldo_usd_num - a.saldo_usd_num);
   },
 
-  // Filtra CxC de Casilleros
   getFilteredCasilleros() {
     const f = this.filters;
     const search = (f.search || "").trim().toLowerCase();
@@ -239,7 +234,6 @@ const ReportesModule = {
       .sort((a, b) => b.saldo_pendiente - a.saldo_pendiente);
   },
 
-  // Filtra CxP (compras / cuentas por pagar)
   getFilteredCxP() {
     const f = this.filters;
     const search = (f.search || "").trim().toLowerCase();
@@ -300,6 +294,29 @@ const ReportesModule = {
         return true;
       })
       .sort((a, b) => b.saldo_usd_num - a.saldo_usd_num);
+  },
+
+  getHistorialCliente(clienteId, cxcRows) {
+    const cid = Number(clienteId);
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === cid) || {};
+    const facturasCliente = cxcRows.filter(r => Number(r.cliente_id) === cid);
+
+    const facturaIds = new Set(facturasCliente.map(f => Number(f.id)));
+    const cobrosAll = AppState.cobros || AppState.pagosClientes || AppState.abonos || [];
+    const abonosCliente = cobrosAll.filter(p => {
+      if (Number(p.cliente_id) === cid) return true;
+      if (p.factura_id && facturaIds.has(Number(p.factura_id))) return true;
+      return false;
+    });
+
+    const casillerosCliente = this.getResumenCasilleros().filter(r => Number(r.cliente_id) === cid);
+
+    return {
+      cliente: cli,
+      facturas: facturasCliente,
+      abonos: abonosCliente,
+      casilleros: casillerosCliente
+    };
   },
 
   exportCSV() {
@@ -515,7 +532,6 @@ const ReportesModule = {
       return { tramo, cantidad: items.length, montoUsd, montoBs: montoUsd * tasa, pct };
     });
 
-    // Concentración por cliente
     const porClienteMap = new Map();
     for (const r of conSaldo) {
       const cid = Number(r.cliente_id);
@@ -613,26 +629,170 @@ const ReportesModule = {
   },
 
   renderCxCIndividual(cxcRows, tasa) {
-    const totalEmitido = cxcRows.reduce((acc, r) => acc + r.total_usd_num, 0);
-    const totalAbonado = cxcRows.reduce((acc, r) => acc + r.abonado_usd_num, 0);
-    const totalSaldo = cxcRows.reduce((acc, r) => acc + r.saldo_usd_num, 0);
+    const casillerosAll = this.getResumenCasilleros();
+    const porCliente = new Map();
+
+    for (const r of cxcRows) {
+      const cid = Number(r.cliente_id);
+      if (!porCliente.has(cid)) {
+        const casCli = casillerosAll
+          .filter(c => Number(c.cliente_id) === cid)
+          .reduce((s, x) => s + Number(x.saldo_pendiente || 0), 0);
+
+        porCliente.set(cid, {
+          cliente_id: cid,
+          cliente_nombre: r.cliente_nombre,
+          rif_cedula: r.rif_cedula || "-",
+          zona_ruta: r.zona_ruta || "-",
+          telefonos: r.telefonos || "-",
+          facturas_count: 0,
+          total_usd: 0,
+          abonado_usd: 0,
+          saldo_usd: 0,
+          vencido_usd: 0,
+          max_dias_venc: 0,
+          casilleros_pend: casCli
+        });
+      }
+
+      const cliRow = porCliente.get(cid);
+      cliRow.facturas_count += 1;
+      cliRow.total_usd += r.total_usd_num;
+      cliRow.abonado_usd += r.abonado_usd_num;
+      cliRow.saldo_usd += r.saldo_usd_num;
+      if (r.dias_vencidos > 0) cliRow.vencido_usd += r.saldo_usd_num;
+      if (r.dias_vencidos > cliRow.max_dias_venc) cliRow.max_dias_venc = r.dias_vencidos;
+    }
+
+    const clientesResumen = Array.from(porCliente.values()).sort((a, b) => b.saldo_usd - a.saldo_usd);
+    const totalDebe = clientesResumen.reduce((acc, c) => acc + c.saldo_usd, 0);
+    const totalVencido = clientesResumen.reduce((acc, c) => acc + c.vencido_usd, 0);
+
+    const expandedData = this.expandedClienteId
+      ? this.getHistorialCliente(this.expandedClienteId, cxcRows)
+      : null;
 
     return `
       <div class="card">
         <div class="card-header">
-          <h3>Detalle de CxC Individual por Factura y Cliente</h3>
-          <span class="muted">Emitido: <strong>${fmtUSD(totalEmitido)}</strong> • Abonado: <strong>${fmtUSD(totalAbonado)}</strong> • Saldo: <strong>${fmtUSD(totalSaldo)}</strong> (${fmtBs(totalSaldo * tasa)})</span>
+          <h3>CxC Individual por Cliente (Clic para ver historial)</h3>
+          <span class="muted">Debe Total: <strong style="color:var(--primary);">${fmtUSD(totalDebe)}</strong> (${fmtBs(totalDebe * tasa)}) • Vencido: <strong style="color:var(--danger);">${fmtUSD(totalVencido)}</strong></span>
         </div>
 
         <div class="table-responsive">
           <table>
             <thead>
               <tr>
-                <th>Factura</th>
                 <th>Cliente</th>
-                <th>Ruta</th>
+                <th>RIF / Ruta</th>
+                <th>Facturas</th>
+                <th>Total $</th>
+                <th>Abonado $</th>
+                <th>Debe (Saldo) $</th>
+                <th>Vencido $</th>
+                <th>Días Venc.</th>
+                <th>Casilleros</th>
+                <th>Historial</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${clientesResumen.length ? clientesResumen.map(c => {
+                const isOpen = Number(this.expandedClienteId) === Number(c.cliente_id);
+                const estadoCli = c.saldo_usd <= 0.009
+                  ? `<span class="badge badge-success">AL DÍA / PAGADO</span>`
+                  : (c.max_dias_venc > 0
+                    ? `<span class="badge badge-danger">${c.max_dias_venc} días</span>`
+                    : `<span class="badge badge-warning">0 días</span>`);
+
+                return `
+                  <tr class="rep-cliente-row" data-cliente-id="${c.cliente_id}" style="cursor:pointer; ${isOpen ? "background:#eff6ff;" : ""}">
+                    <td>
+                      <strong>${escapeHtml(c.cliente_nombre)}</strong>
+                      ${c.telefonos && c.telefonos !== "-" ? `<br><span class="muted">${escapeHtml(c.telefonos)}</span>` : ""}
+                    </td>
+                    <td>${escapeHtml(c.rif_cedula)}<br><span class="muted">${escapeHtml(c.zona_ruta)}</span></td>
+                    <td>${c.facturas_count}</td>
+                    <td>${fmtUSD(c.total_usd)}</td>
+                    <td>${fmtUSD(c.abonado_usd)}</td>
+                    <td><strong>${fmtUSD(c.saldo_usd)}</strong><br><span class="muted">${fmtBs(c.saldo_usd * tasa)}</span></td>
+                    <td style="color:${c.vencido_usd > 0 ? "var(--danger)" : "inherit"};">${fmtUSD(c.vencido_usd)}</td>
+                    <td>${estadoCli}</td>
+                    <td><span class="badge ${c.casilleros_pend > 0 ? "badge-warning" : "badge-info"}">${c.casilleros_pend}</span></td>
+                    <td>
+                      <button type="button" class="btn ${isOpen ? "btn-primary" : "btn-outline"} btn-sm" data-toggle-cliente="${c.cliente_id}">
+                        ${isOpen ? "▲ Ocultar" : "▼ Ver historial"}
+                      </button>
+                    </td>
+                  </tr>
+                `;
+              }).join("") : `<tr><td colspan="10" class="text-center muted">No hay clientes con movimientos de CxC para los filtros seleccionados.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      ${expandedData ? this.renderHistorialClientePanel(expandedData, tasa) : ""}
+    `;
+  },
+
+  renderHistorialClientePanel(data, tasa) {
+    const cli = data.cliente || {};
+    const facturas = data.facturas || [];
+    const abonos = data.abonos || [];
+    const casilleros = data.casilleros || [];
+
+    const totalFact = facturas.reduce((s, f) => s + f.total_usd_num, 0);
+    const totalSaldo = facturas.reduce((s, f) => s + f.saldo_usd_num, 0);
+    const totalVenc = facturas.filter(f => f.dias_vencidos > 0).reduce((s, f) => s + f.saldo_usd_num, 0);
+    const maxDias = facturas.reduce((m, f) => Math.max(m, Number(f.dias_vencidos || 0)), 0);
+
+    return `
+      <div class="card" id="panel-historial-cliente" style="border-left:4px solid var(--primary);">
+        <div class="card-header">
+          <div>
+            <h3>Historial Detallado — ${escapeHtml(cli.razon_social || "Cliente")}</h3>
+            <p class="muted">
+              RIF/CI: <strong>${escapeHtml(cli.rif_cedula || "-")}</strong> •
+              Ruta: <strong>${escapeHtml(cli.zona_ruta || "-")}</strong> •
+              Tel: <strong>${escapeHtml(cli.telefonos || "-")}</strong> •
+              Dirección: <strong>${escapeHtml(cli.direccion || "-")}</strong>
+            </p>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-cerrar-historial">✕ Cerrar historial</button>
+        </div>
+
+        <div class="kpi-grid" style="margin-bottom:14px;">
+          <div class="kpi-card">
+            <div class="kpi-label">Debe Actualmente ($)</div>
+            <div class="kpi-value" style="color:var(--primary);">${fmtUSD(totalSaldo)}</div>
+            <div class="kpi-sub">Eq.: ${fmtBs(totalSaldo * tasa)}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Monto Vencido ($)</div>
+            <div class="kpi-value" style="color:var(--danger);">${fmtUSD(totalVenc)}</div>
+            <div class="kpi-sub">Máx. atraso: ${maxDias} días</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Total Facturado ($)</div>
+            <div class="kpi-value">${fmtUSD(totalFact)}</div>
+            <div class="kpi-sub">${facturas.length} factura(s)</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Casilleros Pendientes</div>
+            <div class="kpi-value" style="color:var(--warning);">${casilleros.reduce((s, c) => s + Number(c.saldo_pendiente || 0), 0)}</div>
+            <div class="kpi-sub">${casilleros.length} tipo(s) de casillero</div>
+          </div>
+        </div>
+
+        <h4 style="margin-bottom:8px; color:var(--primary);">1. Facturas del Cliente</h4>
+        <div class="table-responsive" style="margin-bottom:16px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Factura</th>
                 <th>Emisión</th>
                 <th>Vencimiento</th>
+                <th>Condición</th>
                 <th>Total $</th>
                 <th>Abonado $</th>
                 <th>Saldo $</th>
@@ -642,25 +802,78 @@ const ReportesModule = {
               </tr>
             </thead>
             <tbody>
-              ${cxcRows.length ? cxcRows.map(r => `
+              ${facturas.length ? facturas.map(f => `
                 <tr>
-                  <td><strong>${escapeHtml(r.numero_factura || r.id)}</strong></td>
-                  <td>${escapeHtml(r.cliente_nombre)}<br><span class="muted">${escapeHtml(r.rif_cedula || "")}</span></td>
-                  <td>${escapeHtml(r.zona_ruta || "-")}</td>
-                  <td>${fmtFecha(r.fecha_emision)}</td>
-                  <td>${fmtFecha(r.fecha_vencimiento)}</td>
-                  <td>${fmtUSD(r.total_usd_num)}</td>
-                  <td>${fmtUSD(r.abonado_usd_num)}</td>
-                  <td><strong>${fmtUSD(r.saldo_usd_num)}</strong></td>
-                  <td>${r.dias_vencidos > 0 ? `<span class="badge badge-danger">${r.dias_vencidos}</span>` : `0`}</td>
-                  <td><span class="badge ${r.estado_calc === "PAGADA" ? "badge-success" : (r.estado_calc === "VENCIDA" ? "badge-danger" : "badge-warning")}">${escapeHtml(r.estado_calc)}</span></td>
-                  <td class="actions-cell">
+                  <td><strong>${escapeHtml(f.numero_factura || f.id)}</strong></td>
+                  <td>${fmtFecha(f.fecha_emision)}</td>
+                  <td>${fmtFecha(f.fecha_vencimiento)}</td>
+                  <td>${escapeHtml(f.condicion_pago || "-")}</td>
+                  <td>${fmtUSD(f.total_usd_num)}</td>
+                  <td>${fmtUSD(f.abonado_usd_num)}</td>
+                  <td><strong>${fmtUSD(f.saldo_usd_num)}</strong></td>
+                  <td>${f.dias_vencidos > 0 ? `<span class="badge badge-danger">${f.dias_vencidos}</span>` : `0`}</td>
+                  <td><span class="badge ${f.estado_calc === "PAGADA" ? "badge-success" : (f.estado_calc === "VENCIDA" ? "badge-danger" : "badge-warning")}">${escapeHtml(f.estado_calc)}</span></td>
+                  <td>
                     ${typeof FacturacionModule !== "undefined" && FacturacionModule.imprimirFactura
-                      ? `<button type="button" class="btn btn-outline btn-sm" onclick="FacturacionModule.imprimirFactura(${r.id}, false)">🖨️</button>`
+                      ? `<button type="button" class="btn btn-outline btn-sm" onclick="FacturacionModule.imprimirFactura(${f.id}, false)">🖨️</button>`
                       : ""}
                   </td>
                 </tr>
-              `).join("") : `<tr><td colspan="11" class="text-center muted">Sin resultados de CxC con los filtros actuales.</td></tr>`}
+              `).join("") : `<tr><td colspan="10" class="text-center muted">Sin facturas registradas para este cliente.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+
+        <h4 style="margin-bottom:8px; color:var(--primary);">2. Historial de Abonos / Cobros</h4>
+        <div class="table-responsive" style="margin-bottom:16px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Referencia / Recibo</th>
+                <th>Método / Observación</th>
+                <th>Monto USD</th>
+                <th>Monto Bs.</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${abonos.length ? abonos.map(a => `
+                <tr>
+                  <td>${fmtFecha(a.fecha_pago || a.fecha_cobro || a.fecha || a.created_at)}</td>
+                  <td><strong>${escapeHtml(a.referencia || a.numero_recibo || a.id || "-")}</strong></td>
+                  <td>${escapeHtml(a.metodo_pago || a.metodo || a.observaciones || "-")}</td>
+                  <td><strong>${fmtUSD(Number(a.monto_usd || 0))}</strong></td>
+                  <td>${fmtBs(Number(a.monto_bs || 0))}</td>
+                </tr>
+              `).join("") : `<tr><td colspan="5" class="text-center muted">No hay abonos/cobros registrados para este cliente.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+
+        <h4 style="margin-bottom:8px; color:var(--primary);">3. Casilleros del Cliente</h4>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Tipo Casillero</th>
+                <th>Prestados</th>
+                <th>Devueltos</th>
+                <th>Saldo Pendiente</th>
+                <th>Últ. Ref.</th>
+                <th>Últ. Fecha</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${casilleros.length ? casilleros.map(c => `
+                <tr>
+                  <td><strong>${escapeHtml(c.tipo_nombre)}</strong></td>
+                  <td>${Number(c.prestados || 0)}</td>
+                  <td>${Number(c.devueltos || 0)}</td>
+                  <td><span class="badge ${Number(c.saldo_pendiente || 0) > 0 ? "badge-warning" : "badge-success"}">${Number(c.saldo_pendiente || 0)}</span></td>
+                  <td>${escapeHtml(c.ultima_referencia || "-")}</td>
+                  <td>${c.ultimo_movimiento ? fmtFecha(c.ultimo_movimiento) : "-"}</td>
+                </tr>
+              `).join("") : `<tr><td colspan="6" class="text-center muted">Sin movimientos de casilleros para este cliente.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -772,6 +985,40 @@ const ReportesModule = {
       });
     });
 
+    // Click en fila o botón del cliente para desplegar/ocultar su historial
+    container.querySelectorAll(".rep-cliente-row").forEach(row => {
+      row.addEventListener("click", (e) => {
+        if (e.target.closest("button")) return;
+        const cid = Number(row.getAttribute("data-cliente-id"));
+        this.expandedClienteId = Number(this.expandedClienteId) === cid ? null : cid;
+        this.render(container);
+        if (this.expandedClienteId) {
+          setTimeout(() => {
+            document.getElementById("panel-historial-cliente")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }, 50);
+        }
+      });
+    });
+
+    container.querySelectorAll("[data-toggle-cliente]").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const cid = Number(btn.getAttribute("data-toggle-cliente"));
+        this.expandedClienteId = Number(this.expandedClienteId) === cid ? null : cid;
+        this.render(container);
+        if (this.expandedClienteId) {
+          setTimeout(() => {
+            document.getElementById("panel-historial-cliente")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }, 50);
+        }
+      });
+    });
+
+    document.getElementById("btn-cerrar-historial")?.addEventListener("click", () => {
+      this.expandedClienteId = null;
+      this.render(container);
+    });
+
     const mapInputs = [
       ["rep-search", "search"],
       ["rep-cliente", "clienteId"],
@@ -798,6 +1045,7 @@ const ReportesModule = {
     document.getElementById("btn-export-csv")?.addEventListener("click", () => this.exportCSV());
 
     document.getElementById("btn-limpiar-filtros")?.addEventListener("click", () => {
+      this.expandedClienteId = null;
       this.filters = {
         search: "",
         clienteId: "",
