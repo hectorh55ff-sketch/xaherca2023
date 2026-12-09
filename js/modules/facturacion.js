@@ -12,6 +12,52 @@ const FacturacionModule = {
     return `FAC-${String(next).padStart(6, "0")}`;
   },
 
+  getLimiteCreditoCliente(cliente) {
+    if (!cliente) return 0;
+    return Number(
+      cliente.limite_credito_usd ??
+      cliente.limite_usd ??
+      cliente.limite_credito ??
+      0
+    );
+  },
+
+  getSaldoActualCliente(clienteId) {
+    const cid = Number(clienteId);
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === cid);
+    if (cli && cli.saldo_pendiente_usd !== undefined && cli.saldo_pendiente_usd !== null && cli.saldo_pendiente_usd !== "") {
+      return Number(cli.saldo_pendiente_usd || 0);
+    }
+    return (AppState.facturas || [])
+      .filter(f => Number(f.cliente_id) === cid && String(f.estado || "").toUpperCase() !== "ANULADA")
+      .reduce((acc, f) => acc + Number(f.saldo_pendiente_usd ?? f.total_usd ?? 0), 0);
+  },
+
+  validarLimiteCredito(clienteId, totalFacturaUsd) {
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(clienteId));
+    if (!cli) return { ok: true };
+
+    const limiteUsd = this.getLimiteCreditoCliente(cli);
+    if (limiteUsd <= 0) return { ok: true };
+
+    const saldoActualUsd = this.getSaldoActualCliente(clienteId);
+    const disponibleUsd = Math.max(0, limiteUsd - saldoActualUsd);
+    const nuevoSaldoUsd = saldoActualUsd + Number(totalFacturaUsd || 0);
+
+    if (nuevoSaldoUsd > limiteUsd + 0.009) {
+      return {
+        ok: false,
+        limiteUsd,
+        saldoActualUsd,
+        disponibleUsd,
+        excesoUsd: nuevoSaldoUsd - limiteUsd,
+        clienteNombre: cli.razon_social || "Cliente"
+      };
+    }
+
+    return { ok: true, limiteUsd, saldoActualUsd, disponibleUsd, nuevoSaldoUsd };
+  },
+
   getPrecioProducto(prod, cliente, ventaPorUnidad = false) {
     if (!prod) return 0;
     const tipo = (cliente && cliente.tipo_cliente) || "normal";
@@ -109,6 +155,8 @@ const FacturacionModule = {
               </select>
             </div>
           </div>
+
+          <div id="fac-limite-alerta" class="alert-box alert-info" style="display:none;"></div>
 
           <div class="grid-3">
             <div class="form-group">
@@ -232,7 +280,7 @@ const FacturacionModule = {
                     <td>${escapeHtml(f.condicion_pago || "-")}</td>
                     <td><strong>${fmtUSD(f.total_usd || 0)}</strong></td>
                     <td>${fmtUSD(f.saldo_pendiente_usd ?? f.total_usd ?? 0)}</td>
-                    <td><span class="badge ${f.estado === "PAGADA" ? "badge-success" : (f.estado === "ANULADA" ? "badge-danger" : "badge-warning")}">${escapeHtml(f.estado || "EMITIDA")}</span></td>
+                    <td><span class="badge ${f.estado === "PAGADA" ? "badge-success" : (f.estado === "ANULADA" ? "badge-danger" : "badge-warning")}">${escapeHtml(f.estado || "PENDIENTE")}</span></td>
                     <td class="actions-cell">
                       <button type="button" class="btn btn-primary btn-sm" onclick="FacturacionModule.imprimirFactura(${f.id}, false)">🖨️ 2 Copias</button>
                       <button type="button" class="btn btn-outline btn-sm" onclick="ClientesModule && ClientesModule.viewFacturaDetalle && ClientesModule.viewFacturaDetalle(${f.id})">Ver</button>
@@ -247,10 +295,44 @@ const FacturacionModule = {
     `;
 
     this.bindEvents();
+    this.updateLimiteAlerta();
   },
 
   getTotalUsd() {
     return (this.items || []).reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
+  },
+
+  updateLimiteAlerta() {
+    const alertaEl = document.getElementById("fac-limite-alerta");
+    if (!alertaEl) return;
+
+    const clienteId = parseInt(document.getElementById("fac-cliente")?.value, 10);
+    if (!clienteId) {
+      alertaEl.style.display = "none";
+      alertaEl.textContent = "";
+      return;
+    }
+
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === clienteId);
+    const limiteUsd = this.getLimiteCreditoCliente(cli);
+    if (limiteUsd <= 0) {
+      alertaEl.style.display = "none";
+      return;
+    }
+
+    const saldoActualUsd = this.getSaldoActualCliente(clienteId);
+    const disponibleUsd = Math.max(0, limiteUsd - saldoActualUsd);
+    const totalUsd = this.getTotalUsd();
+    const check = this.validarLimiteCredito(clienteId, totalUsd);
+
+    alertaEl.style.display = "block";
+    if (!check.ok) {
+      alertaEl.className = "alert-box alert-warn";
+      alertaEl.innerHTML = `⛔ <strong>Límite excedido:</strong> ${escapeHtml(cli.razon_social)} tiene límite de <strong>${fmtUSD(limiteUsd)}</strong>, saldo actual de <strong>${fmtUSD(saldoActualUsd)}</strong> y disponible de <strong>${fmtUSD(disponibleUsd)}</strong>. La factura de <strong>${fmtUSD(totalUsd)}</strong> excede por <strong>${fmtUSD(check.excesoUsd)}</strong>.`;
+    } else {
+      alertaEl.className = "alert-box alert-info";
+      alertaEl.innerHTML = `💳 <strong>Límite de crédito:</strong> ${fmtUSD(limiteUsd)} • <strong>Saldo actual:</strong> ${fmtUSD(saldoActualUsd)} • <strong>Disponible:</strong> <strong>${fmtUSD(disponibleUsd)}</strong>`;
+    }
   },
 
   renderItemsRows(prodMap = null) {
@@ -288,6 +370,8 @@ const FacturacionModule = {
     const elBs = document.getElementById("fac-total-bs");
     if (elUsd) elUsd.textContent = fmtUSD(totalUsd);
     if (elBs) elBs.textContent = fmtBs(totalUsd * tasa);
+
+    this.updateLimiteAlerta();
   },
 
   removeItem(idx) {
@@ -370,7 +454,10 @@ const FacturacionModule = {
       this.cargarDesdePedido(e.target.value);
     });
 
-    selCliente?.addEventListener("change", syncVencimiento);
+    selCliente?.addEventListener("change", () => {
+      syncVencimiento();
+      this.updateLimiteAlerta();
+    });
     selCond?.addEventListener("change", syncVencimiento);
     inpFecha?.addEventListener("change", syncVencimiento);
     inpTasa?.addEventListener("input", () => this.refreshTotalsAndTable());
@@ -439,28 +526,53 @@ const FacturacionModule = {
       if (!this.items.length) return showToast("Agregue al menos un producto a la factura", "error");
 
       const totalUsd = this.getTotalUsd();
+      const limiteCheck = this.validarLimiteCredito(clienteId, totalUsd);
+      if (!limiteCheck.ok) {
+        this.updateLimiteAlerta();
+        return showToast(
+          `Límite de crédito excedido para ${limiteCheck.clienteNombre}: disponible ${fmtUSD(limiteCheck.disponibleUsd)} de ${fmtUSD(limiteCheck.limiteUsd)}`,
+          "error"
+        );
+      }
+
       const totalBs = totalUsd * tasaCambio;
       const usuarioNombre = (AppState.user && AppState.user.nombre) || "Sistema";
+      const itemsSnapshot = [...this.items];
 
-      const { data: facInsertada, error: facErr } = await supabaseClient
-        .from("facturas")
-        .insert([{
-          numero_factura: numeroFactura,
-          cliente_id: clienteId,
-          pedido_id: this.selectedPedidoId || null,
-          fecha_emision: fechaEmision,
-          fecha_vencimiento: fechaVencimiento,
-          condicion_pago: condicionPago,
-          tasa_cambio: tasaCambio,
-          total_usd: totalUsd,
-          total_bs: totalBs,
-          saldo_pendiente_usd: totalUsd,
-          estado: "EMITIDA",
-          observaciones: observaciones || null,
-          creado_por: usuarioNombre
-        }])
-        .select()
-        .single();
+      let facInsertada = null;
+      let facErr = null;
+
+      for (const estadoCandidato of ["PENDIENTE", "EMITIDA"]) {
+        const res = await supabaseClient
+          .from("facturas")
+          .insert([{
+            numero_factura: numeroFactura,
+            cliente_id: clienteId,
+            pedido_id: this.selectedPedidoId || null,
+            fecha_emision: fechaEmision,
+            fecha_vencimiento: fechaVencimiento,
+            condicion_pago: condicionPago,
+            tasa_cambio: tasaCambio,
+            total_usd: totalUsd,
+            total_bs: totalBs,
+            saldo_pendiente_usd: totalUsd,
+            estado: estadoCandidato,
+            observaciones: observaciones || null,
+            creado_por: usuarioNombre
+          }])
+          .select()
+          .single();
+
+        if (!res.error && res.data) {
+          facInsertada = res.data;
+          facErr = null;
+          break;
+        }
+        facErr = res.error;
+        if (!String(res.error?.message || "").toLowerCase().includes("check")) {
+          break;
+        }
+      }
 
       if (facErr || !facInsertada) {
         return showToast(facErr ? facErr.message : "Error al crear la factura", "error");
@@ -468,7 +580,7 @@ const FacturacionModule = {
 
       const facturaId = facInsertada.id;
 
-      const detallePayload = this.items.map(it => ({
+      const detallePayload = itemsSnapshot.map(it => ({
         factura_id: facturaId,
         producto_id: it.producto_id,
         venta_por_unidad: it.venta_por_unidad,
@@ -483,10 +595,10 @@ const FacturacionModule = {
 
       const { error: detErr } = await supabaseClient.from("facturas_detalle").insert(detallePayload);
       if (detErr) {
-        return showToast(`Factura creada, pero falló el detalle: ${detErr.message}`, "error");
+        showToast(`Factura creada, pero falló el detalle: ${detErr.message}`, "error");
       }
 
-      for (const it of this.items) {
+      for (const it of itemsSnapshot) {
         const prod = (AppState.productos || []).find(p => Number(p.id) === Number(it.producto_id));
         if (prod) {
           const stockActual = Number(prod.stock_unidades || 0);
@@ -529,8 +641,8 @@ const FacturacionModule = {
       this.selectedPedidoId = null;
       this.items = [];
 
-      if (typeof App !== "undefined" && typeof App.reloadAll === "function") {
-        await App.reloadAll();
+      if (typeof DB !== "undefined" && typeof DB.loadAll === "function") {
+        await DB.loadAll();
       }
 
       if (!(AppState.facturas || []).some(f => Number(f.id) === Number(facturaId))) {
@@ -539,7 +651,10 @@ const FacturacionModule = {
       const nuevosDetalles = detallePayload.map((d, i) => ({ id: `tmp-${Date.now()}-${i}`, ...d }));
       AppState.facturasDetalle = [...nuevosDetalles, ...(AppState.facturasDetalle || [])];
 
-      showToast(`Factura ${numeroFactura} procesada. Preparando 2 copias en 1 hoja carta...`, "success");
+      const container = document.getElementById("module-container");
+      if (container) this.render(container);
+
+      showToast(`Factura ${numeroFactura} registrada. Preparando 2 copias en 1 hoja carta...`, "success");
       this.imprimirFactura(facturaId, true);
     });
   },
@@ -635,7 +750,7 @@ const FacturacionModule = {
 
         <div class="fac-print-footer">
           <div class="fac-print-notas">
-            <div><strong>Tasa:</strong> ${fmtTasa(tasa)} • <strong>Estado:</strong> ${escapeHtml(fac.estado || "EMITIDA")} • <strong>Saldo:</strong> ${fmtUSD(saldoUsd)}</div>
+            <div><strong>Tasa:</strong> ${fmtTasa(tasa)} • <strong>Estado:</strong> ${escapeHtml(fac.estado || "PENDIENTE")} • <strong>Saldo:</strong> ${fmtUSD(saldoUsd)}</div>
             ${fac.observaciones ? `<div><strong>Obs.:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
             <div class="fac-print-firmas">
               <span>Elaborado por: ${escapeHtml(fac.creado_por || (AppState.user && AppState.user.nombre) || "-")}</span>
