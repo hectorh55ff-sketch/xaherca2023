@@ -1,0 +1,4 @@
+const CONFIG = {
+  SUPABASE_URL: "https://hanamjgoztionetdttsi.supabase.co",
+  SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhhbmFtamdvenRpb25ldGR0dHNpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU2NDg3NjksImV4cCI6MjExMTIyNDc2OX0.KmVGJzrN5YvQ24FhtmMIDcFIt30segIKVHRKbWnzL9w"
+};
