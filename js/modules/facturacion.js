@@ -1,244 +1,685 @@
 const FacturacionModule = {
+  selectedPedidoId: null,
+  items: [],
+
+  getNextNumeroFactura() {
+    const nums = (AppState.facturas || [])
+      .map(f => {
+        const m = String(f.numero_factura || "").match(/(\d+)$/);
+        return m ? parseInt(m[1], 10) : 0;
+      });
+    const next = (nums.length ? Math.max(...nums) : 0) + 1;
+    return `FAC-${String(next).padStart(6, "0")}`;
+  },
+
+  getPrecioProducto(prod, cliente, ventaPorUnidad = false) {
+    if (!prod) return 0;
+    const tipo = (cliente && cliente.tipo_cliente) || "normal";
+    let precioEmpaque = Number(prod.precio_normal_usd || 0);
+    if (tipo === "mayorista" && Number(prod.precio_mayorista_usd || 0) > 0) {
+      precioEmpaque = Number(prod.precio_mayorista_usd);
+    } else if (tipo === "distribuidor" && Number(prod.precio_distribuidor_usd || 0) > 0) {
+      precioEmpaque = Number(prod.precio_distribuidor_usd);
+    }
+
+    if (ventaPorUnidad) {
+      if (Number(prod.precio_unidad_usd || 0) > 0) {
+        return Number(prod.precio_unidad_usd);
+      }
+      const factor = Math.max(1, Number(prod.unidades_por_empaque || 1));
+      return precioEmpaque / factor;
+    }
+    return precioEmpaque;
+  },
+
   render(container) {
-    const pendientes = AppState.pedidos.filter(p => p.estado === "PENDIENTE");
-    const cliMap = Object.fromEntries(AppState.clientes.map(c => [c.id, c.razon_social]));
+    const tasaActual = Number(AppState.tasaActual || 1);
+    const pendientes = (AppState.pedidos || []).filter(p => p.estado !== "FACTURADO" && p.estado !== "ANULADO");
+    const facturasActivas = (AppState.facturas || []).filter(f => f.estado !== "ANULADA");
+    const totalFacturadoUsd = facturasActivas.reduce((acc, f) => acc + Number(f.total_usd || 0), 0);
+    const saldoPorCobrarUsd = facturasActivas.reduce((acc, f) => acc + Number(f.saldo_pendiente_usd || 0), 0);
+
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [c.id, c]));
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [p.id, p]));
 
     container.innerHTML = `
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-label">Pedidos Pendientes por Facturar</div>
-          <div class="kpi-value" style="color:var(--warning);">${pendientes.length}</div>
-          <div class="kpi-sub">Monto: ${fmtUSD(pendientes.reduce((a, b) => a + Number(b.total_usd || 0), 0))}</div>
+          <div class="kpi-label">Pedidos por Facturar</div>
+          <div class="kpi-value">${pendientes.length}</div>
+          <div class="kpi-sub">Listos para convertir en factura</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Facturas Emitidas</div>
-          <div class="kpi-value">${AppState.facturas.length}</div>
-          <div class="kpi-sub">Total facturado: ${fmtUSD(AppState.facturas.reduce((a, b) => a + Number(b.total_usd || 0), 0))}</div>
+          <div class="kpi-label">Total Facturado ($)</div>
+          <div class="kpi-value">${fmtUSD(totalFacturadoUsd)}</div>
+          <div class="kpi-sub">${fmtBs(totalFacturadoUsd * tasaActual)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Saldo por Cobrar ($)</div>
+          <div class="kpi-value" style="color:var(--danger);">${fmtUSD(saldoPorCobrarUsd)}</div>
+          <div class="kpi-sub">${facturasActivas.length} facturas emitidas</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Tasa del Día</div>
+          <div class="kpi-value">${fmtTasa(tasaActual)}</div>
+          <div class="kpi-sub">Referencia cambiaria</div>
         </div>
       </div>
 
-      <!-- PEDIDOS PENDIENTES -->
       <div class="card">
         <div class="card-header">
-          <h3>Pedidos Pendientes de Verificación y Facturación</h3>
+          <h3>Procesar Nueva Factura</h3>
+        </div>
+
+        <form id="form-facturacion">
+          <div class="grid-4">
+            <div class="form-group">
+              <label for="fac-pedido">Cargar desde Pedido (Opcional)</label>
+              <select id="fac-pedido">
+                <option value="">-- Venta / Facturación directa --</option>
+                ${pendientes.map(p => {
+                  const cli = cliMap[p.cliente_id];
+                  return `<option value="${p.id}" ${Number(this.selectedPedidoId) === Number(p.id) ? "selected" : ""}>
+                    ${escapeHtml(p.numero_pedido || "PED-" + p.id)} — ${escapeHtml(cli ? cli.razon_social : "Cliente")} (${fmtUSD(p.total_usd || 0)})
+                  </option>`;
+                }).join("")}
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="fac-cliente">Cliente</label>
+              <select id="fac-cliente" required>
+                <option value="">Seleccione un cliente...</option>
+                ${(AppState.clientes || []).map(c => `
+                  <option value="${c.id}">${escapeHtml(c.razon_social)} (${escapeHtml(c.rif_cedula || "")})</option>
+                `).join("")}
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="fac-numero">N° Factura</label>
+              <input type="text" id="fac-numero" value="${escapeHtml(this.getNextNumeroFactura())}" required />
+            </div>
+
+            <div class="form-group">
+              <label for="fac-condicion">Condición de Pago</label>
+              <select id="fac-condicion">
+                <option value="CONTADO">Contado</option>
+                <option value="CREDITO">Crédito</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <div class="form-group">
+              <label for="fac-fecha">Fecha de Emisión</label>
+              <input type="date" id="fac-fecha" value="${new Date().toISOString().slice(0, 10)}" required />
+            </div>
+
+            <div class="form-group">
+              <label for="fac-vence">Fecha de Vencimiento</label>
+              <input type="date" id="fac-vence" value="${new Date().toISOString().slice(0, 10)}" required />
+            </div>
+
+            <div class="form-group">
+              <label for="fac-tasa">Tasa de Cambio (Bs. / USD)</label>
+              <input type="number" step="0.0001" min="0.0001" id="fac-tasa" value="${tasaActual}" required />
+            </div>
+          </div>
+
+          <div class="grid-4" style="background:var(--bg-subtle); padding:12px; border-radius:8px; border:1px solid var(--border); margin-bottom:14px;">
+            <div class="form-group">
+              <label for="fac-prod-sel">Producto</label>
+              <select id="fac-prod-sel">
+                <option value="">Seleccione producto...</option>
+                ${(AppState.productos || []).map(p => `
+                  <option value="${p.id}">${escapeHtml(p.sku || "")} — ${escapeHtml(p.nombre)} (Stock: ${Number(p.stock_unidades || 0)} und)</option>
+                `).join("")}
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="fac-cant-sel">Cantidad</label>
+              <input type="number" step="1" min="1" id="fac-cant-sel" value="1" />
+            </div>
+
+            <div class="form-group">
+              <label for="fac-modalidad-sel">Modalidad</label>
+              <select id="fac-modalidad-sel">
+                <option value="empaque">Empaque / Bulto / Caja</option>
+                <option value="unidad">Unidad suelta</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="display:flex; align-items:flex-end;">
+              <button type="button" class="btn btn-accent full-width" id="btn-add-fac-item">+ Agregar Ítem</button>
+            </div>
+          </div>
+
+          <div class="table-responsive" style="margin-bottom:14px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Producto (SKU)</th>
+                  <th>Modalidad</th>
+                  <th>Cant.</th>
+                  <th>Unidades</th>
+                  <th>Precio $</th>
+                  <th>Casilleros</th>
+                  <th>Subtotal $</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-fac-items">
+                ${this.renderItemsRows(prodMap)}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="grid-2">
+            <div class="form-group">
+              <label for="fac-obs">Observaciones</label>
+              <input type="text" id="fac-obs" placeholder="Observaciones de entrega, despacho o cobranza..." />
+            </div>
+
+            <div class="alert-box alert-info" style="margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <div>
+                <strong>TOTAL FACTURA:</strong>
+                <span id="fac-total-usd" style="font-size:1.1rem; font-weight:800; margin-left:6px;">${fmtUSD(this.getTotalUsd())}</span>
+              </div>
+              <div>
+                <strong>EQUIVALENTE:</strong>
+                <span id="fac-total-bs" style="font-size:1.05rem; font-weight:700; margin-left:6px;">${fmtBs(this.getTotalUsd() * tasaActual)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button type="submit" class="btn btn-primary" id="btn-procesar-factura">🧾 Procesar e Imprimir Factura (2 Copias)</button>
+            <button type="button" class="btn btn-outline" id="btn-limpiar-fac">Limpiar Formulario</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Facturas Emitidas</h3>
         </div>
         <div class="table-responsive">
           <table>
             <thead>
               <tr>
-                <th>Pedido</th>
+                <th>N° Factura</th>
                 <th>Cliente</th>
-                <th>Vendedor</th>
+                <th>Emisión</th>
+                <th>Vencimiento</th>
                 <th>Condición</th>
                 <th>Total $</th>
+                <th>Saldo $</th>
+                <th>Estado</th>
                 <th>Acciones</th>
               </tr>
             </thead>
             <tbody>
-              ${pendientes.length ? pendientes.map(p => `
-                <tr>
-                  <td><strong>${escapeHtml(p.numero_pedido)}</strong></td>
-                  <td>${escapeHtml(cliMap[p.cliente_id] || "-")}</td>
-                  <td>${escapeHtml(p.vendedor_nombre)}</td>
-                  <td>${escapeHtml(p.condicion_pago)} (${p.dias_credito}d)</td>
-                  <td><strong>${fmtUSD(p.total_usd)}</strong></td>
-                  <td class="actions-cell">
-                    <button class="btn btn-outline btn-sm" onclick="FacturacionModule.verPedido(${p.id})">Verificar / Editar</button>
-                    <button class="btn btn-success btn-sm" onclick="FacturacionModule.facturarPedido(${p.id})">Procesar Factura</button>
-                  </td>
-                </tr>
-              `).join("") : `<tr><td colspan="6" class="text-center muted">No hay pedidos pendientes.</td></tr>`}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- FACTURAS PROCESADAS -->
-      <div class="card">
-        <div class="card-header">
-          <h3>Facturas Emitidas y Reportes</h3>
-        </div>
-        <div class="grid-3" style="margin-bottom:14px;">
-          <div class="form-group">
-            <label>Filtrar por Cliente</label>
-            <select id="flt-fac-cli">
-              <option value="">Todos</option>
-              ${AppState.clientes.map(c => `<option value="${c.id}">${escapeHtml(c.razon_social)}</option>`).join("")}
-            </select>
-          </div>
-          <div class="form-group">
-            <label>Estado de Cobro</label>
-            <select id="flt-fac-est">
-              <option value="">Todos</option>
-              <option value="PENDIENTE">Pendiente</option>
-              <option value="PAGADA">Pagada</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label>N° Factura</label>
-            <input type="text" id="flt-fac-num" placeholder="FAC-..." />
-          </div>
-        </div>
-
-        <div class="table-responsive">
-          <table>
-            <thead>
-              <tr>
-                <th>Factura</th>
-                <th>Cliente</th>
-                <th>Emisión / Vence</th>
-                <th>Tasa</th>
-                <th>Total $</th>
-                <th>Saldo $</th>
-                <th>Estado</th>
-              </tr>
-            </thead>
-            <tbody id="tbody-facturas">
-              ${this.renderFacturasRows(AppState.facturas, cliMap)}
+              ${(AppState.facturas || []).length ? (AppState.facturas || []).map(f => {
+                const cli = cliMap[f.cliente_id];
+                return `
+                  <tr>
+                    <td><strong>${escapeHtml(f.numero_factura || f.id)}</strong></td>
+                    <td>${escapeHtml(cli ? cli.razon_social : "Cliente")}</td>
+                    <td>${fmtFecha(f.fecha_emision)}</td>
+                    <td>${fmtFecha(f.fecha_vencimiento)}</td>
+                    <td>${escapeHtml(f.condicion_pago || "-")}</td>
+                    <td><strong>${fmtUSD(f.total_usd || 0)}</strong></td>
+                    <td>${fmtUSD(f.saldo_pendiente_usd ?? f.total_usd ?? 0)}</td>
+                    <td><span class="badge ${f.estado === "PAGADA" ? "badge-success" : (f.estado === "ANULADA" ? "badge-danger" : "badge-warning")}">${escapeHtml(f.estado || "EMITIDA")}</span></td>
+                    <td class="actions-cell">
+                      <button type="button" class="btn btn-primary btn-sm" onclick="FacturacionModule.imprimirFactura(${f.id}, false)">🖨️ 2 Copias</button>
+                      <button type="button" class="btn btn-outline btn-sm" onclick="ClientesModule && ClientesModule.viewFacturaDetalle && ClientesModule.viewFacturaDetalle(${f.id})">Ver</button>
+                    </td>
+                  </tr>
+                `;
+              }).join("") : `<tr><td colspan="9" class="text-center muted">No hay facturas emitidas aún.</td></tr>`}
             </tbody>
           </table>
         </div>
       </div>
     `;
 
-    const filterFac = () => {
-      const cli = document.getElementById("flt-fac-cli").value;
-      const est = document.getElementById("flt-fac-est").value;
-      const num = document.getElementById("flt-fac-num").value.trim().toLowerCase();
-      const rows = AppState.facturas.filter(f =>
-        (!cli || String(f.cliente_id) === cli) &&
-        (!est || f.estado === est) &&
-        (!num || f.numero_factura.toLowerCase().includes(num))
-      );
-      document.getElementById("tbody-facturas").innerHTML = this.renderFacturasRows(rows, cliMap);
+    this.bindEvents();
+  },
+
+  getTotalUsd() {
+    return (this.items || []).reduce((acc, it) => acc + Number(it.subtotal_usd || 0), 0);
+  },
+
+  renderItemsRows(prodMap = null) {
+    const map = prodMap || Object.fromEntries((AppState.productos || []).map(p => [p.id, p]));
+    if (!this.items || !this.items.length) {
+      return `<tr><td colspan="8" class="text-center muted">Agregue productos o seleccione un pedido para facturar.</td></tr>`;
+    }
+
+    return this.items.map((it, idx) => {
+      const p = map[it.producto_id] || {};
+      return `
+        <tr>
+          <td><strong>${escapeHtml(p.sku || "")}</strong> — ${escapeHtml(p.nombre || it.nombre || "Producto")}</td>
+          <td>${it.venta_por_unidad ? "Unidad" : escapeHtml(p.presentacion || "Empaque")}</td>
+          <td>${Number(it.cantidad || 0)}</td>
+          <td>${Number(it.unidades_totales || 0)} und</td>
+          <td>${fmtUSD(it.precio_unitario_usd || 0)}</td>
+          <td>${Number(it.cantidad_casilleros || 0)}</td>
+          <td><strong>${fmtUSD(it.subtotal_usd || 0)}</strong></td>
+          <td>
+            <button type="button" class="btn btn-danger btn-sm" onclick="FacturacionModule.removeItem(${idx})">✕</button>
+          </td>
+        </tr>
+      `;
+    }).join("");
+  },
+
+  refreshTotalsAndTable() {
+    const tbody = document.getElementById("tbody-fac-items");
+    if (tbody) tbody.innerHTML = this.renderItemsRows();
+
+    const tasa = parseFloat(document.getElementById("fac-tasa")?.value) || Number(AppState.tasaActual || 1);
+    const totalUsd = this.getTotalUsd();
+    const elUsd = document.getElementById("fac-total-usd");
+    const elBs = document.getElementById("fac-total-bs");
+    if (elUsd) elUsd.textContent = fmtUSD(totalUsd);
+    if (elBs) elBs.textContent = fmtBs(totalUsd * tasa);
+  },
+
+  removeItem(idx) {
+    this.items.splice(idx, 1);
+    this.refreshTotalsAndTable();
+  },
+
+  cargarDesdePedido(pedidoId) {
+    this.selectedPedidoId = pedidoId ? parseInt(pedidoId, 10) : null;
+    if (!this.selectedPedidoId) {
+      this.items = [];
+      this.refreshTotalsAndTable();
+      return;
+    }
+
+    const ped = (AppState.pedidos || []).find(p => Number(p.id) === this.selectedPedidoId);
+    if (!ped) return;
+
+    const cliSelect = document.getElementById("fac-cliente");
+    if (cliSelect && ped.cliente_id) cliSelect.value = ped.cliente_id;
+
+    const condSelect = document.getElementById("fac-condicion");
+    if (condSelect && ped.condicion_pago) condSelect.value = ped.condicion_pago;
+
+    const obsInput = document.getElementById("fac-obs");
+    if (obsInput && ped.observaciones) obsInput.value = ped.observaciones;
+
+    const dets = (AppState.pedidosDetalle || []).filter(d => Number(d.pedido_id) === this.selectedPedidoId);
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [p.id, p]));
+
+    this.items = dets.map(d => {
+      const p = prodMap[d.producto_id] || {};
+      const factor = Math.max(1, Number(p.unidades_por_empaque || 1));
+      const ventaPorUnidad = Boolean(d.venta_por_unidad);
+      const cant = Number(d.cantidad || 1);
+      const unds = Number(d.unidades_totales || (ventaPorUnidad ? cant : cant * factor));
+      const precioUnit = Number(d.precio_unitario_usd || 0);
+      const subtotal = Number(d.subtotal_usd || (cant * precioUnit));
+      const llevaCas = Boolean(p.lleva_casillero ?? d.lleva_casillero);
+      const cantCas = llevaCas && !ventaPorUnidad ? Number(d.cantidad_casilleros || cant) : 0;
+
+      return {
+        producto_id: d.producto_id,
+        nombre: p.nombre || "Producto",
+        venta_por_unidad: ventaPorUnidad,
+        cantidad: cant,
+        unidades_totales: unds,
+        precio_unitario_usd: precioUnit,
+        subtotal_usd: subtotal,
+        lleva_casillero: llevaCas,
+        tipo_casillero_id: p.tipo_casillero_id || d.tipo_casillero_id || null,
+        cantidad_casilleros: cantCas
+      };
+    });
+
+    this.refreshTotalsAndTable();
+  },
+
+  bindEvents() {
+    const selPedido = document.getElementById("fac-pedido");
+    const selCliente = document.getElementById("fac-cliente");
+    const inpTasa = document.getElementById("fac-tasa");
+    const inpFecha = document.getElementById("fac-fecha");
+    const inpVence = document.getElementById("fac-vence");
+    const selCond = document.getElementById("fac-condicion");
+
+    const syncVencimiento = () => {
+      const cond = selCond?.value;
+      const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(selCliente?.value));
+      const fechaEmision = inpFecha?.value || new Date().toISOString().slice(0, 10);
+      const dias = cond === "CREDITO" ? Number(cli?.dias_credito || 15) : 0;
+      const baseDate = new Date(`${fechaEmision}T00:00:00`);
+      if (!Number.isNaN(baseDate.getTime()) && inpVence) {
+        baseDate.setDate(baseDate.getDate() + dias);
+        inpVence.value = baseDate.toISOString().slice(0, 10);
+      }
     };
 
-    ["flt-fac-cli", "flt-fac-est", "flt-fac-num"].forEach(id => {
-      document.getElementById(id).addEventListener("input", filterFac);
-      document.getElementById(id).addEventListener("change", filterFac);
+    selPedido?.addEventListener("change", (e) => {
+      this.cargarDesdePedido(e.target.value);
+    });
+
+    selCliente?.addEventListener("change", syncVencimiento);
+    selCond?.addEventListener("change", syncVencimiento);
+    inpFecha?.addEventListener("change", syncVencimiento);
+    inpTasa?.addEventListener("input", () => this.refreshTotalsAndTable());
+
+    document.getElementById("btn-add-fac-item")?.addEventListener("click", () => {
+      const prodId = parseInt(document.getElementById("fac-prod-sel").value, 10);
+      const cant = parseFloat(document.getElementById("fac-cant-sel").value);
+      const modalidad = document.getElementById("fac-modalidad-sel").value;
+      const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(selCliente?.value));
+      const prod = (AppState.productos || []).find(p => Number(p.id) === prodId);
+
+      if (!prod) return showToast("Seleccione un producto válido", "error");
+      if (!cant || cant <= 0) return showToast("Ingrese una cantidad mayor a cero", "error");
+
+      const ventaPorUnidad = modalidad === "unidad";
+      const factor = Math.max(1, Number(prod.unidades_por_empaque || 1));
+      const unidadesTotales = ventaPorUnidad ? cant : cant * factor;
+      const precioUnitUsd = this.getPrecioProducto(prod, cli, ventaPorUnidad);
+      const subtotalUsd = cant * precioUnitUsd;
+      const llevaCas = Boolean(prod.lleva_casillero) && !ventaPorUnidad;
+      const cantCas = llevaCas ? cant : 0;
+
+      this.items.push({
+        producto_id: prod.id,
+        nombre: prod.nombre,
+        venta_por_unidad: ventaPorUnidad,
+        cantidad: cant,
+        unidades_totales: unidadesTotales,
+        precio_unitario_usd: precioUnitUsd,
+        subtotal_usd: subtotalUsd,
+        lleva_casillero: llevaCas,
+        tipo_casillero_id: prod.tipo_casillero_id || null,
+        cantidad_casilleros: cantCas
+      });
+
+      this.refreshTotalsAndTable();
+    });
+
+    document.getElementById("btn-limpiar-fac")?.addEventListener("click", () => {
+      this.selectedPedidoId = null;
+      this.items = [];
+      document.getElementById("form-facturacion").reset();
+      document.getElementById("fac-numero").value = this.getNextNumeroFactura();
+      document.getElementById("fac-tasa").value = Number(AppState.tasaActual || 1);
+      document.getElementById("fac-fecha").value = new Date().toISOString().slice(0, 10);
+      document.getElementById("fac-vence").value = new Date().toISOString().slice(0, 10);
+      this.refreshTotalsAndTable();
+    });
+
+    document.getElementById("form-facturacion")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (typeof hasPerm === "function" && !hasPerm("facturacion", "procesar")) {
+        return showToast("Sin permiso para procesar facturas", "error");
+      }
+
+      const clienteId = parseInt(document.getElementById("fac-cliente").value, 10);
+      const numeroFactura = document.getElementById("fac-numero").value.trim();
+      const condicionPago = document.getElementById("fac-condicion").value;
+      const fechaEmision = document.getElementById("fac-fecha").value;
+      const fechaVencimiento = document.getElementById("fac-vence").value;
+      const tasaCambio = parseFloat(document.getElementById("fac-tasa").value) || Number(AppState.tasaActual || 1);
+      const observaciones = document.getElementById("fac-obs").value.trim();
+
+      if (!clienteId) return showToast("Seleccione un cliente", "error");
+      if (!numeroFactura) return showToast("Indique el número de factura", "error");
+      if (!this.items.length) return showToast("Agregue al menos un producto a la factura", "error");
+
+      const totalUsd = this.getTotalUsd();
+      const totalBs = totalUsd * tasaCambio;
+      const usuarioNombre = (AppState.user && AppState.user.nombre) || "Sistema";
+
+      const { data: facInsertada, error: facErr } = await supabaseClient
+        .from("facturas")
+        .insert([{
+          numero_factura: numeroFactura,
+          cliente_id: clienteId,
+          pedido_id: this.selectedPedidoId || null,
+          fecha_emision: fechaEmision,
+          fecha_vencimiento: fechaVencimiento,
+          condicion_pago: condicionPago,
+          tasa_cambio: tasaCambio,
+          total_usd: totalUsd,
+          total_bs: totalBs,
+          saldo_pendiente_usd: totalUsd,
+          estado: "EMITIDA",
+          observaciones: observaciones || null,
+          creado_por: usuarioNombre
+        }])
+        .select()
+        .single();
+
+      if (facErr || !facInsertada) {
+        return showToast(facErr ? facErr.message : "Error al crear la factura", "error");
+      }
+
+      const facturaId = facInsertada.id;
+
+      const detallePayload = this.items.map(it => ({
+        factura_id: facturaId,
+        producto_id: it.producto_id,
+        venta_por_unidad: it.venta_por_unidad,
+        cantidad: it.cantidad,
+        unidades_totales: it.unidades_totales,
+        precio_unitario_usd: it.precio_unitario_usd,
+        subtotal_usd: it.subtotal_usd,
+        lleva_casillero: it.lleva_casillero,
+        tipo_casillero_id: it.tipo_casillero_id,
+        cantidad_casilleros: it.cantidad_casilleros
+      }));
+
+      const { error: detErr } = await supabaseClient.from("facturas_detalle").insert(detallePayload);
+      if (detErr) {
+        return showToast(`Factura creada, pero falló el detalle: ${detErr.message}`, "error");
+      }
+
+      // Actualizar inventario, kardex y casilleros por ítem
+      for (const it of this.items) {
+        const prod = (AppState.productos || []).find(p => Number(p.id) === Number(it.producto_id));
+        if (prod) {
+          const stockActual = Number(prod.stock_unidades || 0);
+          const nuevoStock = Math.max(0, stockActual - Number(it.unidades_totales || 0));
+          await supabaseClient.from("productos").update({ stock_unidades: nuevoStock }).eq("id", prod.id);
+          prod.stock_unidades = nuevoStock;
+
+          await supabaseClient.from("kardex_productos").insert([{
+            producto_id: prod.id,
+            tipo_movimiento: "SALIDA_FACTURA",
+            cantidad_unidades: -Number(it.unidades_totales || 0),
+            stock_resultante: nuevoStock,
+            referencia: numeroFactura,
+            usuario_nombre: usuarioNombre
+          }]);
+        }
+
+        if (it.lleva_casillero && Number(it.cantidad_casilleros || 0) > 0 && it.tipo_casillero_id) {
+          await supabaseClient.from("movimientos_casilleros").insert([{
+            entidad: "CLIENTE",
+            cliente_id: clienteId,
+            tipo_casillero_id: it.tipo_casillero_id,
+            tipo_movimiento: "PRESTAMO_FACTURA",
+            cantidad: Number(it.cantidad_casilleros),
+            monto_bs: 0,
+            referencia: numeroFactura,
+            usuario_nombre: usuarioNombre,
+            fecha_movimiento: new Date().toISOString()
+          }]);
+        }
+      }
+
+      if (this.selectedPedidoId) {
+        await supabaseClient
+          .from("pedidos")
+          .update({ estado: "FACTURADO" })
+          .eq("id", this.selectedPedidoId);
+      }
+
+      this.selectedPedidoId = null;
+      this.items = [];
+
+      if (typeof App !== "undefined" && typeof App.reloadAll === "function") {
+        await App.reloadAll();
+      }
+
+      // Garantiza que la factura recién creada esté disponible en AppState para imprimir
+      if (!(AppState.facturas || []).some(f => Number(f.id) === Number(facturaId))) {
+        AppState.facturas = [facInsertada, ...(AppState.facturas || [])];
+      }
+      const nuevosDetalles = detallePayload.map((d, i) => ({ id: `tmp-${Date.now()}-${i}`, ...d }));
+      AppState.facturasDetalle = [...nuevosDetalles, ...(AppState.facturasDetalle || [])];
+
+      showToast(`Factura ${numeroFactura} procesada. Preparando 2 copias en media hoja carta...`, "success");
+      this.imprimirFactura(facturaId, true);
     });
   },
 
-  renderFacturasRows(list, cliMap) {
-    if (!list.length) return `<tr><td colspan="7" class="text-center muted">No hay facturas emitidas.</td></tr>`;
-    return list.map(f => `
-      <tr>
-        <td><strong>${escapeHtml(f.numero_factura)}</strong></td>
-        <td>${escapeHtml(cliMap[f.cliente_id] || "-")}</td>
-        <td>${fmtFecha(f.fecha_emision)} → ${fmtFecha(f.fecha_vencimiento)}</td>
-        <td>${fmtTasa(f.tasa_cambio)}</td>
-        <td>${fmtUSD(f.total_usd)}</td>
-        <td><strong>${fmtUSD(f.saldo_pendiente_usd)}</strong></td>
-        <td><span class="badge ${f.estado === "PAGADA" ? "badge-success" : "badge-warning"}">${escapeHtml(f.estado)}</span></td>
-      </tr>
-    `).join("");
-  },
-
-  verPedido(pedidoId) {
-    const dets = AppState.pedidosDetalle.filter(d => d.pedido_id === pedidoId);
-    const prodMap = Object.fromEntries(AppState.productos.map(p => [p.id, p.nombre]));
-    openModal("Detalle de Pedido para Verificación", `
-      <div class="table-responsive">
-        <table>
-          <thead><tr><th>Producto</th><th>Cant.</th><th>Unid.</th><th>Precio $</th><th>Subtotal $</th><th>Casilleros</th></tr></thead>
-          <tbody>
-            ${dets.map(d => `
-              <tr>
-                <td>${escapeHtml(prodMap[d.producto_id] || "-")}</td>
-                <td>${d.cantidad}</td>
-                <td>${d.unidades_totales}</td>
-                <td>${fmtUSD(d.precio_unitario_usd)}</td>
-                <td><strong>${fmtUSD(d.subtotal_usd)}</strong></td>
-                <td>${d.cantidad_casilleros || 0}</td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table>
-      </div>
-    `);
-  },
-
-  async facturarPedido(pedidoId) {
-    if (!hasPerm("facturacion", "procesar")) return showToast("Sin permiso para facturar", "error");
-    const ped = AppState.pedidos.find(p => p.id === pedidoId);
-    if (!ped || ped.estado !== "PENDIENTE") return;
-
-    const dets = AppState.pedidosDetalle.filter(d => d.pedido_id === pedidoId);
-    const hoyStr = new Date().toISOString().slice(0, 10);
-    const venc = new Date(hoyStr + "T12:00:00");
-    venc.setDate(venc.getDate() + Number(ped.dias_credito || 0));
-    const fechaVenc = venc.toISOString().slice(0, 10);
-    const numFac = `FAC-${Date.now().toString().slice(-6)}`;
-
-    const { data: fac, error } = await supabaseClient.from("facturas").insert([{
-      numero_factura: numFac,
-      pedido_id: ped.id,
-      cliente_id: ped.cliente_id,
-      vendedor_nombre: ped.vendedor_nombre,
-      condicion_pago: ped.condicion_pago,
-      fecha_emision: hoyStr,
-      fecha_vencimiento: fechaVenc,
-      tasa_cambio: AppState.tasaActual,
-      total_usd: ped.total_usd,
-      saldo_pendiente_usd: ped.total_usd,
-      estado: "PENDIENTE",
-      facturado_por: AppState.user.nombre
-    }]).select().single();
-
-    if (error) return showToast(error.message, "error");
-
-    for (const d of dets) {
-      const prod = AppState.productos.find(p => p.id === d.producto_id);
-      const costoUnit = prod ? Number(prod.costo_compra_usd || 0) / Math.max(1, Number(prod.unidades_por_empaque || 1)) : 0;
-
-      await supabaseClient.from("facturas_detalle").insert([{
-        factura_id: fac.id,
-        producto_id: d.producto_id,
-        venta_por_unidad: d.venta_por_unidad,
-        cantidad: d.cantidad,
-        unidades_totales: d.unidades_totales,
-        precio_unitario_usd: d.precio_unitario_usd,
-        costo_unitario_usd: costoUnit,
-        subtotal_usd: d.subtotal_usd,
-        lleva_casillero: d.lleva_casillero,
-        tipo_casillero_id: d.tipo_casillero_id,
-        cantidad_casilleros: d.cantidad_casilleros
-      }]);
-
-      if (prod) {
-        const nuevoStock = Math.max(0, Number(prod.stock_unidades || 0) - Number(d.unidades_totales || 0));
-        const nuevasVendidas = Number(prod.unidades_vendidas_total || 0) + Number(d.unidades_totales || 0);
-        await supabaseClient.from("productos").update({
-          stock_unidades: nuevoStock,
-          unidades_vendidas_total: nuevasVendidas
-        }).eq("id", prod.id);
-
-        await supabaseClient.from("kardex_productos").insert([{
-          producto_id: prod.id,
-          tipo_movimiento: "DESCARGO_FACTURA",
-          referencia: numFac,
-          cantidad_unidades: -Math.abs(Number(d.unidades_totales || 0)),
-          stock_resultante: nuevoStock,
-          costo_unitario_usd: costoUnit,
-          usuario_nombre: AppState.user.nombre
-        }]);
-      }
-
-      if (d.lleva_casillero && d.tipo_casillero_id && Number(d.cantidad_casilleros || 0) > 0) {
-        await supabaseClient.from("movimientos_casilleros").insert([{
-          tipo_casillero_id: d.tipo_casillero_id,
-          entidad: "CLIENTE",
-          cliente_id: ped.cliente_id,
-          factura_id: fac.id,
-          tipo_movimiento: "PRESTAMO_FACTURA",
-          cantidad: Number(d.cantidad_casilleros),
-          usuario_nombre: AppState.user.nombre
-        }]);
-      }
+  imprimirFactura(facturaId, autoPrint = true) {
+    const fac = (AppState.facturas || []).find(f => Number(f.id) === Number(facturaId));
+    if (!fac) {
+      if (typeof showToast === "function") showToast("No se encontró la factura para imprimir", "error");
+      return;
     }
 
-    await supabaseClient.from("pedidos").update({ estado: "FACTURADO" }).eq("id", ped.id);
-    showToast(`Factura ${numFac} emitida, inventario descargado y casilleros asentados`, "success");
-    await App.reloadAll();
+    const emp = AppState.empresa || {};
+    const redes = emp.redes_sociales || {};
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(fac.cliente_id)) || {};
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [p.id, p]));
+    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [t.id, t.nombre]));
+    const dets = (AppState.facturasDetalle || []).filter(d => Number(d.factura_id) === Number(fac.id));
+
+    const tasa = Number(fac.tasa_cambio || AppState.tasaActual || 1);
+    const totalUsd = Number(fac.total_usd || 0);
+    const totalBs = Number(fac.total_bs || (totalUsd * tasa));
+    const saldoUsd = Number(fac.saldo_pendiente_usd ?? totalUsd);
+
+    const filasHtml = dets.length
+      ? dets.map(d => {
+          const p = prodMap[d.producto_id] || {};
+          const modalidad = d.venta_por_unidad ? "Unidad" : (p.presentacion || "Empaque");
+          const casTexto = Number(d.cantidad_casilleros || 0) > 0
+            ? `${Number(d.cantidad_casilleros)} (${escapeHtml(casMap[d.tipo_casillero_id] || "Casillero")})`
+            : "-";
+          return `
+            <tr>
+              <td><strong>${escapeHtml(p.sku || "")}</strong> — ${escapeHtml(p.nombre || d.nombre || "Producto")}</td>
+              <td>${escapeHtml(modalidad)}</td>
+              <td class="text-right">${Number(d.cantidad || 0)}</td>
+              <td class="text-right">${Number(d.unidades_totales || d.cantidad || 0)}</td>
+              <td class="text-right">${fmtUSD(d.precio_unitario_usd || 0)}</td>
+              <td class="text-right"><strong>${fmtUSD(d.subtotal_usd || 0)}</strong></td>
+              <td>${casTexto}</td>
+            </tr>
+          `;
+        }).join("")
+      : `<tr><td colspan="7" class="text-center">Sin detalles registrados</td></tr>`;
+
+    const contactoPartes = [
+      emp.telefonos ? `Tel: ${emp.telefonos}` : "",
+      emp.correo ? `Email: ${emp.correo}` : "",
+      redes.whatsapp ? `WA: ${redes.whatsapp}` : "",
+      redes.instagram ? `IG: ${redes.instagram}` : ""
+    ].filter(Boolean);
+
+    const renderCopia = (etiquetaCopia) => `
+      <section class="media-carta-copia">
+        <div class="media-carta-body">
+          <div class="fac-print-header">
+            <div class="fac-print-membrete">
+              <h2>${escapeHtml(emp.nombre || "EMPRESA")}</h2>
+              <p><strong>RIF:</strong> ${escapeHtml(emp.rif || "-")}</p>
+              ${emp.direccion ? `<p>${escapeHtml(emp.direccion)}</p>` : ""}
+              ${contactoPartes.length ? `<p>${escapeHtml(contactoPartes.join(" • "))}</p>` : ""}
+            </div>
+            <div class="fac-print-meta">
+              <div class="fac-copia-tag">${escapeHtml(etiquetaCopia)}</div>
+              <div><strong>FACTURA:</strong> ${escapeHtml(fac.numero_factura || fac.id)}</div>
+              <div><strong>EMISIÓN:</strong> ${fmtFecha(fac.fecha_emision)}</div>
+              <div><strong>VENCE:</strong> ${fmtFecha(fac.fecha_vencimiento)}</div>
+              <div><strong>CONDICIÓN:</strong> ${escapeHtml(fac.condicion_pago || "-")}</div>
+            </div>
+          </div>
+
+          <div class="fac-print-cliente">
+            <div><strong>Cliente:</strong> ${escapeHtml(cli.razon_social || "-")}</div>
+            <div><strong>RIF / Cédula:</strong> ${escapeHtml(cli.rif_cedula || "-")}</div>
+            <div><strong>Dirección:</strong> ${escapeHtml(cli.direccion || "-")}</div>
+            <div><strong>Ruta:</strong> ${escapeHtml(cli.zona_ruta || "-")} • <strong>Tel:</strong> ${escapeHtml(cli.telefonos || "-")}</div>
+          </div>
+
+          <table class="fac-print-table">
+            <thead>
+              <tr>
+                <th>Producto (SKU)</th>
+                <th>Modalidad</th>
+                <th class="text-right">Cant.</th>
+                <th class="text-right">Und.</th>
+                <th class="text-right">P. Unit $</th>
+                <th class="text-right">Subtotal $</th>
+                <th>Casilleros</th>
+              </tr>
+            </thead>
+            <tbody>${filasHtml}</tbody>
+          </table>
+        </div>
+
+        <div class="fac-print-footer">
+          <div class="fac-print-notas">
+            <div><strong>Tasa de Cambio:</strong> ${fmtTasa(tasa)} • <strong>Estado:</strong> ${escapeHtml(fac.estado || "EMITIDA")}</div>
+            <div><strong>Saldo Pendiente:</strong> ${fmtUSD(saldoUsd)}</div>
+            ${fac.observaciones ? `<div><strong>Observaciones:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
+            <div class="fac-print-firmas">
+              <span>Elaborado por: ${escapeHtml(fac.creado_por || (AppState.user && AppState.user.nombre) || "-")}</span>
+              <span>Recibido conforme (Firma / Sello): ________________________</span>
+            </div>
+          </div>
+
+          <div class="fac-print-totales">
+            <div><span>Subtotal USD:</span><strong>${fmtUSD(totalUsd)}</strong></div>
+            <div><span>Total Bs.:</span><strong>${fmtBs(totalBs)}</strong></div>
+            <div class="total-final"><span>TOTAL USD:</span><span>${fmtUSD(totalUsd)}</span></div>
+          </div>
+        </div>
+      </section>
+    `;
+
+    let printArea = document.getElementById("print-area");
+    if (!printArea) {
+      printArea = document.createElement("div");
+      printArea.id = "print-area";
+      document.body.appendChild(printArea);
+    }
+
+    printArea.innerHTML = `
+      <div class="no-print print-toolbar">
+        <strong>Factura ${escapeHtml(fac.numero_factura || fac.id)} — 2 Copias en Media Hoja Carta Vertical (8.5" × 5.5")</strong>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-success btn-sm" onclick="window.print()">🖨️ Imprimir 2 Copias</button>
+          <button type="button" class="btn btn-outline btn-sm" style="color:#fff; border-color:#94a3b8;" onclick="document.getElementById('print-area').remove()">Cerrar</button>
+        </div>
+      </div>
+      <div class="print-factura-wrapper">
+        ${renderCopia("COPIA 1 DE 2 • ORIGINAL CLIENTE")}
+        ${renderCopia("COPIA 2 DE 2 • ARCHIVO / CONTROL")}
+      </div>
+    `;
+
+    if (autoPrint) {
+      setTimeout(() => {
+        window.print();
+      }, 150);
+    }
   }
 };
