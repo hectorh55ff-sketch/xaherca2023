@@ -85,6 +85,52 @@ const FacturacionModule = {
     return precioEmpaque;
   },
 
+  async eliminarPedidoPendiente(pedidoId) {
+    const pid = parseInt(pedidoId, 10);
+    if (!pid) return;
+
+    const ped = (AppState.pedidos || []).find(p => Number(p.id) === pid);
+    const etiqueta = ped ? (ped.numero_pedido || `PED-${pid}`) : `Pedido #${pid}`;
+
+    if (!confirm(`¿Seguro que deseas eliminar el pedido ${etiqueta}?`)) {
+      return;
+    }
+
+    try {
+      await supabaseClient.from("pedidos_detalle").delete().eq("pedido_id", pid);
+
+      const { error } = await supabaseClient.from("pedidos").delete().eq("id", pid);
+      if (error) {
+        const { error: updErr } = await supabaseClient
+          .from("pedidos")
+          .update({ estado: "ANULADO" })
+          .eq("id", pid);
+        if (updErr) {
+          return showToast(`No se pudo eliminar ${etiqueta}: ${error.message}`, "error");
+        }
+      }
+
+      AppState.pedidos = (AppState.pedidos || []).filter(p => Number(p.id) !== pid);
+      AppState.pedidosDetalle = (AppState.pedidosDetalle || []).filter(d => Number(d.pedido_id) !== pid);
+
+      if (Number(this.selectedPedidoId) === pid) {
+        this.selectedPedidoId = null;
+        this.items = [];
+      }
+
+      if (typeof DB !== "undefined" && typeof DB.loadAll === "function") {
+        await DB.loadAll();
+      }
+
+      const container = document.getElementById("module-container");
+      if (container) this.render(container);
+
+      showToast(`Pedido ${etiqueta} eliminado`, "success");
+    } catch (err) {
+      showToast(`Error al eliminar pedido: ${err.message || err}`, "error");
+    }
+  },
+
   render(container) {
     const tasaActual = Number(AppState.tasaActual || 1);
     const pendientes = this.getPedidosPendientes();
@@ -150,9 +196,12 @@ const FacturacionModule = {
                       <td>${escapeHtml(p.condicion_pago || "-")}</td>
                       <td><strong>${fmtUSD(p.total_usd || 0)}</strong></td>
                       <td><span class="badge badge-warning">${escapeHtml(p.estado || "PENDIENTE")}</span></td>
-                      <td>
+                      <td class="actions-cell">
                         <button type="button" class="btn ${isSel ? "btn-success" : "btn-primary"} btn-sm" onclick="FacturacionModule.seleccionarPedido(${p.id})">
                           ${isSel ? "✓ Cargado" : "Cargar en Factura"}
+                        </button>
+                        <button type="button" class="btn btn-danger btn-sm" onclick="FacturacionModule.eliminarPedidoPendiente(${p.id})">
+                          🗑 Eliminar
                         </button>
                       </td>
                     </tr>
