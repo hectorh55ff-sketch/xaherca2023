@@ -1,4 +1,19 @@
 const AdminModule = {
+  getDefaultPerms() {
+    return {
+      admin: { ver: true, editar: true },
+      clientes: { ver: true, crear: true, editar: true },
+      productos: { ver: true, crear: true, editar: true, eliminar: true },
+      casilleros: { ver: true, editar: true },
+      compras: { ver: true, crear: true },
+      pedidos: { ver: true, crear: true },
+      facturacion: { ver: true, procesar: true },
+      consolidacion: { ver: true, crear: true },
+      cobranza: { ver: true, registrar: true },
+      reportes: { ver: true, exportar: true }
+    };
+  },
+
   render(container) {
     const emp = AppState.empresa || {};
     const redes = emp.redes_sociales || {};
@@ -151,17 +166,7 @@ const AdminModule = {
           <div class="form-group">
             <label>Permisos por Módulo y Función</label>
             <div class="perm-grid" id="perm-matrix">
-              ${this.renderPermBoxes({
-                admin: { ver: true, editar: true },
-                clientes: { ver: true, crear: true, editar: true },
-                productos: { ver: true, crear: true, editar: true, eliminar: true },
-                casilleros: { ver: true, editar: true },
-                compras: { ver: true, crear: true },
-                pedidos: { ver: true, crear: true },
-                facturacion: { ver: true, procesar: true },
-                consolidacion: { ver: true, crear: true },
-                cobranza: { ver: true, registrar: true }
-              })}
+              ${this.renderPermBoxes(this.getDefaultPerms())}
             </div>
           </div>
 
@@ -226,11 +231,12 @@ const AdminModule = {
       ["pedidos", "Pedidos", ["ver", "crear"]],
       ["facturacion", "Facturación", ["ver", "procesar"]],
       ["consolidacion", "Consolidación", ["ver", "crear"]],
-      ["cobranza", "Cobranza y Pagos", ["ver", "registrar"]]
+      ["cobranza", "Cobranza y Pagos", ["ver", "registrar"]],
+      ["reportes", "Reportes", ["ver", "exportar"]]
     ];
 
     return modulos.map(([key, label, actions]) => {
-      const p = perms[key] || {};
+      const p = (perms && perms[key]) || {};
       return `
         <div class="perm-box">
           <strong>${label}</strong>
@@ -332,6 +338,12 @@ const AdminModule = {
       }
 
       if (res.error) return showToast(res.error.message, "error");
+
+      // Si el usuario editado es el usuario actualmente logueado, refresca sus permisos en memoria
+      if (id && Number(id) === Number(AppState.user && AppState.user.id)) {
+        AppState.user = { ...AppState.user, ...base };
+      }
+
       showToast(id ? "Usuario actualizado" : "Usuario creado", "success");
       await App.reloadAll();
     });
@@ -339,17 +351,7 @@ const AdminModule = {
     document.getElementById("btn-reset-user").addEventListener("click", () => {
       document.getElementById("usr-id").value = "";
       document.getElementById("form-usuario").reset();
-      document.getElementById("perm-matrix").innerHTML = this.renderPermBoxes({
-        admin: { ver: true, editar: true },
-        clientes: { ver: true, crear: true, editar: true },
-        productos: { ver: true, crear: true, editar: true, eliminar: true },
-        casilleros: { ver: true, editar: true },
-        compras: { ver: true, crear: true },
-        pedidos: { ver: true, crear: true },
-        facturacion: { ver: true, procesar: true },
-        consolidacion: { ver: true, crear: true },
-        cobranza: { ver: true, registrar: true }
-      });
+      document.getElementById("perm-matrix").innerHTML = this.renderPermBoxes(this.getDefaultPerms());
     });
   },
 
@@ -361,7 +363,7 @@ const AdminModule = {
     document.getElementById("usr-login").value = u.usuario_login;
     document.getElementById("usr-clave").value = u.clave_acceso;
     document.getElementById("usr-rol").value = u.rol_id;
-    document.getElementById("perm-matrix").innerHTML = this.renderPermBoxes(u.permisos || {});
+    document.getElementById("perm-matrix").innerHTML = this.renderPermBoxes(u.permisos || this.getDefaultPerms());
     window.scrollTo({ top: document.getElementById("form-usuario").offsetTop - 80, behavior: "smooth" });
   },
 
