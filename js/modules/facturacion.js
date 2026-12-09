@@ -138,7 +138,7 @@ const FacturacionModule = {
     for (const estadoCandidato of estados) {
       let row = { ...basePayload, estado: estadoCandidato };
 
-      for (let intento = 0; intento < 10; intento++) {
+      for (let intento = 0; intento < 12; intento++) {
         const res = await supabaseClient
           .from("facturas")
           .insert([row])
@@ -168,6 +168,31 @@ const FacturacionModule = {
     }
 
     return { data: null, error: lastError };
+  },
+
+  async insertarDetalleResiliente(rowsPayload) {
+    if (!rowsPayload.length) return { error: null };
+
+    let currentRows = rowsPayload.map(r => ({ ...r }));
+    for (let intento = 0; intento < 10; intento++) {
+      const { error } = await supabaseClient.from("facturas_detalle").insert(currentRows);
+      if (!error) return { error: null };
+
+      const msg = String(error.message || "");
+      const matchCol = msg.match(/Could not find the '([^']+)' column of 'facturas_detalle'/i);
+      if (matchCol && matchCol[1] && Object.prototype.hasOwnProperty.call(currentRows[0], matchCol[1])) {
+        const colName = matchCol[1];
+        currentRows = currentRows.map(r => {
+          const { [colName]: _omit, ...rest } = r;
+          return rest;
+        });
+        continue;
+      }
+
+      return { error };
+    }
+
+    return { error: { message: "No se pudo insertar el detalle de la factura" } };
   },
 
   getPrecioProducto(prod, cliente, ventaPorUnidad = false) {
@@ -790,6 +815,7 @@ const FacturacionModule = {
         cliente_id: clienteId,
         pedido_id: this.selectedPedidoId || null,
         vendedor_nombre: vendedorNombre,
+        facturado_por: usuarioNombre,
         fecha_emision: fechaEmision,
         fecha_vencimiento: fechaVencimiento,
         condicion_pago: condicionPago,
@@ -825,7 +851,7 @@ const FacturacionModule = {
         }));
 
       if (detallePayload.length) {
-        const { error: detErr } = await supabaseClient.from("facturas_detalle").insert(detallePayload);
+        const { error: detErr } = await this.insertarDetalleResiliente(detallePayload);
         if (detErr) {
           showToast(`Factura creada, pero falló el detalle: ${detErr.message}`, "error");
         }
@@ -1004,7 +1030,7 @@ const FacturacionModule = {
             </div>
             ${fac.observaciones ? `<div style="margin-top:3px;"><strong>Obs.:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
             <div class="fac-print-firmas">
-              <span>Elaborado por: ${escapeHtml(fac.vendedor_nombre || fac.creado_por || (AppState.user && AppState.user.nombre) || "-")}</span>
+              <span>Elaborado por: ${escapeHtml(fac.facturado_por || fac.vendedor_nombre || (AppState.user && AppState.user.nombre) || "-")}</span>
               <span>Firma / Sello: ____________________</span>
             </div>
           </div>
