@@ -755,8 +755,7 @@ const FacturacionModule = {
             total_bs: totalBs,
             saldo_pendiente_usd: totalUsd,
             estado: estadoCandidato,
-            observaciones: observaciones || null,
-            creado_por: usuarioNombre
+            observaciones: observaciones || null
           }])
           .select()
           .single();
