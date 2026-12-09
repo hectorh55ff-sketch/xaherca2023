@@ -857,8 +857,6 @@ const FacturacionModule = {
         }
       }
 
-      const nuevosMovCas = [];
-
       for (const it of itemsSnapshot) {
         if (!it.producto_id) continue;
         const prod = (AppState.productos || []).find(p => Number(p.id) === Number(it.producto_id));
@@ -879,7 +877,7 @@ const FacturacionModule = {
         }
 
         if (it.lleva_casillero && Number(it.cantidad_casilleros || 0) > 0 && it.tipo_casillero_id) {
-          const movCas = {
+          await supabaseClient.from("movimientos_casilleros").insert([{
             entidad: "CLIENTE",
             cliente_id: clienteId,
             tipo_casillero_id: it.tipo_casillero_id,
@@ -889,9 +887,7 @@ const FacturacionModule = {
             referencia: numeroFactura,
             usuario_nombre: usuarioNombre,
             fecha_movimiento: new Date().toISOString()
-          };
-          await supabaseClient.from("movimientos_casilleros").insert([movCas]);
-          nuevosMovCas.push({ id: `tmp-cas-${Date.now()}-${nuevosMovCas.length}`, ...movCas });
+          }]);
         }
       }
 
@@ -912,10 +908,11 @@ const FacturacionModule = {
       if (!(AppState.facturas || []).some(f => Number(f.id) === Number(facturaId))) {
         AppState.facturas = [facInsertada, ...(AppState.facturas || [])];
       }
-      const nuevosDetalles = detallePayload.map((d, i) => ({ id: `tmp-${Date.now()}-${i}`, ...d }));
-      AppState.facturasDetalle = [...nuevosDetalles, ...(AppState.facturasDetalle || [])];
-      if (nuevosMovCas.length) {
-        AppState.movimientosCasilleros = [...nuevosMovCas, ...(AppState.movimientosCasilleros || [])];
+
+      const yaTieneDetalles = (AppState.facturasDetalle || []).some(d => Number(d.factura_id) === Number(facturaId));
+      if (!yaTieneDetalles && detallePayload.length) {
+        const nuevosDetalles = detallePayload.map((d, i) => ({ id: `tmp-${Date.now()}-${i}`, ...d }));
+        AppState.facturasDetalle = [...nuevosDetalles, ...(AppState.facturasDetalle || [])];
       }
 
       const container = document.getElementById("module-container");
@@ -938,7 +935,17 @@ const FacturacionModule = {
     const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(fac.cliente_id)) || {};
     const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
     const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [Number(t.id), t.nombre]));
-    const dets = (AppState.facturasDetalle || []).filter(d => Number(d.factura_id) === Number(fac.id));
+
+    const rawDets = (AppState.facturasDetalle || []).filter(d => Number(d.factura_id) === Number(fac.id));
+    const vistos = new Set();
+    const dets = rawDets.filter(d => {
+      const key = d.id !== undefined && d.id !== null && !String(d.id).startsWith("tmp-")
+        ? `id-${d.id}`
+        : `row-${d.producto_id}-${d.venta_por_unidad ? 1 : 0}-${d.cantidad}-${d.subtotal_usd}`;
+      if (vistos.has(key)) return false;
+      vistos.add(key);
+      return true;
+    });
 
     const tasa = Number(fac.tasa_cambio || AppState.tasaActual || 1);
     const totalUsd = Number(fac.total_usd || 0);
