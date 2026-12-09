@@ -948,9 +948,9 @@ const FacturacionModule = {
 
     const detalleTiposTexto = casRes.lista.length
       ? casRes.lista
-          .map(x => `${escapeHtml(x.nombre)}: <strong>${x.saldoTotal}</strong> (despacho: +${x.enEstaFactura})`)
+          .map(x => `${escapeHtml(x.nombre)}: <strong>${x.saldoTotal}</strong>`)
           .join(" • ")
-      : "Sin casilleros pendientes ni en este despacho";
+      : "0";
 
     const filasHtml = dets.length
       ? dets.map(d => {
@@ -1026,7 +1026,7 @@ const FacturacionModule = {
           <div class="fac-print-notas">
             <div><strong>Tasa:</strong> ${fmtTasa(tasa)} • <strong>Estado:</strong> ${escapeHtml(fac.estado || "PENDIENTE")} • <strong>Saldo:</strong> ${fmtUSD(saldoUsd)}</div>
             <div style="margin-top:4px; padding:4px 6px; border:1px dashed #64748b; border-radius:4px;">
-              <strong>Ref. Casilleros Cliente (con este despacho):</strong> Total adeudado: <strong>${casRes.totalConDespacho}</strong> (Anterior: ${casRes.saldoAnterior} + Despacho: ${casRes.totalDespacho}) — ${detalleTiposTexto}
+              <strong>Total Casilleros (por tipo):</strong> ${detalleTiposTexto}
             </div>
             ${fac.observaciones ? `<div style="margin-top:3px;"><strong>Obs.:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
             <div class="fac-print-firmas">
