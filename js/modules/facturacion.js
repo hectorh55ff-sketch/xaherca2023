@@ -195,7 +195,7 @@ const FacturacionModule = {
           </div>
 
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <button type="submit" class="btn btn-primary" id="btn-procesar-factura">🧾 Procesar e Imprimir Factura (2 Copias)</button>
+            <button type="submit" class="btn btn-primary" id="btn-procesar-factura">🧾 Procesar e Imprimir Factura (2 Copias en 1 Hoja)</button>
             <button type="button" class="btn btn-outline" id="btn-limpiar-fac">Limpiar Formulario</button>
           </div>
         </form>
@@ -486,7 +486,6 @@ const FacturacionModule = {
         return showToast(`Factura creada, pero falló el detalle: ${detErr.message}`, "error");
       }
 
-      // Actualizar inventario, kardex y casilleros por ítem
       for (const it of this.items) {
         const prod = (AppState.productos || []).find(p => Number(p.id) === Number(it.producto_id));
         if (prod) {
@@ -534,14 +533,13 @@ const FacturacionModule = {
         await App.reloadAll();
       }
 
-      // Garantiza que la factura recién creada esté disponible en AppState para imprimir
       if (!(AppState.facturas || []).some(f => Number(f.id) === Number(facturaId))) {
         AppState.facturas = [facInsertada, ...(AppState.facturas || [])];
       }
       const nuevosDetalles = detallePayload.map((d, i) => ({ id: `tmp-${Date.now()}-${i}`, ...d }));
       AppState.facturasDetalle = [...nuevosDetalles, ...(AppState.facturasDetalle || [])];
 
-      showToast(`Factura ${numeroFactura} procesada. Preparando 2 copias en media hoja carta...`, "success");
+      showToast(`Factura ${numeroFactura} procesada. Preparando 2 copias en 1 hoja carta...`, "success");
       this.imprimirFactura(facturaId, true);
     });
   },
@@ -595,7 +593,7 @@ const FacturacionModule = {
 
     const renderCopia = (etiquetaCopia) => `
       <section class="media-carta-copia">
-        <div class="media-carta-body">
+        <div>
           <div class="fac-print-header">
             <div class="fac-print-membrete">
               <h2>${escapeHtml(emp.nombre || "EMPRESA")}</h2>
@@ -637,12 +635,11 @@ const FacturacionModule = {
 
         <div class="fac-print-footer">
           <div class="fac-print-notas">
-            <div><strong>Tasa de Cambio:</strong> ${fmtTasa(tasa)} • <strong>Estado:</strong> ${escapeHtml(fac.estado || "EMITIDA")}</div>
-            <div><strong>Saldo Pendiente:</strong> ${fmtUSD(saldoUsd)}</div>
-            ${fac.observaciones ? `<div><strong>Observaciones:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
+            <div><strong>Tasa:</strong> ${fmtTasa(tasa)} • <strong>Estado:</strong> ${escapeHtml(fac.estado || "EMITIDA")} • <strong>Saldo:</strong> ${fmtUSD(saldoUsd)}</div>
+            ${fac.observaciones ? `<div><strong>Obs.:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
             <div class="fac-print-firmas">
               <span>Elaborado por: ${escapeHtml(fac.creado_por || (AppState.user && AppState.user.nombre) || "-")}</span>
-              <span>Recibido conforme (Firma / Sello): ________________________</span>
+              <span>Firma / Sello: ____________________</span>
             </div>
           </div>
 
@@ -664,14 +661,15 @@ const FacturacionModule = {
 
     printArea.innerHTML = `
       <div class="no-print print-toolbar">
-        <strong>Factura ${escapeHtml(fac.numero_factura || fac.id)} — 2 Copias en Media Hoja Carta Vertical (8.5" × 5.5")</strong>
+        <strong>Factura ${escapeHtml(fac.numero_factura || fac.id)} — 2 Copias en 1 Hoja Carta Vertical (para recortar)</strong>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" class="btn btn-success btn-sm" onclick="window.print()">🖨️ Imprimir 2 Copias</button>
+          <button type="button" class="btn btn-success btn-sm" onclick="window.print()">🖨️ Imprimir Hoja (2 Copias)</button>
           <button type="button" class="btn btn-outline btn-sm" style="color:#fff; border-color:#94a3b8;" onclick="document.getElementById('print-area').remove()">Cerrar</button>
         </div>
       </div>
       <div class="print-factura-wrapper">
         ${renderCopia("COPIA 1 DE 2 • ORIGINAL CLIENTE")}
+        <div class="corte-linea">✂ - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - ✂</div>
         ${renderCopia("COPIA 2 DE 2 • ARCHIVO / CONTROL")}
       </div>
     `;
