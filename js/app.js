@@ -6,7 +6,8 @@ const MODULES = {
   pedidos: { title: "Pedidos (Preventa)", handler: PedidosModule },
   facturacion: { title: "Facturación", handler: FacturacionModule },
   consolidacion: { title: "Consolidación de Carga", handler: ConsolidacionModule },
-  cobranza: { title: "Cobranza y Pagos a Proveedores", handler: CobranzaModule }
+  cobranza: { title: "Cobranza y Pagos a Proveedores", handler: CobranzaModule },
+  reportes: { title: "Reportes y Análisis", handler: ReportesModule }
 };
 
 const SESSION_STORAGE_KEY = "distrierp_session_user_v1";
@@ -54,6 +55,16 @@ function readPersistedUser() {
 }
 
 function safeHasPerm(mod, action = "ver") {
+  if (mod === "reportes") {
+    const u = (typeof AppState !== "undefined" && AppState.user) || null;
+    const rol = String((u && u.rol_nombre) || (u && u.rol) || "").toLowerCase();
+    if (rol.includes("gerente") || rol.includes("admin")) return true;
+    const p = u && u.permisos && u.permisos.reportes;
+    if (p && typeof p === "object") {
+      return Boolean(p[action] ?? p.ver ?? p.exportar);
+    }
+  }
+
   if (typeof hasPerm !== "function") return true;
   try {
     return Boolean(hasPerm(mod, action));
@@ -122,7 +133,6 @@ const App = {
       });
     });
 
-    // Restaurar sesión si ya existía en el dispositivo
     const savedUser = readPersistedUser();
     if (savedUser && savedUser.activo !== false) {
       try {
@@ -137,7 +147,6 @@ const App = {
           return;
         }
       } catch (_) {
-        // Si falla la red al restaurar, igual mostramos sesión local si está guardada
         this.enterAppShell(savedUser, AppState.currentModule);
         return;
       }
