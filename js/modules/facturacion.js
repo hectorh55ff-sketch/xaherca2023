@@ -138,7 +138,7 @@ const FacturacionModule = {
     for (const estadoCandidato of estados) {
       let row = { ...basePayload, estado: estadoCandidato };
 
-      for (let intento = 0; intento < 8; intento++) {
+      for (let intento = 0; intento < 10; intento++) {
         const res = await supabaseClient
           .from("facturas")
           .insert([row])
@@ -774,12 +774,22 @@ const FacturacionModule = {
 
       const totalBs = totalUsd * tasaCambio;
       const usuarioNombre = (AppState.user && AppState.user.nombre) || "Sistema";
+      const pedObj = this.selectedPedidoId
+        ? (AppState.pedidos || []).find(p => Number(p.id) === Number(this.selectedPedidoId))
+        : null;
+      const cliObj = (AppState.clientes || []).find(c => Number(c.id) === clienteId) || {};
+      const vendedorNombre =
+        (pedObj && pedObj.vendedor_nombre) ||
+        cliObj.vendedor_nombre ||
+        usuarioNombre;
+
       const itemsSnapshot = [...this.items];
 
       const { data: facInsertada, error: facErr } = await this.insertarFacturaResiliente({
         numero_factura: numeroFactura,
         cliente_id: clienteId,
         pedido_id: this.selectedPedidoId || null,
+        vendedor_nombre: vendedorNombre,
         fecha_emision: fechaEmision,
         fecha_vencimiento: fechaVencimiento,
         condicion_pago: condicionPago,
@@ -994,7 +1004,7 @@ const FacturacionModule = {
             </div>
             ${fac.observaciones ? `<div style="margin-top:3px;"><strong>Obs.:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
             <div class="fac-print-firmas">
-              <span>Elaborado por: ${escapeHtml(fac.creado_por || (AppState.user && AppState.user.nombre) || "-")}</span>
+              <span>Elaborado por: ${escapeHtml(fac.vendedor_nombre || fac.creado_por || (AppState.user && AppState.user.nombre) || "-")}</span>
               <span>Firma / Sello: ____________________</span>
             </div>
           </div>
