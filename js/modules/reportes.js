@@ -469,6 +469,236 @@ const ReportesModule = {
     if (typeof showToast === "function") showToast(`Exportado ${filename}`, "success");
   },
 
+  exportPDF() {
+    const tasa = this.getTasaRef();
+    const fechaHora = new Date().toLocaleString("es-VE");
+
+    let tituloReporte = "Reporte Gerencial";
+    let resumenHtml = "";
+    let theadHtml = "";
+    let tbodyHtml = "";
+    let tfootHtml = "";
+
+    if (this.activeTab === "inventario") {
+      const invRows = this.getFilteredInventario();
+      const totalUnd = invRows.reduce((acc, r) => acc + r.stock_und_num, 0);
+      const totalUsd = invRows.reduce((acc, r) => acc + r.total_usd_num, 0);
+      const totalBs = totalUsd * tasa;
+
+      tituloReporte = "Reporte de Inventario — Stock, Costo Unitario y Valorización ($)";
+      resumenHtml = `
+        <div class="kpi-box"><div class="lbl">SKUs Listados</div><div class="val">${invRows.length}</div></div>
+        <div class="kpi-box"><div class="lbl">Stock Total (Und)</div><div class="val">${totalUnd} und</div></div>
+        <div class="kpi-box"><div class="lbl">Total Inventario ($)</div><div class="val">${escapeHtml(fmtUSD(totalUsd))}</div></div>
+        <div class="kpi-box"><div class="lbl">Equivalente (Bs.)</div><div class="val">${escapeHtml(fmtBs(totalBs))}</div></div>
+      `;
+      theadHtml = `
+        <tr>
+          <th>SKU / Código</th>
+          <th>Producto</th>
+          <th>Categoría</th>
+          <th class="num">Stock (Und)</th>
+          <th class="num">Costo Unit. ($)</th>
+          <th class="num">Total Inventario ($)</th>
+          <th class="num">Equivalente (Bs.)</th>
+        </tr>
+      `;
+      tbodyHtml = invRows.length
+        ? invRows.map(r => `
+            <tr>
+              <td><strong>${escapeHtml(String(r.sku_codigo))}</strong></td>
+              <td>${escapeHtml(r.nombre_prod)}</td>
+              <td>${escapeHtml(r.categoria_nombre)}</td>
+              <td class="num">${r.stock_und_num} und</td>
+              <td class="num">${escapeHtml(fmtUSD(r.costo_unit_usd_num))}</td>
+              <td class="num"><strong>${escapeHtml(fmtUSD(r.total_usd_num))}</strong></td>
+              <td class="num">${escapeHtml(fmtBs(r.total_bs_num))}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="7" class="empty">No hay productos para exportar.</td></tr>`;
+      tfootHtml = `
+        <tr>
+          <td colspan="3"><strong>TOTAL GENERAL</strong></td>
+          <td class="num"><strong>${totalUnd} und</strong></td>
+          <td class="num">—</td>
+          <td class="num"><strong>${escapeHtml(fmtUSD(totalUsd))}</strong></td>
+          <td class="num"><strong>${escapeHtml(fmtBs(totalBs))}</strong></td>
+        </tr>
+      `;
+    } else if (this.activeTab === "cxc_casilleros") {
+      const casRows = this.getFilteredCasilleros();
+      const totalPrest = casRows.reduce((s, r) => s + Number(r.prestados || 0), 0);
+      const totalDev = casRows.reduce((s, r) => s + Number(r.devueltos || 0), 0);
+      const totalPend = casRows.reduce((s, r) => s + Number(r.saldo_pendiente || 0), 0);
+
+      tituloReporte = "Reporte de CxC de Casilleros por Cliente";
+      resumenHtml = `
+        <div class="kpi-box"><div class="lbl">Registros</div><div class="val">${casRows.length}</div></div>
+        <div class="kpi-box"><div class="lbl">Prestados</div><div class="val">${totalPrest}</div></div>
+        <div class="kpi-box"><div class="lbl">Devueltos</div><div class="val">${totalDev}</div></div>
+        <div class="kpi-box"><div class="lbl">Pendientes</div><div class="val">${totalPend}</div></div>
+      `;
+      theadHtml = `
+        <tr>
+          <th>Cliente</th>
+          <th>RIF / Cédula</th>
+          <th>Ruta</th>
+          <th>Tipo Casillero</th>
+          <th class="num">Prestados</th>
+          <th class="num">Devueltos</th>
+          <th class="num">Pendiente</th>
+        </tr>
+      `;
+      tbodyHtml = casRows.length
+        ? casRows.map(r => `
+            <tr>
+              <td><strong>${escapeHtml(r.cliente_nombre)}</strong></td>
+              <td>${escapeHtml(r.rif_cedula || "-")}</td>
+              <td>${escapeHtml(r.zona_ruta || "-")}</td>
+              <td>${escapeHtml(r.tipo_nombre)}</td>
+              <td class="num">${Number(r.prestados || 0)}</td>
+              <td class="num">${Number(r.devueltos || 0)}</td>
+              <td class="num"><strong>${Number(r.saldo_pendiente || 0)}</strong></td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="7" class="empty">No hay movimientos de casilleros para exportar.</td></tr>`;
+    } else if (this.activeTab === "cxp") {
+      const cxpRows = this.getFilteredCxP();
+      const totalCompra = cxpRows.reduce((s, r) => s + r.total_usd_num, 0);
+      const totalPagado = cxpRows.reduce((s, r) => s + r.pagado_usd_num, 0);
+      const totalSaldo = cxpRows.reduce((s, r) => s + r.saldo_usd_num, 0);
+
+      tituloReporte = "Reporte de Cuentas por Pagar (CxP — Proveedores)";
+      resumenHtml = `
+        <div class="kpi-box"><div class="lbl">Documentos</div><div class="val">${cxpRows.length}</div></div>
+        <div class="kpi-box"><div class="lbl">Total Compras ($)</div><div class="val">${escapeHtml(fmtUSD(totalCompra))}</div></div>
+        <div class="kpi-box"><div class="lbl">Pagado ($)</div><div class="val">${escapeHtml(fmtUSD(totalPagado))}</div></div>
+        <div class="kpi-box"><div class="lbl">Saldo CxP ($)</div><div class="val">${escapeHtml(fmtUSD(totalSaldo))}</div></div>
+      `;
+      theadHtml = `
+        <tr>
+          <th>Documento</th>
+          <th>Proveedor</th>
+          <th>Emisión</th>
+          <th>Vencimiento</th>
+          <th class="num">Total ($)</th>
+          <th class="num">Saldo ($)</th>
+          <th>Estado</th>
+        </tr>
+      `;
+      tbodyHtml = cxpRows.length
+        ? cxpRows.map(r => `
+            <tr>
+              <td><strong>${escapeHtml(r.numero_documento || r.numero_factura || r.id)}</strong></td>
+              <td>${escapeHtml(r.proveedor_nombre)}</td>
+              <td>${escapeHtml(fmtFecha(r.fecha_emision || r.fecha_compra))}</td>
+              <td>${escapeHtml(fmtFecha(r.fecha_vencimiento))}</td>
+              <td class="num">${escapeHtml(fmtUSD(r.total_usd_num))}</td>
+              <td class="num"><strong>${escapeHtml(fmtUSD(r.saldo_usd_num))}</strong></td>
+              <td>${escapeHtml(r.estado_calc)}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="7" class="empty">No hay cuentas por pagar para exportar.</td></tr>`;
+    } else {
+      const cxcRows = this.getFilteredCxC();
+      const totalSaldo = cxcRows.reduce((s, r) => s + r.saldo_usd_num, 0);
+      const totalVenc = cxcRows.filter(r => r.dias_vencidos > 0).reduce((s, r) => s + r.saldo_usd_num, 0);
+
+      tituloReporte = this.activeTab === "cxc_individual"
+        ? "Reporte de Cuentas por Cobrar Individuales"
+        : "Análisis de Antigüedad de CxC";
+      resumenHtml = `
+        <div class="kpi-box"><div class="lbl">Facturas</div><div class="val">${cxcRows.length}</div></div>
+        <div class="kpi-box"><div class="lbl">Saldo CxC ($)</div><div class="val">${escapeHtml(fmtUSD(totalSaldo))}</div></div>
+        <div class="kpi-box"><div class="lbl">Vencido ($)</div><div class="val">${escapeHtml(fmtUSD(totalVenc))}</div></div>
+        <div class="kpi-box"><div class="lbl">Tasa Ref.</div><div class="val">${escapeHtml(fmtBs(tasa))}</div></div>
+      `;
+      theadHtml = `
+        <tr>
+          <th>Factura</th>
+          <th>Cliente</th>
+          <th>Emisión</th>
+          <th>Vencimiento</th>
+          <th class="num">Total ($)</th>
+          <th class="num">Saldo ($)</th>
+          <th>Estado</th>
+        </tr>
+      `;
+      tbodyHtml = cxcRows.length
+        ? cxcRows.map(r => `
+            <tr>
+              <td><strong>${escapeHtml(r.numero_factura || r.id)}</strong></td>
+              <td>${escapeHtml(r.cliente_nombre)}</td>
+              <td>${escapeHtml(fmtFecha(r.fecha_emision))}</td>
+              <td>${escapeHtml(fmtFecha(r.fecha_vencimiento))}</td>
+              <td class="num">${escapeHtml(fmtUSD(r.total_usd_num))}</td>
+              <td class="num"><strong>${escapeHtml(fmtUSD(r.saldo_usd_num))}</strong></td>
+              <td>${escapeHtml(r.estado_calc)}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="7" class="empty">No hay registros de CxC para exportar.</td></tr>`;
+    }
+
+    const pdfHtml = `
+      <!DOCTYPE html>
+      <html lang="es">
+      <head>
+        <meta charset="UTF-8" />
+        <title>${escapeHtml(tituloReporte)}</title>
+        <style>
+          * { box-sizing: border-box; }
+          body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; padding: 22px; font-size: 11.5px; }
+          .top { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 14px; gap: 12px; }
+          .title { font-size: 16px; font-weight: 800; margin: 0 0 3px 0; }
+          .sub { color: #475569; font-size: 11px; }
+          .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+          .kpi-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px; background: #f8fafc; }
+          .kpi-box .lbl { font-size: 9.5px; text-transform: uppercase; color: #64748b; font-weight: 700; }
+          .kpi-box .val { font-size: 13px; font-weight: 800; color: #0f172a; margin-top: 2px; }
+          table { width: 100%; border-collapse: collapse; }
+          th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+          th { background: #f1f5f9; font-size: 10.5px; font-weight: 700; color: #334155; }
+          td.num, th.num { text-align: right; white-space: nowrap; }
+          tfoot td { background: #f8fafc; font-weight: 700; }
+          .empty { text-align: center; color: #64748b; padding: 14px; }
+          .no-print { margin-bottom: 12px; text-align: right; }
+          .btn-p { background: #0284c7; color: #fff; border: none; padding: 7px 13px; border-radius: 6px; font-weight: 700; cursor: pointer; }
+          @media print { body { padding: 0; } .no-print { display: none !important; } }
+        </style>
+      </head>
+      <body>
+        <div class="no-print">
+          <button class="btn-p" onclick="window.print()">Guardar como PDF / Imprimir</button>
+        </div>
+        <div class="top">
+          <div>
+            <div class="title">${escapeHtml(tituloReporte)}</div>
+            <div class="sub">Emitido: <strong>${escapeHtml(fechaHora)}</strong> · Tasa ref.: <strong>${escapeHtml(fmtBs(tasa))}</strong></div>
+          </div>
+        </div>
+        <div class="kpis">${resumenHtml}</div>
+        <table>
+          <thead>${theadHtml}</thead>
+          <tbody>${tbodyHtml}</tbody>
+          ${tfootHtml ? `<tfoot>${tfootHtml}</tfoot>` : ""}
+        </table>
+        <script>
+          window.addEventListener("load", () => setTimeout(() => window.print(), 200));
+        </script>
+      </body>
+      </html>
+    `;
+
+    const win = window.open("", "_blank", "width=960,height=720");
+    if (!win) {
+      if (typeof showToast === "function") showToast("Permite las ventanas emergentes para exportar el PDF", "error");
+      return;
+    }
+    win.document.open();
+    win.document.write(pdfHtml);
+    win.document.close();
+  },
+
   render(container) {
     const tasa = this.getTasaRef();
     const f = this.filters;
@@ -530,6 +760,7 @@ const ReportesModule = {
         <div class="card-header">
           <h3>Búsqueda Avanzada y Filtros</h3>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-export-pdf">📄 Exportar PDF</button>
             <button type="button" class="btn btn-accent btn-sm" id="btn-export-csv">⬇ Exportar CSV</button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-limpiar-filtros">Limpiar Filtros</button>
           </div>
@@ -1221,6 +1452,7 @@ const ReportesModule = {
       });
     }
 
+    document.getElementById("btn-export-pdf")?.addEventListener("click", () => this.exportPDF());
     document.getElementById("btn-export-csv")?.addEventListener("click", () => this.exportCSV());
 
     document.getElementById("btn-limpiar-filtros")?.addEventListener("click", () => {
