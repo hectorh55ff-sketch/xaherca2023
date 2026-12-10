@@ -1165,7 +1165,6 @@ const ReportesModule = {
       });
     });
 
-    // Click en fila o botón del cliente para desplegar/ocultar su historial
     container.querySelectorAll(".rep-cliente-row").forEach(row => {
       row.addEventListener("click", (e) => {
         if (e.target.closest("button")) return;
@@ -1212,4 +1211,33 @@ const ReportesModule = {
       ["rep-hasta", "fechaHasta"]
     ];
 
-    for (const [el
+    for (const [elId, prop] of mapInputs) {
+      const el = document.getElementById(elId);
+      if (!el) continue;
+      const evtName = el.tagName === "INPUT" && el.type === "text" ? "input" : "change";
+      el.addEventListener(evtName, (e) => {
+        this.filters[prop] = e.target.value;
+        this.render(container);
+      });
+    }
+
+    document.getElementById("btn-export-csv")?.addEventListener("click", () => this.exportCSV());
+
+    document.getElementById("btn-limpiar-filtros")?.addEventListener("click", () => {
+      this.expandedClienteId = null;
+      this.filters = {
+        search: "",
+        clienteId: "",
+        proveedorId: "",
+        tipoCasilleroId: "",
+        estado: "TODOS",
+        condicion: "TODOS",
+        ruta: "",
+        fechaDesde: "",
+        fechaHasta: "",
+        saldoMinUsd: ""
+      };
+      this.render(container);
+    });
+  }
+};
