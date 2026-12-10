@@ -42,6 +42,102 @@ const ReportesModule = {
     return Number(AppState.tasaActual || 1);
   },
 
+  getCostoUnitarioUsd(prod = {}) {
+    const unitCandidates = [
+      prod.costo_unitario_usd,
+      prod.costo_unidad_usd,
+      prod.costo_usd,
+      prod.costo_unitario,
+      prod.precio_costo_usd,
+      prod.precio_costo,
+      prod.costo
+    ];
+
+    for (const val of unitCandidates) {
+      if (val !== undefined && val !== null && val !== "") {
+        const num = Number(val);
+        if (!Number.isNaN(num)) return Math.max(0, num);
+      }
+    }
+
+    const upe = Math.max(1, Number(prod.unidades_por_empaque || 1));
+    const packCandidates = [
+      prod.costo_empaque_usd,
+      prod.costo_caja_usd,
+      prod.costo_empaque,
+      prod.costo_caja
+    ];
+
+    for (const pVal of packCandidates) {
+      if (pVal !== undefined && pVal !== null && pVal !== "") {
+        const pNum = Number(pVal);
+        if (!Number.isNaN(pNum)) return Math.max(0, pNum / upe);
+      }
+    }
+
+    return 0;
+  },
+
+  getFilteredInventario() {
+    const f = this.filters;
+    const search = (f.search || "").trim().toLowerCase();
+    const saldoMin = f.saldoMinUsd !== "" ? Number(f.saldoMinUsd) : null;
+    const tasa = this.getTasaRef();
+
+    const cats = AppState.categorias || [];
+    const catMap = Object.fromEntries(cats.map(c => [Number(c.id), c.nombre || c.descripcion || ""]));
+
+    const productos = AppState.productos || [];
+
+    return productos
+      .map(p => {
+        const stockUnd = Number(p.stock_unidades ?? p.stock ?? 0);
+        const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+        const costoUnitUsd = this.getCostoUnitarioUsd(p);
+        const totalUsd = stockUnd * costoUnitUsd;
+        const totalBs = totalUsd * tasa;
+        const empaques = stockUnd / upe;
+        const llevaCas = Boolean(p.lleva_casillero);
+        const casillerosDisp = llevaCas ? Math.floor(stockUnd / upe) : 0;
+        const categoriaNombre = p.categoria_nombre || catMap[Number(p.categoria_id)] || p.categoria || "-";
+
+        return {
+          ...p,
+          sku_codigo: p.sku || p.codigo || p.id,
+          nombre_prod: p.nombre || p.descripcion || "Producto",
+          categoria_nombre: categoriaNombre,
+          presentacion_prod: p.presentacion || "empaque",
+          stock_und_num: stockUnd,
+          upe_num: upe,
+          empaques_num: empaques,
+          costo_unit_usd_num: costoUnitUsd,
+          total_usd_num: totalUsd,
+          total_bs_num: totalBs,
+          lleva_casillero_bool: llevaCas,
+          casilleros_disp_num: casillerosDisp
+        };
+      })
+      .filter(row => {
+        if (f.estado === "CON_SALDO" && row.stock_und_num <= 0) return false;
+        if (f.estado === "CON_CASILLEROS" && row.casilleros_disp_num <= 0) return false;
+
+        if (saldoMin !== null && !Number.isNaN(saldoMin) && row.total_usd_num < saldoMin) return false;
+
+        if (search) {
+          const haystack = [
+            row.sku_codigo,
+            row.nombre_prod,
+            row.categoria_nombre,
+            row.presentacion_prod
+          ].filter(Boolean).join(" ").toLowerCase();
+          if (!haystack.includes(search)) return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => b.total_usd_num - a.total_usd_num);
+  },
+
   getResumenCasilleros() {
     const movs = AppState.movimientosCasilleros || [];
     const clientes = AppState.clientes || [];
@@ -324,7 +420,15 @@ const ReportesModule = {
     let rows = [];
     let filename = "reporte_distrierp.csv";
 
-    if (this.activeTab === "cxc_casilleros") {
+    if (this.activeTab === "inventario") {
+      filename = "reporte_inventario.csv";
+      headers = ["SKU", "Producto", "Categoria", "Stock Unidades", "Empaques", "Costo Unitario USD", "Total Inventario USD", "Total Inventario Bs."];
+      rows = this.getFilteredInventario().map(r => [
+        r.sku_codigo, r.nombre_prod, r.categoria_nombre,
+        r.stock_und_num, r.empaques_num.toFixed(2),
+        r.costo_unit_usd_num.toFixed(4), r.total_usd_num.toFixed(2), r.total_bs_num.toFixed(2)
+      ]);
+    } else if (this.activeTab === "cxc_casilleros") {
       filename = "reporte_cxc_casilleros.csv";
       headers = ["Cliente", "RIF/CI", "Ruta", "Tipo Casillero", "Prestados", "Devueltos", "Saldo Pendiente", "Monto Bs.", "Ultima Referencia"];
       rows = this.getFilteredCasilleros().map(r => [
@@ -376,14 +480,22 @@ const ReportesModule = {
     const cxcRows = this.getFilteredCxC();
     const casRows = this.getFilteredCasilleros();
     const cxpRows = this.getFilteredCxP();
+    const invRows = this.getFilteredInventario();
 
     const totalSaldoCxC = cxcRows.reduce((acc, r) => acc + r.saldo_usd_num, 0);
     const totalVencidoCxC = cxcRows.filter(r => r.dias_vencidos > 0).reduce((acc, r) => acc + r.saldo_usd_num, 0);
     const totalCasillerosPend = casRows.reduce((acc, r) => acc + Number(r.saldo_pendiente || 0), 0);
     const totalSaldoCxP = cxpRows.reduce((acc, r) => acc + r.saldo_usd_num, 0);
+    const totalValorInventarioUsd = invRows.reduce((acc, r) => acc + r.total_usd_num, 0);
+    const totalUnidadesInventario = invRows.reduce((acc, r) => acc + r.stock_und_num, 0);
 
     container.innerHTML = `
       <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Total Inventario ($)</div>
+          <div class="kpi-value" style="color:var(--primary);">${fmtUSD(totalValorInventarioUsd)}</div>
+          <div class="kpi-sub">${fmtBs(totalValorInventarioUsd * tasa)} • ${totalUnidadesInventario} und en ${invRows.length} SKUs</div>
+        </div>
         <div class="kpi-card">
           <div class="kpi-label">CxC Filtrada ($)</div>
           <div class="kpi-value" style="color:var(--primary);">${fmtUSD(totalSaldoCxC)}</div>
@@ -407,6 +519,7 @@ const ReportesModule = {
       </div>
 
       <div class="subtabs">
+        <button type="button" class="subtab-btn ${this.activeTab === "inventario" ? "active" : ""}" data-rep-tab="inventario">📦 Inventario ($)</button>
         <button type="button" class="subtab-btn ${this.activeTab === "cxc_analisis" ? "active" : ""}" data-rep-tab="cxc_analisis">📊 Análisis CxC (Antigüedad)</button>
         <button type="button" class="subtab-btn ${this.activeTab === "cxc_individual" ? "active" : ""}" data-rep-tab="cxc_individual">👤 CxC Individual</button>
         <button type="button" class="subtab-btn ${this.activeTab === "cxc_casilleros" ? "active" : ""}" data-rep-tab="cxc_casilleros">📦 CxC Casilleros</button>
@@ -425,7 +538,7 @@ const ReportesModule = {
         <div class="grid-4">
           <div class="form-group">
             <label for="rep-search">Búsqueda Avanzada</label>
-            <input type="text" id="rep-search" value="${escapeHtml(f.search)}" placeholder="Factura, cliente, RIF, ruta, obs..." />
+            <input type="text" id="rep-search" value="${escapeHtml(f.search)}" placeholder="SKU, producto, factura, cliente..." />
           </div>
 
           <div class="form-group">
@@ -455,14 +568,14 @@ const ReportesModule = {
 
         <div class="grid-4">
           <div class="form-group">
-            <label for="rep-estado">Estado / Saldo</label>
+            <label for="rep-estado">Estado / Stock / Saldo</label>
             <select id="rep-estado">
               <option value="TODOS" ${f.estado === "TODOS" ? "selected" : ""}>Todos</option>
-              <option value="CON_SALDO" ${f.estado === "CON_SALDO" ? "selected" : ""}>Con saldo pendiente</option>
+              <option value="CON_SALDO" ${f.estado === "CON_SALDO" ? "selected" : ""}>Con stock / saldo &gt; 0</option>
               <option value="PENDIENTE" ${f.estado === "PENDIENTE" ? "selected" : ""}>Pendiente (al día)</option>
               <option value="VENCIDA" ${f.estado === "VENCIDA" ? "selected" : ""}>Vencida</option>
               <option value="PAGADA" ${f.estado === "PAGADA" ? "selected" : ""}>Pagada</option>
-              <option value="CON_CASILLEROS" ${f.estado === "CON_CASILLEROS" ? "selected" : ""}>Casilleros pendientes &gt; 0</option>
+              <option value="CON_CASILLEROS" ${f.estado === "CON_CASILLEROS" ? "selected" : ""}>Casilleros &gt; 0</option>
             </select>
           </div>
 
@@ -484,7 +597,7 @@ const ReportesModule = {
           </div>
 
           <div class="form-group">
-            <label for="rep-saldo-min">Saldo Mínimo ($)</label>
+            <label for="rep-saldo-min">Monto / Saldo Mínimo ($)</label>
             <input type="number" step="0.01" min="0" id="rep-saldo-min" value="${escapeHtml(f.saldoMinUsd)}" placeholder="Ej: 50" />
           </div>
         </div>
@@ -501,13 +614,16 @@ const ReportesModule = {
         </div>
       </div>
 
-      ${this.renderActiveTabContent(cxcRows, casRows, cxpRows, tasa)}
+      ${this.renderActiveTabContent(cxcRows, casRows, cxpRows, invRows, tasa)}
     `;
 
     this.bindEvents(container);
   },
 
-  renderActiveTabContent(cxcRows, casRows, cxpRows, tasa) {
+  renderActiveTabContent(cxcRows, casRows, cxpRows, invRows, tasa) {
+    if (this.activeTab === "inventario") {
+      return this.renderInventario(invRows, tasa);
+    }
     if (this.activeTab === "cxc_individual") {
       return this.renderCxCIndividual(cxcRows, tasa);
     }
@@ -518,6 +634,70 @@ const ReportesModule = {
       return this.renderCxP(cxpRows, tasa);
     }
     return this.renderAnalisisCxC(cxcRows, tasa);
+  },
+
+  renderInventario(invRows, tasa) {
+    const totalUnidades = invRows.reduce((acc, r) => acc + r.stock_und_num, 0);
+    const totalUsd = invRows.reduce((acc, r) => acc + r.total_usd_num, 0);
+    const totalBs = totalUsd * tasa;
+
+    return `
+      <div class="card">
+        <div class="card-header">
+          <h3>Reporte de Inventario — Stock, Costo Unitario y Valorización ($)</h3>
+          <span class="muted">
+            SKUs: <strong>${invRows.length}</strong> •
+            Unidades: <strong>${totalUnidades}</strong> •
+            Total Inventario: <strong style="color:var(--primary);">${fmtUSD(totalUsd)}</strong> (${fmtBs(totalBs)})
+          </span>
+        </div>
+
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>SKU / Código</th>
+                <th>Producto</th>
+                <th>Categoría</th>
+                <th>Stock (Unidades)</th>
+                <th>Costo por Unidad ($)</th>
+                <th>Total en Inventario ($)</th>
+                <th>Equivalente (Bs.)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${invRows.length ? invRows.map(r => `
+                <tr>
+                  <td><strong>${escapeHtml(String(r.sku_codigo))}</strong></td>
+                  <td>
+                    <strong>${escapeHtml(r.nombre_prod)}</strong>
+                    ${r.upe_num > 1 ? `<br><span class="muted">${r.empaques_num.toFixed(2)} ${escapeHtml(r.presentacion_prod)} (x${r.upe_num})</span>` : ""}
+                  </td>
+                  <td>${escapeHtml(r.categoria_nombre)}</td>
+                  <td>
+                    <span class="badge ${r.stock_und_num > 0 ? "badge-success" : "badge-warning"}">${r.stock_und_num} und</span>
+                  </td>
+                  <td>${fmtUSD(r.costo_unit_usd_num)}</td>
+                  <td><strong>${fmtUSD(r.total_usd_num)}</strong></td>
+                  <td>${fmtBs(r.total_bs_num)}</td>
+                </tr>
+              `).join("") : `<tr><td colspan="7" class="text-center muted">No hay productos que coincidan con los filtros seleccionados.</td></tr>`}
+            </tbody>
+            ${invRows.length ? `
+              <tfoot>
+                <tr>
+                  <td colspan="3"><strong>TOTAL GENERAL</strong></td>
+                  <td><strong>${totalUnidades} und</strong></td>
+                  <td>—</td>
+                  <td><strong>${fmtUSD(totalUsd)}</strong></td>
+                  <td><strong>${fmtBs(totalBs)}</strong></td>
+                </tr>
+              </tfoot>
+            ` : ""}
+          </table>
+        </div>
+      </div>
+    `;
   },
 
   renderAnalisisCxC(cxcRows, tasa) {
@@ -1032,33 +1212,4 @@ const ReportesModule = {
       ["rep-hasta", "fechaHasta"]
     ];
 
-    for (const [elId, prop] of mapInputs) {
-      const el = document.getElementById(elId);
-      if (!el) continue;
-      const evtName = el.tagName === "INPUT" && el.type === "text" ? "input" : "change";
-      el.addEventListener(evtName, (e) => {
-        this.filters[prop] = e.target.value;
-        this.render(container);
-      });
-    }
-
-    document.getElementById("btn-export-csv")?.addEventListener("click", () => this.exportCSV());
-
-    document.getElementById("btn-limpiar-filtros")?.addEventListener("click", () => {
-      this.expandedClienteId = null;
-      this.filters = {
-        search: "",
-        clienteId: "",
-        proveedorId: "",
-        tipoCasilleroId: "",
-        estado: "TODOS",
-        condicion: "TODOS",
-        ruta: "",
-        fechaDesde: "",
-        fechaHasta: "",
-        saldoMinUsd: ""
-      };
-      this.render(container);
-    });
-  }
-};
+    for (const [el
