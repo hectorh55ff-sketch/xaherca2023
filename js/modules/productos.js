@@ -1427,6 +1427,3 @@ const ProductosModule = {
     document.getElementById("prov-dias").value = p.dias_credito || 0;
   }
 };
-```[cite: 7]
-
-Guárdalo directamente en `js/modules/productos.js`, haz `git push` / despliega en Vercel y recarga con `Ctrl + F5` para probarlo[cite: 7].
