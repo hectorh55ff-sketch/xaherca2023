@@ -5,26 +5,35 @@ const ProductosModule = {
     const pres = String(presValue || "unidad").toLowerCase();
     const upe = Math.max(1, Number(upeValue || 1));
     const esEmpaque = pres !== "unidad" && upe > 1;
-    const labelTexto = esEmpaque
-      ? `Stock Inicial (${pres.charAt(0).toUpperCase() + pres.slice(1)}s)`
-      : "Stock Inicial (Unidades)";
+    const presPlural = pres.endsWith("s") ? pres : `${pres}s`;
+    const empLabel = `Stock Inicial (${presPlural.charAt(0).toUpperCase() + presPlural.slice(1)})`;
+    const undLabel = esEmpaque ? "Unidades Sueltas (+)" : "Stock Inicial (Unidades)";
     const ayudaTexto = esEmpaque
-      ? `Se guarda en BD como: cantidad × ${upe} und/emp.`
+      ? `Total BD: (emp. × ${upe}) + und. sueltas`
       : "Se guarda en BD en unidades";
 
-    return { esEmpaque, upe, labelTexto, ayudaTexto };
+    return { esEmpaque, upe, empLabel, undLabel, ayudaTexto };
   },
 
   syncStockInputUI() {
     const presEl = document.getElementById("prod-pres");
     const upeEl = document.getElementById("prod-upe");
-    const lblEl = document.getElementById("lbl-prod-stock");
+    const empGroup = document.getElementById("grp-prod-stock-emp");
+    const empInput = document.getElementById("prod-stock-emp");
+    const empLbl = document.getElementById("lbl-prod-stock-emp");
+    const undLbl = document.getElementById("lbl-prod-stock-und");
     const helpEl = document.getElementById("help-prod-stock");
-    if (!presEl || !upeEl || !lblEl) return;
+    if (!presEl || !upeEl || !undLbl) return;
 
     const meta = this.getStockInputMeta(presEl.value, upeEl.value);
-    lblEl.textContent = meta.labelTexto;
+    if (empLbl) empLbl.textContent = meta.empLabel;
+    undLbl.textContent = meta.undLabel;
     if (helpEl) helpEl.textContent = meta.ayudaTexto;
+
+    if (empGroup && empInput) {
+      empGroup.style.display = meta.esEmpaque ? "" : "none";
+      if (!meta.esEmpaque) empInput.value = "0";
+    }
   },
 
   formatStockByPresentacion(p) {
@@ -511,12 +520,10 @@ const ProductosModule = {
       return acc + empaques * Number(p.costo_compra_usd || 0);
     }, 0);
 
-    // Top 3 más vendidos por unidades vendidas
     const topVendidos = [...AppState.productos]
       .sort((a, b) => Number(b.unidades_vendidas_total || 0) - Number(a.unidades_vendidas_total || 0))
       .slice(0, 3);
 
-    // Top 3 más rentables por margen bruto acumulado en facturas
     const gananciaPorProd = {};
     AppState.facturasDetalle.forEach(fd => {
       const ganancia = (Number(fd.precio_unitario_usd || 0) - Number(fd.costo_unitario_usd || 0)) * Number(fd.unidades_totales || 0);
@@ -597,14 +604,14 @@ const ProductosModule = {
               <label>Unidades por Presentación</label>
               <input type="number" min="1" id="prod-upe" value="24" required />
             </div>
-            <div class="form-group">
-              <label id="lbl-prod-stock">Stock Inicial (Cajas)</label>
-              <input type="number" step="any" min="0" id="prod-stock" value="0" />
-              <small id="help-prod-stock" class="muted" style="font-size:0.74rem;">Se guarda en BD como: cantidad × 24 und/emp.</small>
+            <div class="form-group" id="grp-prod-stock-emp">
+              <label id="lbl-prod-stock-emp">Stock Inicial (Cajas)</label>
+              <input type="number" min="0" id="prod-stock-emp" value="0" />
             </div>
             <div class="form-group">
-              <label>URL Imagen Miniatura</label>
-              <input type="text" id="prod-img" placeholder="https://..." />
+              <label id="lbl-prod-stock-und">Unidades Sueltas (+)</label>
+              <input type="number" min="0" id="prod-stock-und" value="0" />
+              <small id="help-prod-stock" class="muted" style="font-size:0.74rem;">Total BD: (emp. × 24) + und. sueltas</small>
             </div>
           </div>
 
@@ -627,9 +634,13 @@ const ProductosModule = {
             </div>
           </div>
 
-          <div class="grid-2">
+          <div class="grid-3">
             <div class="form-group">
-              <label class="checkbox-inline">
+              <label>URL Imagen Miniatura</label>
+              <input type="text" id="prod-img" placeholder="https://..." />
+            </div>
+            <div class="form-group">
+              <label class="checkbox-inline" style="margin-top:24px;">
                 <input type="checkbox" id="prod-lleva-cas" />
                 ¿Lleva envase / casillero retornable en préstamo?
               </label>
@@ -797,9 +808,10 @@ const ProductosModule = {
 
       const pres = document.getElementById("prod-pres").value;
       const upe = Math.max(1, parseInt(document.getElementById("prod-upe").value, 10) || 1);
-      const valorIngresado = Math.max(0, parseFloat(document.getElementById("prod-stock").value) || 0);
       const meta = this.getStockInputMeta(pres, upe);
-      const stockUnidadesNuevo = Math.round(meta.esEmpaque ? valorIngresado * upe : valorIngresado);
+      const empCant = meta.esEmpaque ? Math.max(0, parseInt(document.getElementById("prod-stock-emp").value, 10) || 0) : 0;
+      const undSueltas = Math.max(0, parseInt(document.getElementById("prod-stock-und").value, 10) || 0);
+      const stockUnidadesNuevo = (empCant * upe) + undSueltas;
 
       const llevaCas = document.getElementById("prod-lleva-cas").checked;
       const tipoCasVal = document.getElementById("prod-tipo-cas").value;
@@ -886,9 +898,8 @@ const ProductosModule = {
     const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
     const stockUnd = Number(p.stock_unidades || 0);
     const meta = this.getStockInputMeta(p.presentacion, upe);
-    const valorEnPresentacion = meta.esEmpaque
-      ? Number((stockUnd / upe).toFixed(4))
-      : stockUnd;
+    const cajasCompletas = meta.esEmpaque ? Math.floor(stockUnd / upe) : 0;
+    const unidadesSueltas = meta.esEmpaque ? (stockUnd % upe) : stockUnd;
 
     document.getElementById("prod-id").value = p.id;
     document.getElementById("prod-sku").value = p.sku;
@@ -897,7 +908,8 @@ const ProductosModule = {
     document.getElementById("prod-prov").value = p.proveedor_id || "";
     document.getElementById("prod-pres").value = p.presentacion;
     document.getElementById("prod-upe").value = upe;
-    document.getElementById("prod-stock").value = valorEnPresentacion;
+    document.getElementById("prod-stock-emp").value = cajasCompletas;
+    document.getElementById("prod-stock-und").value = unidadesSueltas;
     document.getElementById("prod-img").value = p.imagen_url || "";
     document.getElementById("prod-pcompra").value = p.costo_compra_usd;
     document.getElementById("prod-pnormal").value = p.precio_normal_usd;
@@ -1415,3 +1427,6 @@ const ProductosModule = {
     document.getElementById("prov-dias").value = p.dias_credito || 0;
   }
 };
+```[cite: 7]
+
+Guárdalo directamente en `js/modules/productos.js`, haz `git push` / despliega en Vercel y recarga con `Ctrl + F5` para probarlo[cite: 7].
