@@ -1415,6 +1415,3 @@ const ProductosModule = {
     document.getElementById("prov-dias").value = p.dias_credito || 0;
   }
 };
-```[cite: 10]
-
-Sube este archivo a `js/modules/productos.js` y haz `Ctrl + F5` en la app para probarlo. Si ves cualquier comportamiento raro al guardar o en el kárdex, me avisas y lo revisamos al momento.
