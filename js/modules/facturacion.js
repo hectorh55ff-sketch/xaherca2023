@@ -5,13 +5,7 @@ const FacturacionModule = {
   puedeEditarPrecioFactura() {
     const user = AppState.user || {};
     const rol = String(user.rol || user.perfil || user.tipo || "").trim().toUpperCase();
-    if (["ADMIN", "ADMINISTRADOR", "SUPERADMIN", "GERENTE", "SUPERVISOR"].includes(rol)) {
-      return true;
-    }
-    if (typeof hasPerm === "function") {
-      return Boolean(hasPerm("facturacion", "editar_precio") || hasPerm("facturacion", "editar"));
-    }
-    return false;
+    return rol === "ADMIN" || rol === "ADMINISTRADOR" || rol === "SUPERADMIN";
   },
 
   getCostoReferenciaItem(prod, ventaPorUnidad = false) {
@@ -235,9 +229,27 @@ const FacturacionModule = {
     return precioEmpaque;
   },
 
-  actualizarPrecioItem(idx, nuevoValor) {
+  habilitarEdicionPrecio(idx) {
     if (!this.puedeEditarPrecioFactura()) {
-      return showToast("Solo administración puede otorgar precios especiales", "error");
+      return showToast("Solo usuarios con rol Admin pueden editar precios", "error");
+    }
+    const item = this.items[idx];
+    if (!item) return;
+    item.editando_precio = true;
+    this.refreshTotalsAndTable();
+
+    setTimeout(() => {
+      const inp = document.getElementById(`inp-precio-item-${idx}`);
+      if (inp) {
+        inp.focus();
+        inp.select();
+      }
+    }, 20);
+  },
+
+  actualizarPrecioItem(idx, nuevoValor, cerrarEdicion = false) {
+    if (!this.puedeEditarPrecioFactura()) {
+      return showToast("Solo usuarios con rol Admin pueden otorgar precios especiales", "error");
     }
     const item = this.items[idx];
     if (!item) return;
@@ -248,6 +260,7 @@ const FacturacionModule = {
     item.precio_unitario_usd = precio;
     item.subtotal_usd = Number(item.cantidad || 0) * precio;
     item.precio_especial = Math.abs(precio - precioBase) > 0.00009;
+    if (cerrarEdicion) item.editando_precio = false;
 
     const costoRef = Number(item.costo_referencia_usd || 0);
     if (costoRef > 0 && precio < costoRef) {
@@ -264,16 +277,18 @@ const FacturacionModule = {
     item.precio_unitario_usd = precioBase;
     item.subtotal_usd = Number(item.cantidad || 0) * precioBase;
     item.precio_especial = false;
+    item.editando_precio = false;
     this.refreshTotalsAndTable();
   },
 
   recalcularPreciosSegunCliente() {
+    if (this.selectedPedidoId) return; // Respeta los precios que vienen de preventa
     const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(document.getElementById("fac-cliente")?.value));
     const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
     let huboCambio = false;
 
     for (const it of this.items) {
-      if (!it.producto_id) continue;
+      if (!it.producto_id || it.desde_preventa) continue;
       const prod = prodMap[Number(it.producto_id)];
       if (!prod) continue;
       const nuevoPrecioLista = this.getPrecioProducto(prod, cli, Boolean(it.venta_por_unidad));
@@ -420,7 +435,7 @@ const FacturacionModule = {
       <div class="card">
         <div class="card-header">
           <h3>Procesar Nueva Factura</h3>
-          ${esAdminPrecio ? `<span class="badge badge-info">✏️ Edición manual de precios habilitada (Admin)</span>` : ""}
+          ${esAdminPrecio ? `<span class="badge badge-info">✏️ Ajuste manual de precios disponible (Rol Admin)</span>` : ""}
         </div>
 
         <form id="form-facturacion">
@@ -518,7 +533,7 @@ const FacturacionModule = {
                   <th>Modalidad</th>
                   <th>Cant.</th>
                   <th>Unidades</th>
-                  <th>Precio $ ${esAdminPrecio ? "(Editable)" : ""}</th>
+                  <th>Precio $</th>
                   <th>Casilleros</th>
                   <th>Subtotal $</th>
                   <th>Acción</th>
@@ -670,28 +685,41 @@ const FacturacionModule = {
       const costoRef = Number(it.costo_referencia_usd ?? this.getCostoReferenciaItem(p, Boolean(it.venta_por_unidad)));
       const esEspecial = Boolean(it.precio_especial) || Math.abs(precioActual - precioLista) > 0.00009;
       const bajoCosto = costoRef > 0 && precioActual < costoRef;
+      const editando = esAdminPrecio && Boolean(it.editando_precio);
 
-      const celdaPrecio = esAdminPrecio
-        ? `
+      let celdaPrecio = "";
+      if (editando) {
+        celdaPrecio = `
           <div style="display:flex; align-items:center; gap:4px;">
             <input
+              id="inp-precio-item-${idx}"
               type="number"
               step="0.0001"
               min="0"
               value="${precioActual}"
-              onchange="FacturacionModule.actualizarPrecioItem(${idx}, this.value)"
-              style="width:94px; padding:4px 6px; border:1px solid ${bajoCosto ? "#ef4444" : (esEspecial ? "#2563eb" : "#cbd5e1")}; border-radius:4px; font-weight:700; text-align:right; background:${bajoCosto ? "#fef2f2" : (esEspecial ? "#eff6ff" : "#ffffff")};"
-              title="${bajoCosto ? `Advertencia: debajo del costo (${fmtUSD(costoRef)})` : `Precio lista: ${fmtUSD(precioLista)}`}"
+              onchange="FacturacionModule.actualizarPrecioItem(${idx}, this.value, true)"
+              onkeydown="if(event.key==='Enter'){ event.preventDefault(); FacturacionModule.actualizarPrecioItem(${idx}, this.value, true); }"
+              style="width:94px; padding:4px 6px; border:1px solid ${bajoCosto ? "#ef4444" : "#2563eb"}; border-radius:4px; font-weight:700; text-align:right; background:${bajoCosto ? "#fef2f2" : "#eff6ff"};"
             />
-            ${esEspecial
-              ? `<button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px;" title="Restaurar precio lista (${fmtUSD(precioLista)})" onclick="FacturacionModule.restaurarPrecioItem(${idx})">↺</button>`
+            <button type="button" class="btn btn-primary btn-sm" style="padding:2px 6px;" title="Confirmar precio" onclick="FacturacionModule.actualizarPrecioItem(${idx}, document.getElementById('inp-precio-item-${idx}').value, true)">✓</button>
+          </div>
+        `;
+      } else {
+        celdaPrecio = `
+          <div style="display:flex; align-items:center; gap:6px;">
+            <strong style="color:${esEspecial ? (bajoCosto ? "#dc2626" : "#1d4ed8") : "inherit"};">${fmtUSD(precioActual)}</strong>
+            ${esAdminPrecio
+              ? `<button type="button" class="btn btn-outline btn-sm" style="padding:1px 6px; font-size:0.75rem;" title="Editar precio manualmente (Admin)" onclick="FacturacionModule.habilitarEdicionPrecio(${idx})">✏️</button>`
+              : ""}
+            ${esAdminPrecio && esEspecial
+              ? `<button type="button" class="btn btn-outline btn-sm" style="padding:1px 6px; font-size:0.75rem;" title="Restaurar precio original (${fmtUSD(precioLista)})" onclick="FacturacionModule.restaurarPrecioItem(${idx})">↺</button>`
               : ""}
           </div>
           ${esEspecial
-            ? `<div style="font-size:0.7rem; color:${bajoCosto ? "#dc2626" : "#1d4ed8"};">Especial (Lista: ${fmtUSD(precioLista)})</div>`
-            : ""}
-        `
-        : `${fmtUSD(precioActual)}`;
+            ? `<div style="font-size:0.7rem; color:${bajoCosto ? "#dc2626" : "#1d4ed8"};">Especial (Orig: ${fmtUSD(precioLista)})</div>`
+            : (it.desde_preventa ? `<div style="font-size:0.68rem; color:#64748b;">Precio preventa</div>` : "")}
+        `;
+      }
 
       return `
         <tr>
@@ -740,6 +768,7 @@ const FacturacionModule = {
     const ped = (AppState.pedidos || []).find(p => Number(p.id) === this.selectedPedidoId);
     if (!ped) return;
 
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(ped.cliente_id)) || null;
     const cliSelect = document.getElementById("fac-cliente");
     if (cliSelect && ped.cliente_id) cliSelect.value = String(ped.cliente_id);
 
@@ -759,8 +788,21 @@ const FacturacionModule = {
         const ventaPorUnidad = Boolean(d.venta_por_unidad);
         const cant = Number(d.cantidad || 1);
         const unds = Number(d.unidades_totales || (ventaPorUnidad ? cant : cant * factor));
-        const precioUnit = Number(d.precio_unitario_usd || (cant > 0 ? Number(d.subtotal_usd || 0) / cant : 0));
-        const subtotal = Number(d.subtotal_usd || (cant * precioUnit));
+
+        // 1) Toma primero el precio exacto guardado en el detalle de preventa
+        let precioUnit = Number(
+          d.precio_unitario_usd ??
+          d.precio_usd ??
+          d.precio ??
+          (cant > 0 && Number(d.subtotal_usd || 0) > 0 ? Number(d.subtotal_usd) / cant : 0)
+        );
+
+        // 2) Si la preventa venía en 0 en el detalle, respalda con el precio del producto según tarifa del cliente
+        if (!precioUnit || precioUnit <= 0) {
+          precioUnit = this.getPrecioProducto(p, cli, ventaPorUnidad);
+        }
+
+        const subtotal = Number(d.subtotal_usd || 0) > 0 ? Number(d.subtotal_usd) : (cant * precioUnit);
         const llevaCas = Boolean(p.lleva_casillero ?? d.lleva_casillero);
         const cantCas = llevaCas && !ventaPorUnidad ? Number(d.cantidad_casilleros || cant) : 0;
         const costoRef = this.getCostoReferenciaItem(p, ventaPorUnidad);
@@ -776,6 +818,8 @@ const FacturacionModule = {
           precio_unitario_usd: precioUnit,
           costo_referencia_usd: costoRef,
           precio_especial: false,
+          editando_precio: false,
+          desde_preventa: true,
           subtotal_usd: subtotal,
           lleva_casillero: llevaCas,
           tipo_casillero_id: p.tipo_casillero_id || d.tipo_casillero_id || null,
@@ -794,6 +838,8 @@ const FacturacionModule = {
         precio_unitario_usd: Number(ped.total_usd || 0),
         costo_referencia_usd: 0,
         precio_especial: false,
+        editando_precio: false,
+        desde_preventa: true,
         subtotal_usd: Number(ped.total_usd || 0),
         lleva_casillero: false,
         tipo_casillero_id: null,
@@ -869,6 +915,8 @@ const FacturacionModule = {
         precio_unitario_usd: precioUnitUsd,
         costo_referencia_usd: costoRefUsd,
         precio_especial: false,
+        editando_precio: false,
+        desde_preventa: false,
         subtotal_usd: subtotalUsd,
         lleva_casillero: llevaCas,
         tipo_casillero_id: prod.tipo_casillero_id || null,
