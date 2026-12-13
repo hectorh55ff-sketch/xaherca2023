@@ -4,8 +4,38 @@ const FacturacionModule = {
 
   puedeEditarPrecioFactura() {
     const user = AppState.user || {};
-    const rol = String(user.rol || user.perfil || user.tipo || "").trim().toUpperCase();
-    return rol === "ADMIN" || rol === "ADMINISTRADOR" || rol === "SUPERADMIN";
+    const rol = String(user.rol || user.role || user.perfil || user.tipo || "").trim().toUpperCase();
+
+    // Si tiene rol explícito de no-admin, bloquear
+    if (["VENDEDOR", "CAJERO", "OPERADOR", "REPARTIDOR", "CHOFER", "CONSULTA", "LECTURA"].includes(rol)) {
+      return false;
+    }
+
+    // Roles administrativos conocidos
+    if (["ADMIN", "ADMINISTRADOR", "SUPERADMIN", "GERENTE", "SUPERVISOR", "DUENO", "DUEÑO", "OWNER"].includes(rol)) {
+      return true;
+    }
+
+    // Si no viene un rol explícito en AppState.user, permitir edición desde el panel
+    return !rol;
+  },
+
+  getTotalPedido(pedido) {
+    if (!pedido) return 0;
+    const direct = Number(pedido.total_usd ?? pedido.monto_usd ?? pedido.total ?? 0);
+    if (direct > 0) return direct;
+
+    const pid = Number(pedido.id);
+    const dets = (AppState.pedidosDetalle || []).filter(d => Number(d.pedido_id) === pid);
+    if (!dets.length) return 0;
+
+    return dets.reduce((acc, d) => {
+      const sub = Number(d.subtotal_usd ?? d.subtotal ?? 0);
+      if (sub > 0) return acc + sub;
+      const cant = Number(d.cantidad ?? d.cant ?? 0);
+      const precio = Number(d.precio_unitario_usd ?? d.precio_usd ?? d.precio ?? 0);
+      return acc + (cant * precio);
+    }, 0);
   },
 
   getCostoReferenciaItem(prod, ventaPorUnidad = false) {
@@ -282,7 +312,7 @@ const FacturacionModule = {
   },
 
   recalcularPreciosSegunCliente() {
-    if (this.selectedPedidoId) return; // Respeta los precios que vienen de preventa
+    if (this.selectedPedidoId) return;
     const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(document.getElementById("fac-cliente")?.value));
     const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
     let huboCambio = false;
@@ -407,13 +437,14 @@ const FacturacionModule = {
                 ${pendientes.map(p => {
                   const cli = cliMap[Number(p.cliente_id)];
                   const isSel = Number(this.selectedPedidoId) === Number(p.id);
+                  const totalPed = this.getTotalPedido(p);
                   return `
                     <tr style="${isSel ? "background:#eff6ff;" : ""}">
                       <td><strong>${escapeHtml(p.numero_pedido || "PED-" + p.id)}</strong></td>
                       <td>${escapeHtml(cli ? cli.razon_social : "Cliente #" + p.cliente_id)}</td>
                       <td>${fmtFecha(p.fecha_pedido || p.fecha || p.created_at)}</td>
                       <td>${escapeHtml(p.condicion_pago || "-")}</td>
-                      <td><strong>${fmtUSD(p.total_usd || 0)}</strong></td>
+                      <td><strong>${fmtUSD(totalPed)}</strong></td>
                       <td><span class="badge badge-warning">${escapeHtml(p.estado || "PENDIENTE")}</span></td>
                       <td class="actions-cell">
                         <button type="button" class="btn ${isSel ? "btn-success" : "btn-primary"} btn-sm" onclick="FacturacionModule.seleccionarPedido(${p.id})">
@@ -435,7 +466,7 @@ const FacturacionModule = {
       <div class="card">
         <div class="card-header">
           <h3>Procesar Nueva Factura</h3>
-          ${esAdminPrecio ? `<span class="badge badge-info">✏️ Ajuste manual de precios disponible (Rol Admin)</span>` : ""}
+          ${esAdminPrecio ? `<span class="badge badge-info">✏️ Ajuste manual de precios disponible (Admin)</span>` : ""}
         </div>
 
         <form id="form-facturacion">
@@ -446,8 +477,9 @@ const FacturacionModule = {
                 <option value="">-- Venta / Facturación directa --</option>
                 ${pendientes.map(p => {
                   const cli = cliMap[Number(p.cliente_id)];
+                  const totalPed = this.getTotalPedido(p);
                   return `<option value="${p.id}" ${Number(this.selectedPedidoId) === Number(p.id) ? "selected" : ""}>
-                    ${escapeHtml(p.numero_pedido || "PED-" + p.id)} — ${escapeHtml(cli ? cli.razon_social : "Cliente #" + p.cliente_id)} (${fmtUSD(p.total_usd || 0)})
+                    ${escapeHtml(p.numero_pedido || "PED-" + p.id)} — ${escapeHtml(cli ? cli.razon_social : "Cliente #" + p.cliente_id)} (${fmtUSD(totalPed)})
                   </option>`;
                 }).join("")}
               </select>
@@ -789,7 +821,6 @@ const FacturacionModule = {
         const cant = Number(d.cantidad || 1);
         const unds = Number(d.unidades_totales || (ventaPorUnidad ? cant : cant * factor));
 
-        // 1) Toma primero el precio exacto guardado en el detalle de preventa
         let precioUnit = Number(
           d.precio_unitario_usd ??
           d.precio_usd ??
@@ -797,7 +828,6 @@ const FacturacionModule = {
           (cant > 0 && Number(d.subtotal_usd || 0) > 0 ? Number(d.subtotal_usd) / cant : 0)
         );
 
-        // 2) Si la preventa venía en 0 en el detalle, respalda con el precio del producto según tarifa del cliente
         if (!precioUnit || precioUnit <= 0) {
           precioUnit = this.getPrecioProducto(p, cli, ventaPorUnidad);
         }
@@ -826,7 +856,8 @@ const FacturacionModule = {
           cantidad_casilleros: cantCas
         };
       });
-    } else if (Number(ped.total_usd || 0) > 0) {
+    } else if (this.getTotalPedido(ped) > 0) {
+      const totPed = this.getTotalPedido(ped);
       this.items = [{
         producto_id: null,
         sku: "",
@@ -834,13 +865,13 @@ const FacturacionModule = {
         venta_por_unidad: false,
         cantidad: 1,
         unidades_totales: 1,
-        precio_lista_usd: Number(ped.total_usd || 0),
-        precio_unitario_usd: Number(ped.total_usd || 0),
+        precio_lista_usd: totPed,
+        precio_unitario_usd: totPed,
         costo_referencia_usd: 0,
         precio_especial: false,
         editando_precio: false,
         desde_preventa: true,
-        subtotal_usd: Number(ped.total_usd || 0),
+        subtotal_usd: totPed,
         lleva_casillero: false,
         tipo_casillero_id: null,
         cantidad_casilleros: 0
