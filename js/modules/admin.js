@@ -58,10 +58,11 @@ const AdminModule = {
     return [
       { id: 1, nombre: "Gerente" },
       { id: 2, nombre: "Supervisor" },
-      { id: 3, nombre: "Vendedor" },
-      { id: 4, nombre: "Cajero / Cobranza" },
+      { id: 3, nombre: "Vendedor / Preventa" },
+      { id: 4, nombre: "Facturación" },
       { id: 5, nombre: "Almacén / Despacho" },
-      { id: 6, nombre: "Auditor / Reportes" }
+      { id: 6, nombre: "Cobranza / Caja" },
+      { id: 7, nombre: "Reportes / Auditoría" }
     ];
   },
 
@@ -69,6 +70,82 @@ const AdminModule = {
     const roles = this.getRolesDisponibles();
     const match = roles.find(r => Number(r.id) === Number(rolId));
     return match ? match.nombre : "Usuario";
+  },
+
+  getPresetPermsByRoleName(roleName = "") {
+    const rol = String(roleName || "").trim().toLowerCase();
+    const base = {
+      admin: { ver: false, editar: false },
+      clientes: { ver: false, crear: false, editar: false },
+      productos: { ver: false, crear: false, editar: false, eliminar: false },
+      casilleros: { ver: false, editar: false },
+      compras: { ver: false, crear: false },
+      pedidos: { ver: false, crear: false },
+      facturacion: { ver: false, procesar: false },
+      consolidacion: { ver: false, crear: false },
+      cobranza: { ver: false, registrar: false },
+      reportes: { ver: false, exportar: false }
+    };
+
+    if (rol.includes("gerente")) {
+      return this.getDefaultPerms();
+    }
+    if (rol.includes("supervisor")) {
+      return {
+        ...base,
+        clientes: { ver: true, crear: true, editar: true },
+        productos: { ver: true, crear: true, editar: true, eliminar: false },
+        casilleros: { ver: true, editar: true },
+        compras: { ver: true, crear: true },
+        pedidos: { ver: true, crear: true },
+        facturacion: { ver: true, procesar: true },
+        consolidacion: { ver: true, crear: true },
+        cobranza: { ver: true, registrar: true },
+        reportes: { ver: true, exportar: true }
+      };
+    }
+    if (rol.includes("vendedor") || rol.includes("preventa")) {
+      return {
+        ...base,
+        clientes: { ver: true, crear: true, editar: true },
+        productos: { ver: true, crear: false, editar: false, eliminar: false },
+        pedidos: { ver: true, crear: true }
+      };
+    }
+    if (rol.includes("factur")) {
+      return {
+        ...base,
+        clientes: { ver: true, crear: true, editar: true },
+        productos: { ver: true, crear: false, editar: false, eliminar: false },
+        pedidos: { ver: true, crear: false },
+        facturacion: { ver: true, procesar: true }
+      };
+    }
+    if (rol.includes("almac") || rol.includes("despacho")) {
+      return {
+        ...base,
+        productos: { ver: true, crear: true, editar: true, eliminar: false },
+        casilleros: { ver: true, editar: true },
+        compras: { ver: true, crear: true },
+        consolidacion: { ver: true, crear: true }
+      };
+    }
+    if (rol.includes("cobranza") || rol.includes("caja")) {
+      return {
+        ...base,
+        clientes: { ver: true, crear: false, editar: true },
+        casilleros: { ver: true, editar: true },
+        cobranza: { ver: true, registrar: true }
+      };
+    }
+    if (rol.includes("reporte") || rol.includes("auditor")) {
+      return {
+        ...base,
+        reportes: { ver: true, exportar: true }
+      };
+    }
+
+    return base;
   },
 
   render(container) {
@@ -373,6 +450,12 @@ const AdminModule = {
       if (error) return showToast(error.message, "error");
       showToast("Nueva tasa cambiaria registrada", "success");
       await App.reloadAll();
+    });
+
+    document.getElementById("usr-rol")?.addEventListener("change", (e) => {
+      const rolNombre = this.getRolNombreById(e.target.value);
+      const preset = this.getPresetPermsByRoleName(rolNombre);
+      document.getElementById("perm-matrix").innerHTML = this.renderPermBoxes(preset);
     });
 
     document.getElementById("form-usuario").addEventListener("submit", async (e) => {
