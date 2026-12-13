@@ -18,38 +18,61 @@ const FacturacionModule = {
   },
 
   getFechaPedido(pedido) {
-    if (!pedido) return "";
-    const raw =
-      pedido.fecha_pedido ??
-      pedido.fecha_emision ??
-      pedido.fecha_creacion ??
-      pedido.fecha_registro ??
-      pedido.fecha ??
-      pedido.created_at ??
-      pedido.registrado_en ??
-      "";
+    if (!pedido) return "-";
 
-    if (raw) {
-      const formatted = typeof fmtFecha === "function" ? fmtFecha(raw) : String(raw);
-      if (formatted && formatted !== "-" && formatted !== "Invalid Date") {
+    const candidatos = [
+      pedido.fecha_pedido,
+      pedido.fecha_emision,
+      pedido.fecha,
+      pedido.created_at,
+      pedido.fecha_creacion,
+      pedido.fecha_registro,
+      pedido.registrado_en
+    ];
+
+    let raw = candidatos.find(v => v !== null && v !== undefined && String(v).trim() !== "");
+
+    if (!raw) {
+      const keys = Object.keys(pedido);
+      const fechaKey = keys.find(k =>
+        /fecha|date|cread|registr|emision|solicitud/i.test(k) &&
+        pedido[k] !== null &&
+        pedido[k] !== undefined &&
+        String(pedido[k]).trim() !== ""
+      );
+      if (fechaKey) raw = pedido[fechaKey];
+    }
+
+    if (!raw) {
+      const pid = Number(pedido.id);
+      const det = (AppState.pedidosDetalle || []).find(d => Number(d.pedido_id) === pid);
+      raw = det && (det.fecha_pedido || det.fecha || det.created_at || det.fecha_creacion);
+    }
+
+    if (!raw) return "-";
+
+    if (typeof fmtFecha === "function") {
+      const formatted = String(fmtFecha(raw) || "").trim();
+      if (formatted && formatted !== "-" && formatted.toLowerCase() !== "invalid date") {
         return formatted;
       }
-      if (typeof fmtFechaHora === "function") {
-        const fh = fmtFechaHora(raw);
-        if (fh && fh !== "-" && fh !== "Invalid Date") return fh;
-      }
-      return String(raw).slice(0, 10);
     }
 
-    const pid = Number(pedido.id);
-    const det = (AppState.pedidosDetalle || []).find(d => Number(d.pedido_id) === pid);
-    const detFecha = det && (det.created_at || det.fecha_creacion || det.fecha);
-    if (detFecha && typeof fmtFecha === "function") {
-      const fDet = fmtFecha(detFecha);
-      if (fDet && fDet !== "-" && fDet !== "Invalid Date") return fDet;
+    const strRaw = String(raw).trim();
+    const matchIsoDate = strRaw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (matchIsoDate) {
+      return `${matchIsoDate[3]}/${matchIsoDate[2]}/${matchIsoDate[1]}`;
     }
 
-    return "-";
+    const dObj = new Date(strRaw);
+    if (!Number.isNaN(dObj.getTime())) {
+      const dd = String(dObj.getDate()).padStart(2, "0");
+      const mm = String(dObj.getMonth() + 1).padStart(2, "0");
+      const yyyy = dObj.getFullYear();
+      return `${dd}/${mm}/${yyyy}`;
+    }
+
+    return strRaw.slice(0, 10) || "-";
   },
 
   getTotalPedido(pedido) {
