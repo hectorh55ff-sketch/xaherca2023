@@ -11,7 +11,8 @@ const ReportesModule = {
     ruta: "",
     fechaDesde: "",
     fechaHasta: "",
-    saldoMinUsd: ""
+    saldoMinUsd: "",
+    ordenarPor: "monto_desc" // monto_desc | monto_asc | nombre_asc | nombre_desc | stock_desc
   },
 
   parseDate(val) {
@@ -42,8 +43,68 @@ const ReportesModule = {
     return Number(AppState.tasaActual || 1);
   },
 
+  getCostoCajaUsd(prod = {}) {
+    const upe = Math.max(1, Number(prod.unidades_por_empaque || 1));
+
+    const packCandidates = [
+      prod.costo_compra_usd,
+      prod.costo_empaque_usd,
+      prod.costo_caja_usd,
+      prod.costo_bulto_usd,
+      prod.costo_empaque,
+      prod.costo_caja,
+      prod.costo_compra
+    ];
+
+    for (const pVal of packCandidates) {
+      if (pVal !== undefined && pVal !== null && pVal !== "") {
+        const pNum = Number(pVal);
+        if (!Number.isNaN(pNum) && pNum > 0) return pNum;
+      }
+    }
+
+    const unitCandidates = [
+      prod.costo_unitario_usd,
+      prod.costo_unidad_usd,
+      prod.costo_usd,
+      prod.costo_unitario,
+      prod.precio_costo_usd,
+      prod.precio_costo,
+      prod.costo
+    ];
+
+    for (const val of unitCandidates) {
+      if (val !== undefined && val !== null && val !== "") {
+        const num = Number(val);
+        if (!Number.isNaN(num) && num > 0) return num * upe;
+      }
+    }
+
+    const pid = Number(prod.id);
+    if (pid && Array.isArray(AppState.comprasDetalle)) {
+      const det = [...AppState.comprasDetalle]
+        .reverse()
+        .find(d => Number(d.producto_id) === pid && (Number(d.costo_unitario_usd || d.precio_unitario_usd || d.costo_usd || d.subtotal_usd || 0) > 0));
+
+      if (det) {
+        const cantDet = Math.max(1, Number(det.cantidad || 1));
+        const undDet = Math.max(1, Number(det.unidades_totales || (det.venta_por_unidad ? cantDet : cantDet * upe)));
+        const costoLinea = Number(det.costo_unitario_usd ?? det.precio_unitario_usd ?? det.costo_usd ?? 0);
+        if (costoLinea > 0) {
+          return det.venta_por_unidad ? (costoLinea * upe) : costoLinea;
+        }
+        const subDet = Number(det.subtotal_usd || 0);
+        if (subDet > 0) return (subDet / undDet) * upe;
+      }
+    }
+
+    return 0;
+  },
+
   getCostoUnitarioUsd(prod = {}) {
     const upe = Math.max(1, Number(prod.unidades_por_empaque || 1));
+    const costoCaja = this.getCostoCajaUsd(prod);
+    if (costoCaja > 0) return costoCaja / upe;
 
     const unitCandidates = [
       prod.costo_unitario_usd,
@@ -62,42 +123,27 @@ const ReportesModule = {
       }
     }
 
-    const packCandidates = [
-      prod.costo_compra_usd,
-      prod.costo_empaque_usd,
-      prod.costo_caja_usd,
-      prod.costo_bulto_usd,
-      prod.costo_empaque,
-      prod.costo_caja,
-      prod.costo_compra
-    ];
-
-    for (const pVal of packCandidates) {
-      if (pVal !== undefined && pVal !== null && pVal !== "") {
-        const pNum = Number(pVal);
-        if (!Number.isNaN(pNum) && pNum > 0) return pNum / upe;
-      }
-    }
-
-    const pid = Number(prod.id);
-    if (pid && Array.isArray(AppState.comprasDetalle)) {
-      const det = [...AppState.comprasDetalle]
-        .reverse()
-        .find(d => Number(d.producto_id) === pid && (Number(d.costo_unitario_usd || d.precio_unitario_usd || d.costo_usd || d.subtotal_usd || 0) > 0));
-
-      if (det) {
-        const cantDet = Math.max(1, Number(det.cantidad || 1));
-        const undDet = Math.max(1, Number(det.unidades_totales || (det.venta_por_unidad ? cantDet : cantDet * upe)));
-        const costoLinea = Number(det.costo_unitario_usd ?? det.precio_unitario_usd ?? det.costo_usd ?? 0);
-        if (costoLinea > 0) {
-          return det.venta_por_unidad ? costoLinea : (costoLinea / upe);
-        }
-        const subDet = Number(det.subtotal_usd || 0);
-        if (subDet > 0) return subDet / undDet;
-      }
-    }
-
     return 0;
+  },
+
+  formatDesgloseStock(stockUnd, upe, presentacion = "caja") {
+    const undTotal = Math.max(0, Math.floor(Number(stockUnd || 0)));
+    const factor = Math.max(1, Math.floor(Number(upe || 1)));
+    const nomEmp = String(presentacion || "caja").trim() || "caja";
+    const nomEmpPlural = nomEmp.toLowerCase().endsWith("s") ? nomEmp : `${nomEmp}s`;
+
+    if (factor <= 1) {
+      return `${undTotal} und`;
+    }
+
+    const cajas = Math.floor(undTotal / factor);
+    const sueltas = undTotal % factor;
+    const etiquetaCajas = `${cajas} ${cajas === 1 ? nomEmp : nomEmpPlural}`;
+
+    if (sueltas > 0) {
+      return `${etiquetaCajas} + ${sueltas} und`;
+    }
+    return `${etiquetaCajas} (0 und sueltas)`;
   },
 
   getFilteredInventario() {
@@ -115,23 +161,31 @@ const ReportesModule = {
       .map(p => {
         const stockUnd = Number(p.stock_unidades ?? p.stock ?? 0);
         const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
-        const costoUnitUsd = this.getCostoUnitarioUsd(p);
+        const costoCajaUsd = this.getCostoCajaUsd(p);
+        const costoUnitUsd = upe > 1 && costoCajaUsd > 0 ? (costoCajaUsd / upe) : this.getCostoUnitarioUsd(p);
         const totalUsd = stockUnd * costoUnitUsd;
         const totalBs = totalUsd * tasa;
+        const cajasCompletas = upe > 1 ? Math.floor(Math.max(0, stockUnd) / upe) : 0;
+        const unidadesSueltas = upe > 1 ? (Math.max(0, Math.floor(stockUnd)) % upe) : Math.max(0, Math.floor(stockUnd));
         const empaques = stockUnd / upe;
         const llevaCas = Boolean(p.lleva_casillero);
         const casillerosDisp = llevaCas ? Math.floor(stockUnd / upe) : 0;
         const categoriaNombre = p.categoria_nombre || catMap[Number(p.categoria_id)] || p.categoria || "-";
+        const presentacionProd = p.presentacion || "caja";
 
         return {
           ...p,
           sku_codigo: p.sku || p.codigo || p.id,
           nombre_prod: p.nombre || p.descripcion || "Producto",
           categoria_nombre: categoriaNombre,
-          presentacion_prod: p.presentacion || "empaque",
+          presentacion_prod: presentacionProd,
           stock_und_num: stockUnd,
           upe_num: upe,
+          cajas_completas_num: cajasCompletas,
+          unidades_sueltas_num: unidadesSueltas,
+          desglose_stock_str: this.formatDesgloseStock(stockUnd, upe, presentacionProd),
           empaques_num: empaques,
+          costo_caja_usd_num: costoCajaUsd,
           costo_unit_usd_num: costoUnitUsd,
           total_usd_num: totalUsd,
           total_bs_num: totalBs,
@@ -157,7 +211,21 @@ const ReportesModule = {
 
         return true;
       })
-      .sort((a, b) => b.total_usd_num - a.total_usd_num);
+      .sort((a, b) => {
+        switch (f.ordenarPor) {
+          case "monto_asc":
+            return a.total_usd_num - b.total_usd_num;
+          case "nombre_asc":
+            return String(a.nombre_prod || "").localeCompare(String(b.nombre_prod || ""), "es", { sensitivity: "base" });
+          case "nombre_desc":
+            return String(b.nombre_prod || "").localeCompare(String(a.nombre_prod || ""), "es", { sensitivity: "base" });
+          case "stock_desc":
+            return b.stock_und_num - a.stock_und_num;
+          case "monto_desc":
+          default:
+            return b.total_usd_num - a.total_usd_num;
+        }
+      });
   },
 
   getResumenCasilleros() {
@@ -444,11 +512,12 @@ const ReportesModule = {
 
     if (this.activeTab === "inventario") {
       filename = "reporte_inventario.csv";
-      headers = ["SKU", "Producto", "Categoria", "Stock Unidades", "Empaques", "Costo Unitario USD", "Total Inventario USD", "Total Inventario Bs."];
+      headers = ["SKU", "Producto", "Categoria", "Stock (Cajas y Sueltas)", "Unidades Totales", "Precio Caja USD", "Costo Unitario USD", "Total Inventario USD", "Total Inventario Bs."];
       rows = this.getFilteredInventario().map(r => [
         r.sku_codigo, r.nombre_prod, r.categoria_nombre,
-        r.stock_und_num, r.empaques_num.toFixed(2),
-        r.costo_unit_usd_num.toFixed(4), r.total_usd_num.toFixed(2), r.total_bs_num.toFixed(2)
+        r.desglose_stock_str, r.stock_und_num,
+        r.costo_caja_usd_num.toFixed(4), r.costo_unit_usd_num.toFixed(4),
+        r.total_usd_num.toFixed(2), r.total_bs_num.toFixed(2)
       ]);
     } else if (this.activeTab === "cxc_casilleros") {
       filename = "reporte_cxc_casilleros.csv";
@@ -507,7 +576,7 @@ const ReportesModule = {
       const totalUsd = invRows.reduce((acc, r) => acc + r.total_usd_num, 0);
       const totalBs = totalUsd * tasa;
 
-      tituloReporte = "Reporte de Inventario — Stock, Costo Unitario y Valorización ($)";
+      tituloReporte = "Reporte de Inventario — Stock (Cajas y Sueltas), Precio Caja y Valorización ($)";
       resumenHtml = `
         <div class="kpi-box"><div class="lbl">SKUs Listados</div><div class="val">${invRows.length}</div></div>
         <div class="kpi-box"><div class="lbl">Stock Total (Und)</div><div class="val">${totalUnd} und</div></div>
@@ -518,8 +587,8 @@ const ReportesModule = {
         <tr>
           <th>SKU / Código</th>
           <th>Producto</th>
-          <th>Categoría</th>
-          <th class="num">Stock (Und)</th>
+          <th>Stock (Cajas / Sueltas)</th>
+          <th class="num">Precio Caja ($)</th>
           <th class="num">Costo Unit. ($)</th>
           <th class="num">Total Inventario ($)</th>
           <th class="num">Equivalente (Bs.)</th>
@@ -530,8 +599,8 @@ const ReportesModule = {
             <tr>
               <td><strong>${escapeHtml(String(r.sku_codigo))}</strong></td>
               <td>${escapeHtml(r.nombre_prod)}</td>
-              <td>${escapeHtml(r.categoria_nombre)}</td>
-              <td class="num">${r.stock_und_num} und</td>
+              <td><strong>${escapeHtml(r.desglose_stock_str)}</strong> (${r.stock_und_num} und)</td>
+              <td class="num">${r.upe_num > 1 ? escapeHtml(fmtUSD(r.costo_caja_usd_num)) : "—"}</td>
               <td class="num">${escapeHtml(fmtUSD(r.costo_unit_usd_num))}</td>
               <td class="num"><strong>${escapeHtml(fmtUSD(r.total_usd_num))}</strong></td>
               <td class="num">${escapeHtml(fmtBs(r.total_bs_num))}</td>
@@ -540,8 +609,9 @@ const ReportesModule = {
         : `<tr><td colspan="7" class="empty">No hay productos para exportar.</td></tr>`;
       tfootHtml = `
         <tr>
-          <td colspan="3"><strong>TOTAL GENERAL</strong></td>
-          <td class="num"><strong>${totalUnd} und</strong></td>
+          <td colspan="2"><strong>TOTAL GENERAL</strong></td>
+          <td><strong>${totalUnd} und</strong></td>
+          <td class="num">—</td>
           <td class="num">—</td>
           <td class="num"><strong>${escapeHtml(fmtUSD(totalUsd))}</strong></td>
           <td class="num"><strong>${escapeHtml(fmtBs(totalBs))}</strong></td>
@@ -781,7 +851,15 @@ const ReportesModule = {
       <div class="card">
         <div class="card-header">
           <h3>Búsqueda Avanzada y Filtros</h3>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <label for="rep-ordenar" style="margin:0; font-size:0.85rem; font-weight:700; color:var(--text-muted);">Ordenar:</label>
+            <select id="rep-ordenar" style="width:auto; min-width:195px; padding:5px 8px;">
+              <option value="monto_desc" ${f.ordenarPor === "monto_desc" ? "selected" : ""}>Monto: Mayor a menor</option>
+              <option value="monto_asc" ${f.ordenarPor === "monto_asc" ? "selected" : ""}>Monto: Menor a mayor</option>
+              <option value="nombre_asc" ${f.ordenarPor === "nombre_asc" ? "selected" : ""}>Nombre: A → Z</option>
+              <option value="nombre_desc" ${f.ordenarPor === "nombre_desc" ? "selected" : ""}>Nombre: Z → A</option>
+              <option value="stock_desc" ${f.ordenarPor === "stock_desc" ? "selected" : ""}>Stock: Mayor a menor</option>
+            </select>
             <button type="button" class="btn btn-primary btn-sm" id="btn-export-pdf">📄 Exportar PDF</button>
             <button type="button" class="btn btn-accent btn-sm" id="btn-export-csv">⬇ Exportar CSV</button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-limpiar-filtros">Limpiar Filtros</button>
@@ -897,7 +975,7 @@ const ReportesModule = {
     return `
       <div class="card">
         <div class="card-header">
-          <h3>Reporte de Inventario — Stock, Costo Unitario y Valorización ($)</h3>
+          <h3>Reporte de Inventario — Stock (Cajas + Sueltas), Precio Caja y Valorización ($)</h3>
           <span class="muted">
             SKUs: <strong>${invRows.length}</strong> •
             Unidades: <strong>${totalUnidades}</strong> •
@@ -912,9 +990,10 @@ const ReportesModule = {
                 <th>SKU / Código</th>
                 <th>Producto</th>
                 <th>Categoría</th>
-                <th>Stock (Unidades)</th>
-                <th>Costo por Unidad ($)</th>
-                <th>Total en Inventario ($)</th>
+                <th>Stock (Cajas + Sueltas)</th>
+                <th>Precio Caja ($)</th>
+                <th>Costo Unit. ($)</th>
+                <th>Total Inventario ($)</th>
                 <th>Equivalente (Bs.)</th>
               </tr>
             </thead>
@@ -924,23 +1003,26 @@ const ReportesModule = {
                   <td><strong>${escapeHtml(String(r.sku_codigo))}</strong></td>
                   <td>
                     <strong>${escapeHtml(r.nombre_prod)}</strong>
-                    ${r.upe_num > 1 ? `<br><span class="muted">${r.empaques_num.toFixed(2)} ${escapeHtml(r.presentacion_prod)} (x${r.upe_num})</span>` : ""}
+                    ${r.upe_num > 1 ? `<br><span class="muted">Empaque x${r.upe_num} (${escapeHtml(r.presentacion_prod)})</span>` : ""}
                   </td>
                   <td>${escapeHtml(r.categoria_nombre)}</td>
                   <td>
-                    <span class="badge ${r.stock_und_num > 0 ? "badge-success" : "badge-warning"}">${r.stock_und_num} und</span>
+                    <span class="badge ${r.stock_und_num > 0 ? "badge-success" : "badge-warning"}">${escapeHtml(r.desglose_stock_str)}</span>
+                    ${r.upe_num > 1 ? `<br><span class="muted">${r.stock_und_num} und totales</span>` : ""}
                   </td>
+                  <td>${r.upe_num > 1 ? `<strong>${fmtUSD(r.costo_caja_usd_num)}</strong>` : `<span class="muted">—</span>`}</td>
                   <td>${fmtUSD(r.costo_unit_usd_num)}</td>
                   <td><strong>${fmtUSD(r.total_usd_num)}</strong></td>
                   <td>${fmtBs(r.total_bs_num)}</td>
                 </tr>
-              `).join("") : `<tr><td colspan="7" class="text-center muted">No hay productos que coincidan con los filtros seleccionados.</td></tr>`}
+              `).join("") : `<tr><td colspan="8" class="text-center muted">No hay productos que coincidan con los filtros seleccionados.</td></tr>`}
             </tbody>
             ${invRows.length ? `
               <tfoot>
                 <tr>
                   <td colspan="3"><strong>TOTAL GENERAL</strong></td>
                   <td><strong>${totalUnidades} und</strong></td>
+                  <td>—</td>
                   <td>—</td>
                   <td><strong>${fmtUSD(totalUsd)}</strong></td>
                   <td><strong>${fmtBs(totalBs)}</strong></td>
@@ -1461,7 +1543,8 @@ const ReportesModule = {
       ["rep-ruta", "ruta"],
       ["rep-saldo-min", "saldoMinUsd"],
       ["rep-desde", "fechaDesde"],
-      ["rep-hasta", "fechaHasta"]
+      ["rep-hasta", "fechaHasta"],
+      ["rep-ordenar", "ordenarPor"]
     ];
 
     for (const [elId, prop] of mapInputs) {
@@ -1489,7 +1572,8 @@ const ReportesModule = {
         ruta: "",
         fechaDesde: "",
         fechaHasta: "",
-        saldoMinUsd: ""
+        saldoMinUsd: "",
+        ordenarPor: "monto_desc"
       };
       this.render(container);
     });
