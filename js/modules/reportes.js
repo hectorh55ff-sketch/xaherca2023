@@ -43,6 +43,8 @@ const ReportesModule = {
   },
 
   getCostoUnitarioUsd(prod = {}) {
+    const upe = Math.max(1, Number(prod.unidades_por_empaque || 1));
+
     const unitCandidates = [
       prod.costo_unitario_usd,
       prod.costo_unidad_usd,
@@ -56,22 +58,42 @@ const ReportesModule = {
     for (const val of unitCandidates) {
       if (val !== undefined && val !== null && val !== "") {
         const num = Number(val);
-        if (!Number.isNaN(num)) return Math.max(0, num);
+        if (!Number.isNaN(num) && num > 0) return num;
       }
     }
 
-    const upe = Math.max(1, Number(prod.unidades_por_empaque || 1));
     const packCandidates = [
+      prod.costo_compra_usd,
       prod.costo_empaque_usd,
       prod.costo_caja_usd,
+      prod.costo_bulto_usd,
       prod.costo_empaque,
-      prod.costo_caja
+      prod.costo_caja,
+      prod.costo_compra
     ];
 
     for (const pVal of packCandidates) {
       if (pVal !== undefined && pVal !== null && pVal !== "") {
         const pNum = Number(pVal);
-        if (!Number.isNaN(pNum)) return Math.max(0, pNum / upe);
+        if (!Number.isNaN(pNum) && pNum > 0) return pNum / upe;
+      }
+    }
+
+    const pid = Number(prod.id);
+    if (pid && Array.isArray(AppState.comprasDetalle)) {
+      const det = [...AppState.comprasDetalle]
+        .reverse()
+        .find(d => Number(d.producto_id) === pid && (Number(d.costo_unitario_usd || d.precio_unitario_usd || d.costo_usd || d.subtotal_usd || 0) > 0));
+
+      if (det) {
+        const cantDet = Math.max(1, Number(det.cantidad || 1));
+        const undDet = Math.max(1, Number(det.unidades_totales || (det.venta_por_unidad ? cantDet : cantDet * upe)));
+        const costoLinea = Number(det.costo_unitario_usd ?? det.precio_unitario_usd ?? det.costo_usd ?? 0);
+        if (costoLinea > 0) {
+          return det.venta_por_unidad ? costoLinea : (costoLinea / upe);
+        }
+        const subDet = Number(det.subtotal_usd || 0);
+        if (subDet > 0) return subDet / undDet;
       }
     }
 
