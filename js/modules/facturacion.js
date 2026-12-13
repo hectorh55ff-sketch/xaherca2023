@@ -6,18 +6,50 @@ const FacturacionModule = {
     const user = AppState.user || {};
     const rol = String(user.rol || user.role || user.perfil || user.tipo || "").trim().toUpperCase();
 
-    // Si tiene rol explícito de no-admin, bloquear
     if (["VENDEDOR", "CAJERO", "OPERADOR", "REPARTIDOR", "CHOFER", "CONSULTA", "LECTURA"].includes(rol)) {
       return false;
     }
 
-    // Roles administrativos conocidos
     if (["ADMIN", "ADMINISTRADOR", "SUPERADMIN", "GERENTE", "SUPERVISOR", "DUENO", "DUEÑO", "OWNER"].includes(rol)) {
       return true;
     }
 
-    // Si no viene un rol explícito en AppState.user, permitir edición desde el panel
     return !rol;
+  },
+
+  getFechaPedido(pedido) {
+    if (!pedido) return "";
+    const raw =
+      pedido.fecha_pedido ??
+      pedido.fecha_emision ??
+      pedido.fecha_creacion ??
+      pedido.fecha_registro ??
+      pedido.fecha ??
+      pedido.created_at ??
+      pedido.registrado_en ??
+      "";
+
+    if (raw) {
+      const formatted = typeof fmtFecha === "function" ? fmtFecha(raw) : String(raw);
+      if (formatted && formatted !== "-" && formatted !== "Invalid Date") {
+        return formatted;
+      }
+      if (typeof fmtFechaHora === "function") {
+        const fh = fmtFechaHora(raw);
+        if (fh && fh !== "-" && fh !== "Invalid Date") return fh;
+      }
+      return String(raw).slice(0, 10);
+    }
+
+    const pid = Number(pedido.id);
+    const det = (AppState.pedidosDetalle || []).find(d => Number(d.pedido_id) === pid);
+    const detFecha = det && (det.created_at || det.fecha_creacion || det.fecha);
+    if (detFecha && typeof fmtFecha === "function") {
+      const fDet = fmtFecha(detFecha);
+      if (fDet && fDet !== "-" && fDet !== "Invalid Date") return fDet;
+    }
+
+    return "-";
   },
 
   getTotalPedido(pedido) {
@@ -29,11 +61,21 @@ const FacturacionModule = {
     const dets = (AppState.pedidosDetalle || []).filter(d => Number(d.pedido_id) === pid);
     if (!dets.length) return 0;
 
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(pedido.cliente_id)) || null;
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
+
     return dets.reduce((acc, d) => {
       const sub = Number(d.subtotal_usd ?? d.subtotal ?? 0);
       if (sub > 0) return acc + sub;
-      const cant = Number(d.cantidad ?? d.cant ?? 0);
-      const precio = Number(d.precio_unitario_usd ?? d.precio_usd ?? d.precio ?? 0);
+
+      const cant = Number(d.cantidad ?? d.cant ?? 1);
+      let precio = Number(d.precio_unitario_usd ?? d.precio_usd ?? d.precio ?? 0);
+
+      if (!precio || precio <= 0) {
+        const prod = prodMap[Number(d.producto_id)];
+        precio = this.getPrecioProducto(prod, cli, Boolean(d.venta_por_unidad));
+      }
+
       return acc + (cant * precio);
     }, 0);
   },
@@ -438,11 +480,12 @@ const FacturacionModule = {
                   const cli = cliMap[Number(p.cliente_id)];
                   const isSel = Number(this.selectedPedidoId) === Number(p.id);
                   const totalPed = this.getTotalPedido(p);
+                  const fechaPed = this.getFechaPedido(p);
                   return `
                     <tr style="${isSel ? "background:#eff6ff;" : ""}">
                       <td><strong>${escapeHtml(p.numero_pedido || "PED-" + p.id)}</strong></td>
                       <td>${escapeHtml(cli ? cli.razon_social : "Cliente #" + p.cliente_id)}</td>
-                      <td>${fmtFecha(p.fecha_pedido || p.fecha || p.created_at)}</td>
+                      <td>${escapeHtml(fechaPed)}</td>
                       <td>${escapeHtml(p.condicion_pago || "-")}</td>
                       <td><strong>${fmtUSD(totalPed)}</strong></td>
                       <td><span class="badge badge-warning">${escapeHtml(p.estado || "PENDIENTE")}</span></td>
