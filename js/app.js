@@ -54,29 +54,86 @@ function readPersistedUser() {
   }
 }
 
+function parseUserPerms(rawPerms) {
+  if (!rawPerms) return null;
+  if (typeof rawPerms === "string") {
+    try {
+      return JSON.parse(rawPerms);
+    } catch (_) {
+      return null;
+    }
+  }
+  return typeof rawPerms === "object" ? rawPerms : null;
+}
+
+function resolveUserRoleName(userObj) {
+  if (!userObj) return "Usuario";
+  if (userObj.rol_nombre) return userObj.rol_nombre;
+  if (userObj.rol) return userObj.rol;
+  const roles = (typeof AppState !== "undefined" && Array.isArray(AppState.roles)) ? AppState.roles : [];
+  const found = roles.find(r => Number(r.id) === Number(userObj.rol_id));
+  return found ? found.nombre : "Usuario";
+}
+
 function safeHasPerm(mod, action = "ver") {
-  if (mod === "reportes") {
-    const u = (typeof AppState !== "undefined" && AppState.user) || null;
-    const rol = String((u && u.rol_nombre) || (u && u.rol) || "").toLowerCase();
-    if (rol.includes("gerente") || rol.includes("admin")) return true;
-    const p = u && u.permisos && u.permisos.reportes;
-    if (p && typeof p === "object") {
-      return Boolean(p[action] ?? p.ver ?? p.exportar);
+  const u = (typeof AppState !== "undefined" && AppState.user) || null;
+  if (!u || u.activo === false) return false;
+
+  const modKey = String(mod || "").trim().toLowerCase();
+  const actKey = String(action || "ver").trim().toLowerCase();
+  const perms = parseUserPerms(u.permisos);
+
+  // Si el usuario tiene permisos explícitos configurados, respetar estrictamente lo tildado/destildado
+  if (perms && perms[modKey] && typeof perms[modKey] === "object") {
+    if (Object.prototype.hasOwnProperty.call(perms[modKey], actKey)) {
+      return perms[modKey][actKey] === true;
+    }
+    if (actKey !== "ver" && Object.prototype.hasOwnProperty.call(perms[modKey], "ver")) {
+      return perms[modKey].ver === true;
+    }
+    return false;
+  }
+
+  // Si tiene objeto de permisos pero el módulo no está habilitado allí, denegar
+  if (perms && Object.keys(perms).length > 0) {
+    return false;
+  }
+
+  // Respaldo solo si el usuario no tiene matriz de permisos guardada
+  if (typeof hasPerm === "function") {
+    try {
+      return Boolean(hasPerm(modKey, actKey));
+    } catch (_) {
+      return false;
     }
   }
 
-  if (typeof hasPerm !== "function") return true;
-  try {
-    return Boolean(hasPerm(mod, action));
-  } catch (_) {
-    return true;
-  }
+  return false;
 }
 
 const App = {
+  hasUserPerm(mod, action = "ver") {
+    return safeHasPerm(mod, action);
+  },
+
+  enrichUser(userObj) {
+    if (!userObj) return null;
+    const usuarios = (typeof AppState !== "undefined" && Array.isArray(AppState.usuarios)) ? AppState.usuarios : [];
+    const latest = usuarios.find(
+      u => (userObj.id != null && Number(u.id) === Number(userObj.id)) ||
+           (userObj.usuario_login && String(u.usuario_login || "").toLowerCase() === String(userObj.usuario_login).toLowerCase())
+    );
+    const merged = { ...(latest || {}), ...userObj };
+    if (latest && latest.permisos !== undefined) merged.permisos = latest.permisos;
+    if (latest && latest.activo !== undefined) merged.activo = latest.activo;
+    merged.rol_nombre = latest?.rol_nombre || userObj.rol_nombre || resolveUserRoleName(merged);
+    return merged;
+  },
+
   enterAppShell(userObj, preferredMod = null) {
-    AppState.user = userObj;
-    savePersistedUser(userObj);
+    const activeUser = this.enrichUser(userObj);
+    AppState.user = activeUser;
+    savePersistedUser(activeUser);
 
     const loginScreen = document.getElementById("login-screen");
     const appShell = document.getElementById("app-shell");
@@ -88,7 +145,15 @@ const App = {
     const firstAllowed =
       preferredMod && safeHasPerm(preferredMod, "ver")
         ? preferredMod
-        : Object.keys(MODULES).find(m => safeHasPerm(m, "ver")) || "admin";
+        : Object.keys(MODULES).find(m => safeHasPerm(m, "ver")) || null;
+
+    if (!firstAllowed) {
+      const container = document.getElementById("module-container");
+      if (container) {
+        container.innerHTML = `<div class="card"><h3>Sin módulos habilitados</h3><p class="muted">Este usuario no tiene permisos de lectura activos.</p></div>`;
+      }
+      return;
+    }
 
     this.navigate(firstAllowed);
   },
@@ -206,7 +271,7 @@ const App = {
     if (empRifEl) empRifEl.textContent = `RIF: ${emp.rif || "-"}`;
     if (tasaEl) tasaEl.textContent = typeof fmtTasa === "function" ? fmtTasa(AppState.tasaActual) : String(AppState.tasaActual || "0,0000");
     if (userNameEl) userNameEl.textContent = AppState.user?.nombre || "Usuario";
-    if (userRolEl) userRolEl.textContent = AppState.user?.rol_nombre || "Rol";
+    if (userRolEl) userRolEl.textContent = resolveUserRoleName(AppState.user);
 
     document.querySelectorAll(".nav-item").forEach(btn => {
       const mod = btn.dataset.module;
@@ -215,6 +280,9 @@ const App = {
   },
 
   navigate(modKey) {
+    if (!safeHasPerm(modKey, "ver")) {
+      return showToast("No tienes permiso para acceder a este módulo", "error");
+    }
     const mod = MODULES[modKey];
     if (!mod || !mod.handler || typeof mod.handler.render !== "function") return;
     AppState.currentModule = modKey;
@@ -235,8 +303,15 @@ const App = {
   async reloadAll() {
     try {
       await DB.loadAll();
+      if (AppState.user) {
+        AppState.user = this.enrichUser(AppState.user);
+        savePersistedUser(AppState.user);
+      }
       this.syncHeaderAndPerms();
-      this.navigate(AppState.currentModule || "admin");
+      const targetMod = safeHasPerm(AppState.currentModule, "ver")
+        ? AppState.currentModule
+        : Object.keys(MODULES).find(m => safeHasPerm(m, "ver")) || "admin";
+      this.navigate(targetMod);
       showToast("Datos sincronizados con SQL", "success");
     } catch (err) {
       showToast(`Error SQL: ${err.message || err}`, "error");
