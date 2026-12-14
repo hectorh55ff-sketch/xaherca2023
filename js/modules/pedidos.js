@@ -1287,26 +1287,46 @@ const PedidosModule = {
 
     return rowsToShow.map(p => {
       const estado = String(p.estado || "PENDIENTE").toUpperCase();
-      const badgeClass =
-        estado === "ANULADO" ? "badge-danger" :
-        estado === "FACTURADO" ? "badge-success" : "badge-warning";
+      const esAnulado = estado === "ANULADO";
+      const esFacturado = estado === "FACTURADO";
+      const bloqueado = esAnulado || esFacturado;
 
-      const bloqueado = estado === "ANULADO" || estado === "FACTURADO";
+      const badgeClass =
+        esAnulado ? "badge-danger" :
+        esFacturado ? "badge-success" : "badge-warning";
+
+      const rowStyle = esAnulado
+        ? "background:#f8fafc; color:#94a3b8; opacity:0.78;"
+        : esFacturado
+        ? "background:#f0fdf4;"
+        : "";
+
+      const strikeStyle = esAnulado ? "text-decoration:line-through; color:#94a3b8;" : "";
       const totalUsd = Number(p.total_usd || 0);
 
       return `
-        <tr>
-          <td><strong>${escapeHtml(p.numero_pedido || p.numero_documento || p.id)}</strong></td>
-          <td>${escapeHtml(cliMap[Number(p.cliente_id)] || p.cliente_nombre || "-")}</td>
-          <td>${fmtFecha(p.fecha_pedido || p.fecha_emision || p.creado_en)}</td>
-          <td>
+        <tr style="${rowStyle}">
+          <td style="${strikeStyle}"><strong>${escapeHtml(p.numero_pedido || p.numero_documento || p.id)}</strong></td>
+          <td style="${strikeStyle}">${escapeHtml(cliMap[Number(p.cliente_id)] || p.cliente_nombre || "-")}</td>
+          <td style="${strikeStyle}">${fmtFecha(p.fecha_pedido || p.fecha_emision || p.creado_en)}</td>
+          <td style="${strikeStyle}">
             <div><strong>${fmtUSD(totalUsd)}</strong></div>
             <div class="muted" style="font-size:0.75rem;">${fmtBs(totalUsd * tasa)}</div>
           </td>
           <td><span class="badge ${badgeClass}">${escapeHtml(estado)}</span></td>
           <td class="actions-cell">
-            <button type="button" class="btn btn-outline btn-sm" ${bloqueado ? "disabled" : ""} onclick="PedidosModule.editarPedido(${p.id})">Editar</button>
-            <button type="button" class="btn btn-danger btn-sm" ${estado === "ANULADO" ? "disabled" : ""} onclick="PedidosModule.anularPedido(${p.id})">Anular</button>
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              ${bloqueado ? "disabled aria-disabled=\"true\" style=\"opacity:0.45; cursor:not-allowed;\"" : ""}
+              onclick="PedidosModule.editarPedido(${p.id})"
+            >Editar</button>
+            <button
+              type="button"
+              class="btn btn-danger btn-sm"
+              ${bloqueado ? "disabled aria-disabled=\"true\" style=\"opacity:0.45; cursor:not-allowed;\"" : ""}
+              onclick="PedidosModule.anularPedido(${p.id})"
+            >Anular</button>
           </td>
         </tr>
       `;
@@ -1349,6 +1369,12 @@ const PedidosModule = {
     }
     const p = (AppState.pedidos || []).find(x => Number(x.id) === Number(id));
     if (!p) return;
+
+    const estado = String(p.estado || "PENDIENTE").toUpperCase();
+    if (estado === "FACTURADO" || estado === "ANULADO") {
+      return showToast(`No se puede editar un pedido ${estado.toLowerCase()}`, "error");
+    }
+
     this.cargarPedidoEnFormulario(p);
     window.scrollTo({ top: 0, behavior: "smooth" });
   },
@@ -1360,8 +1386,13 @@ const PedidosModule = {
     const p = (AppState.pedidos || []).find(x => Number(x.id) === Number(id));
     if (!p) return;
 
+    const estado = String(p.estado || "PENDIENTE").toUpperCase();
+    if (estado === "FACTURADO" || estado === "ANULADO") {
+      return showToast(`El pedido ya está ${estado.toLowerCase()}`, "error");
+    }
+
     const pedLabel = p.numero_pedido || p.numero_documento || p.id;
-    if (!confirm(`¿Anular el pedido #${pedLabel}?`)) return;
+    if (!confirm(`¿Anular el pedido #${pedLabel}? El registro quedará guardado como ANULADO.`)) return;
 
     const { error } = await supabaseClient
       .from("pedidos")
