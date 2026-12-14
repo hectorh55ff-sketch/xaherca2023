@@ -240,6 +240,14 @@ const PedidosModule = {
     };
   },
 
+  compactTipoLabel(rawLabel = "") {
+    const clean = String(rawLabel || "").trim();
+    if (!clean) return "Tipo";
+    const words = clean.split(/\s+/);
+    const shortStr = words.length > 2 ? words.slice(0, 2).join(" ") : clean;
+    return shortStr.length > 16 ? shortStr.slice(0, 15).trim() : shortStr;
+  },
+
   resolveTipoCasilleroNombre(mov, prodMap, tipoMap) {
     const directName =
       mov.tipo_casillero_nombre ||
@@ -252,7 +260,7 @@ const PedidosModule = {
       "";
 
     if (directName && typeof directName === "string" && directName.trim()) {
-      return directName.trim();
+      return this.compactTipoLabel(directName);
     }
 
     const tipoId =
@@ -266,15 +274,16 @@ const PedidosModule = {
     if (tipoId !== null && tipoId !== undefined && tipoId !== "") {
       const found = tipoMap[String(tipoId)];
       if (found) {
-        return found.nombre || found.descripcion || found.tipo || `Tipo #${tipoId}`;
+        const nom = found.nombre || found.descripcion || found.tipo || `Tipo ${tipoId}`;
+        return this.compactTipoLabel(nom);
       }
-      return `Casillero #${tipoId}`;
+      return `Tipo ${tipoId}`;
     }
 
     if (mov.producto_id && prodMap[Number(mov.producto_id)]) {
       const p = prodMap[Number(mov.producto_id)];
-      if (p.tipo_casillero) return String(p.tipo_casillero).trim();
-      if (p.presentacion) return `Casillero (${String(p.presentacion).trim()})`;
+      if (p.tipo_casillero) return this.compactTipoLabel(p.tipo_casillero);
+      if (p.presentacion) return this.compactTipoLabel(p.presentacion);
     }
 
     return "General";
@@ -341,16 +350,16 @@ const PedidosModule = {
   renderCasillerosEnCalleHtml(cliId) {
     const desglose = this.getClienteCasillerosDesglose(cliId);
     if (!desglose.length) {
-      return `<div style="font-size:0.78rem; color:#475569; margin-top:2px;">Casilleros en calle: <strong>0</strong></div>`;
+      return `<div style="font-size:0.76rem; color:#475569; margin-top:2px;">Casilleros en calle: <strong>0</strong></div>`;
     }
 
     const itemsHtml = desglose
-      .map(d => `<div style="font-size:0.76rem; color:#334155; margin-top:1px;">${escapeHtml(d.tipo)}: <strong>${d.cantidad}</strong></div>`)
+      .map(d => `<div style="font-size:0.72rem; line-height:1.25; color:#475569;">${escapeHtml(d.tipo)}: <strong>${d.cantidad}</strong></div>`)
       .join("");
 
     return `
       <div style="margin-top:2px;">
-        <div style="font-size:0.76rem; font-weight:700; color:#475569;">Casilleros en calle:</div>
+        <div style="font-size:0.76rem; color:#475569;">Casilleros en calle:</div>
         ${itemsHtml}
       </div>
     `;
@@ -1634,6 +1643,27 @@ const PedidosModule = {
     if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
   },
 
+  getPedidoVendedorNombre(p) {
+    if (!p) return "Vendedor";
+    const direct =
+      p.vendedor_nombre ||
+      p.nombre_vendedor ||
+      p.preventista_nombre ||
+      p.preventista ||
+      p.vendedor ||
+      "";
+    if (direct && String(direct).trim()) return String(direct).trim();
+
+    const vendId = p.vendedor_id ?? p.preventista_id ?? p.usuario_id;
+    if (vendId !== undefined && vendId !== null) {
+      const listaVend = AppState.vendedores || AppState.preventistas || AppState.usuarios || [];
+      const found = listaVend.find(u => Number(u.id) === Number(vendId));
+      if (found) return found.nombre || found.full_name || found.email || `Vend. #${vendId}`;
+    }
+
+    return "Vendedor";
+  },
+
   hasActiveHistorialSearch() {
     const cliId = document.getElementById("flt-ped-cli")?.value || "";
     const estado = document.getElementById("flt-ped-est")?.value || "";
@@ -1706,7 +1736,7 @@ const PedidosModule = {
             <thead>
               <tr>
                 <th>PEDIDO</th>
-                <th>CLIENTE</th>
+                <th>CLIENTE / VENDEDOR</th>
                 <th>FECHA</th>
                 <th>TOTAL ($ / BS.)</th>
                 <th>ESTADO</th>
@@ -1789,11 +1819,17 @@ const PedidosModule = {
 
       const strikeStyle = esAnulado ? "text-decoration:line-through; color:#94a3b8;" : "";
       const totalUsd = Number(p.total_usd || 0);
+      const vendedorNombre = this.getPedidoVendedorNombre(p);
 
       return `
         <tr style="${rowStyle}">
           <td style="${strikeStyle}"><strong>${escapeHtml(p.numero_pedido || p.numero_documento || p.id)}</strong></td>
-          <td style="${strikeStyle}">${escapeHtml(cliMap[Number(p.cliente_id)] || p.cliente_nombre || "-")}</td>
+          <td style="${strikeStyle}">
+            <div>${escapeHtml(cliMap[Number(p.cliente_id)] || p.cliente_nombre || "-")}</div>
+            <div style="font-size:0.72rem; color:${esAnulado ? "#94a3b8" : "#64748b"}; margin-top:1px;">
+              Vendedor: <strong>${escapeHtml(vendedorNombre)}</strong>
+            </div>
+          </td>
           <td style="${strikeStyle}">${fmtFecha(p.fecha_pedido || p.fecha_emision || p.creado_en)}</td>
           <td style="${strikeStyle}">
             <div><strong>${fmtUSD(totalUsd)}</strong></div>
@@ -1872,7 +1908,7 @@ const PedidosModule = {
     const vencimientoTexto = this.calcularFechaVencimiento(p, diasCredito, esContado);
     const numPedido = p.numero_pedido || p.numero_documento || p.id;
     const fechaStr = fmtFecha(p.fecha_pedido || p.fecha_emision || p.creado_en);
-    const vendedorStr = p.vendedor_nombre || p.vendedor || "-";
+    const vendedorStr = this.getPedidoVendedorNombre(p);
     const obsStr = p.observacion || p.notas || "Sin observaciones";
 
     const badgeStyle = esAnulado
