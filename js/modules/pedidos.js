@@ -1340,6 +1340,29 @@ const PedidosModule = {
     }).join("");
   },
 
+  calcularFechaVencimiento(p, diasCredito = 0, esContado = false) {
+    if (esContado) {
+      return "Vence: Contado (inmediato)";
+    }
+
+    const baseISO = this.getPedidoFechaISO(p) || this.getLocalDateISO();
+    const parts = baseISO.split("-").map(n => parseInt(n, 10));
+    if (parts.length !== 3 || parts.some(Number.isNaN)) {
+      return `Vence: +${diasCredito} días`;
+    }
+
+    const fechaBase = new Date(parts[0], parts[1] - 1, parts[2]);
+    const dias = Math.max(0, parseInt(diasCredito || 0, 10));
+    fechaBase.setDate(fechaBase.getDate() + dias);
+
+    const vencISO = this.getLocalDateISO(fechaBase);
+    const vencFmt = typeof fmtFecha === "function"
+      ? fmtFecha(vencISO)
+      : `${String(fechaBase.getDate()).padStart(2, "0")}/${String(fechaBase.getMonth() + 1).padStart(2, "0")}/${fechaBase.getFullYear()}`;
+
+    return `Vence: ${vencFmt}`;
+  },
+
   verPedido(id) {
     const p = (AppState.pedidos || []).find(x => Number(x.id) === Number(id));
     if (!p) return;
@@ -1360,7 +1383,9 @@ const PedidosModule = {
     const totalUsd = Number(p.total_usd || 0);
     const totalBs = totalUsd * tasa;
     const condicionLabel = this.normalizeCondicionForUI(p.condicion_pago || p.condicion || "CREDITO");
+    const esContado = condicionLabel.toLowerCase().includes("cont");
     const diasCredito = this.getClienteDiasCredito(cli);
+    const vencimientoTexto = this.calcularFechaVencimiento(p, diasCredito, esContado);
     const numPedido = p.numero_pedido || p.numero_documento || p.id;
     const fechaStr = fmtFecha(p.fecha_pedido || p.fecha_emision || p.creado_en);
     const vendedorStr = p.vendedor_nombre || p.vendedor || "-";
@@ -1437,7 +1462,7 @@ const PedidosModule = {
         </div>
 
         <div style="padding:18px 20px; overflow-y:auto;">
-          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; margin-bottom:16px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px;">
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-bottom:16px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px;">
             <div>
               <div style="font-size:0.68rem; font-weight:700; color:#64748b; text-transform:uppercase;">Cliente</div>
               <div style="font-size:0.86rem; font-weight:700; color:#0f172a; margin-top:2px;">${escapeHtml(cli.razon_social || cli.nombre || p.cliente_nombre || "-")}</div>
@@ -1448,6 +1473,7 @@ const PedidosModule = {
               <div style="font-size:0.68rem; font-weight:700; color:#64748b; text-transform:uppercase;">Fecha y Condición</div>
               <div style="font-size:0.84rem; font-weight:700; color:#0f172a; margin-top:2px;">${escapeHtml(fechaStr)}</div>
               <div style="font-size:0.74rem; color:#475569;">${escapeHtml(condicionLabel)} (${diasCredito} días)</div>
+              <div style="font-size:0.74rem; font-weight:700; color:#0369a1; margin-top:2px;">${escapeHtml(vencimientoTexto)}</div>
             </div>
 
             <div>
