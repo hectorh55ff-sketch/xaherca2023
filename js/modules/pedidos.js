@@ -20,6 +20,28 @@ const PedidosModule = {
     return `${year}-${month}-${day}`;
   },
 
+  parseISODateToUtcDayIndex(isoStr = "") {
+    if (typeof isoStr !== "string") return null;
+    const match = isoStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!match) return null;
+    const y = parseInt(match[1], 10);
+    const m = parseInt(match[2], 10) - 1;
+    const d = parseInt(match[3], 10);
+    const utcMs = Date.UTC(y, m, d);
+    if (Number.isNaN(utcMs)) return null;
+    return Math.floor(utcMs / 86400000);
+  },
+
+  addDaysToISO(isoStr, daysToAdd = 0) {
+    const baseIdx = this.parseISODateToUtcDayIndex(isoStr);
+    if (baseIdx === null) return "";
+    const d = new Date((baseIdx + Number(daysToAdd || 0)) * 86400000);
+    const year = d.getUTCFullYear();
+    const month = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(d.getUTCDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  },
+
   getPedidoFechaISO(p) {
     const rawDate = p && (p.fecha_pedido || p.fecha_emision);
     if (typeof rawDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawDate.trim())) {
@@ -28,6 +50,19 @@ const PedidosModule = {
     const rawTs = rawDate || (p && p.creado_en);
     if (!rawTs) return "";
     return this.getLocalDateISO(rawTs);
+  },
+
+  getFacturaFechaISO(f, fieldNames = ["fecha_emision", "fecha_factura", "fecha", "creado_en"]) {
+    for (const key of fieldNames) {
+      const val = f && f[key];
+      if (!val) continue;
+      if (typeof val === "string" && /^\d{4}-\d{2}-\d{2}/.test(val.trim())) {
+        return val.trim().slice(0, 10);
+      }
+      const iso = this.getLocalDateISO(val);
+      if (iso) return iso;
+    }
+    return "";
   },
 
   getClienteDiasCredito(cli) {
@@ -80,19 +115,130 @@ const PedidosModule = {
     return precioEmp;
   },
 
+  getFacturaSaldoPendienteUsd(f) {
+    if (!f) return 0;
+    const raw = f.saldo_cxc_usd ?? f.saldo_pendiente_usd ?? f.saldo_usd ?? f.total_usd ?? 0;
+    return Math.max(0, Number(raw || 0));
+  },
+
   getClienteDeudaUsd(cliId) {
     if (!cliId) return 0;
-    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
-    if (cli && (cli.saldo_cxc_usd !== undefined || cli.deuda_usd !== undefined || cli.saldo_pendiente_usd !== undefined)) {
-      return Number(cli.saldo_cxc_usd ?? cli.deuda_usd ?? cli.saldo_pendiente_usd ?? 0);
-    }
     const facturas = (AppState.facturas || []).filter(
       f => Number(f.cliente_id) === Number(cliId) && String(f.estado || "").toUpperCase() !== "ANULADA"
     );
-    return facturas.reduce((acc, f) => {
-      const saldo = f.saldo_cxc_usd !== undefined && f.saldo_cxc_usd !== null ? Number(f.saldo_cxc_usd) : Number(f.total_usd || 0);
-      return acc + Math.max(0, saldo);
-    }, 0);
+    if (facturas.length) {
+      return facturas.reduce((acc, f) => acc + this.getFacturaSaldoPendienteUsd(f), 0);
+    }
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
+    if (cli && (cli.saldo_cxc_usd !== undefined || cli.deuda_usd !== undefined || cli.saldo_pendiente_usd !== undefined)) {
+      return Math.max(0, Number(cli.saldo_cxc_usd ?? cli.deuda_usd ?? cli.saldo_pendiente_usd ?? 0));
+    }
+    return 0;
+  },
+
+  getClienteEstadoFacturas(cliId, cli = null) {
+    if (!cliId) {
+      return {
+        tieneDeuda: false,
+        texto: "",
+        tipo: "none"
+      };
+    }
+
+    const clienteObj = cli || (AppState.clientes || []).find(c => Number(c.id) === Number(cliId)) || {};
+    const diasCreditoCliente = this.getClienteDiasCredito(clienteObj);
+    const hoyISO = this.getLocalDateISO();
+    const hoyIdx = this.parseISODateToUtcDayIndex(hoyISO);
+
+    const facturasAbiertas = (AppState.facturas || []).filter(f => {
+      if (Number(f.cliente_id) !== Number(cliId)) return false;
+      const estado = String(f.estado || "").toUpperCase();
+      if (estado === "ANULADA" || estado === "PAGADA" || estado === "COBRADA") return false;
+      return this.getFacturaSaldoPendienteUsd(f) > 0.009;
+    });
+
+    const deudaTotal = this.getClienteDeudaUsd(cliId);
+
+    if (!facturasAbiertas.length) {
+      if (deudaTotal > 0.009) {
+        return {
+          tieneDeuda: true,
+          texto: `Saldo pendiente sin detalle de factura · Plazo: ${diasCreditoCliente} días`,
+          tipo: "pending"
+        };
+      }
+      return {
+        tieneDeuda: false,
+        texto: "Sin facturas pendientes",
+        tipo: "ok"
+      };
+    }
+
+    const evaluadas = facturasAbiertas.map(f => {
+      const emisionISO = this.getFacturaFechaISO(f, ["fecha_emision", "fecha_factura", "fecha", "creado_en"]) || hoyISO;
+      const plazoFactura = parseInt(f.dias_credito ?? f.plazo_credito ?? diasCreditoCliente ?? 0, 10);
+      const diasPlazo = Number.isFinite(plazoFactura) && plazoFactura >= 0 ? plazoFactura : diasCreditoCliente;
+
+      let vencISO = this.getFacturaFechaISO(f, ["fecha_vencimiento", "vencimiento"]);
+      if (!vencISO) {
+        vencISO = this.addDaysToISO(emisionISO, diasPlazo) || emisionISO;
+      }
+
+      const vencIdx = this.parseISODateToUtcDayIndex(vencISO);
+      // diffDias > 0 => días vencidos; diffDias < 0 => días restantes de crédito; diffDias === 0 => vence hoy
+      const diffDias = (hoyIdx !== null && vencIdx !== null) ? (hoyIdx - vencIdx) : 0;
+      const docRef = f.numero_factura || f.numero_documento || f.numero || f.id || "";
+
+      return {
+        factura: f,
+        docRef,
+        vencISO,
+        diffDias
+      };
+    });
+
+    const vencidas = evaluadas
+      .filter(x => x.diffDias > 0)
+      .sort((a, b) => b.diffDias - a.diffDias);
+
+    const cantAbiertas = evaluadas.length;
+    const sufijoMulti = cantAbiertas > 1 ? ` (${cantAbiertas} facturas abiertas)` : "";
+
+    if (vencidas.length) {
+      const top = vencidas[0];
+      const diasVenc = top.diffDias;
+      const unidad = diasVenc === 1 ? "día" : "días";
+      const refTxt = top.docRef ? `Fact. #${top.docRef}: ` : "";
+      return {
+        tieneDeuda: true,
+        texto: `${refTxt}Vencida hace ${diasVenc} ${unidad}${sufijoMulti}`,
+        tipo: "overdue"
+      };
+    }
+
+    const porVencer = evaluadas
+      .filter(x => x.diffDias < 0)
+      .sort((a, b) => Math.abs(a.diffDias) - Math.abs(b.diffDias));
+
+    if (porVencer.length) {
+      const top = porVencer[0];
+      const diasRest = Math.abs(top.diffDias);
+      const unidad = diasRest === 1 ? "día" : "días";
+      const refTxt = top.docRef ? `Fact. #${top.docRef}: ` : "";
+      return {
+        tieneDeuda: true,
+        texto: `${refTxt}Le quedan ${diasRest} ${unidad} de crédito${sufijoMulti}`,
+        tipo: "ok"
+      };
+    }
+
+    const hoyFact = evaluadas.find(x => x.diffDias === 0) || evaluadas[0];
+    const refTxt = hoyFact && hoyFact.docRef ? `Fact. #${hoyFact.docRef}: ` : "";
+    return {
+      tieneDeuda: true,
+      texto: `${refTxt}Vence hoy${sufijoMulti}`,
+      tipo: "due_today"
+    };
   },
 
   getClienteCasillerosPendientes(cliId) {
@@ -287,6 +433,20 @@ const PedidosModule = {
     const creditoTexto = diasCredito === 1 ? "1 día de crédito" : `${diasCredito} días de crédito`;
     const deudaUsd = this.getClienteDeudaUsd(cli.id);
     const casCalle = Math.max(0, this.getClienteCasillerosPendientes(cli.id));
+    const estadoFact = this.getClienteEstadoFacturas(cli.id, cli);
+
+    const estadoFactStyle =
+      estadoFact.tipo === "overdue"
+        ? "background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5;"
+        : estadoFact.tipo === "due_today"
+        ? "background:#fef3c7; color:#b45309; border:1px solid #fcd34d;"
+        : estadoFact.tipo === "ok" && estadoFact.tieneDeuda
+        ? "background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd;"
+        : "";
+
+    const estadoFactBadge = estadoFact.tieneDeuda && estadoFact.texto
+      ? `<span style="display:inline-block; padding:2px 9px; border-radius:999px; font-size:0.73rem; font-weight:700; ${estadoFactStyle}">${escapeHtml(estadoFact.texto)}</span>`
+      : "";
 
     return `
       <div id="ped-cli-card" style="background:#fff1f2; border:1px solid #fecdd3; border-radius:10px; padding:12px 14px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
@@ -302,6 +462,7 @@ const PedidosModule = {
             <span style="display:inline-block; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:2px 9px; border-radius:999px; font-size:0.73rem; font-weight:600;">
               Plazo: ${creditoTexto}
             </span>
+            ${estadoFactBadge}
           </div>
         </div>
         <div style="text-align:right;">
