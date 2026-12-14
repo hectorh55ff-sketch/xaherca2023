@@ -620,6 +620,8 @@ const PedidosModule = {
       <div style="margin-top:18px;">
         ${this.renderHistorialPedidosCard()}
       </div>
+
+      <div id="ped-detalle-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.55); z-index:9999; padding:20px; overflow-y:auto; align-items:center; justify-content:center;"></div>
     `;
 
     this.bindFormularioEvents();
@@ -1314,7 +1316,12 @@ const PedidosModule = {
             <div class="muted" style="font-size:0.75rem;">${fmtBs(totalUsd * tasa)}</div>
           </td>
           <td><span class="badge ${badgeClass}">${escapeHtml(estado)}</span></td>
-          <td class="actions-cell">
+          <td class="actions-cell" style="white-space:nowrap;">
+            <button
+              type="button"
+              class="btn btn-outline btn-sm"
+              onclick="PedidosModule.verPedido(${p.id})"
+            >Ver</button>
             <button
               type="button"
               class="btn btn-outline btn-sm"
@@ -1331,6 +1338,171 @@ const PedidosModule = {
         </tr>
       `;
     }).join("");
+  },
+
+  verPedido(id) {
+    const p = (AppState.pedidos || []).find(x => Number(x.id) === Number(id));
+    if (!p) return;
+
+    const modal = document.getElementById("ped-detalle-modal");
+    if (!modal) return;
+
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(p.cliente_id)) || {};
+    const prodMap = Object.fromEntries((AppState.productos || []).map(pr => [Number(pr.id), pr]));
+    const detalles = (AppState.pedidosDetalle || AppState.pedidoDetalle || []).filter(
+      d => Number(d.pedido_id) === Number(p.id)
+    );
+
+    const estado = String(p.estado || "PENDIENTE").toUpperCase();
+    const esAnulado = estado === "ANULADO";
+    const esFacturado = estado === "FACTURADO";
+    const tasa = Number(p.tasa_cambio || AppState.tasaActual || 1);
+    const totalUsd = Number(p.total_usd || 0);
+    const totalBs = totalUsd * tasa;
+    const condicionLabel = this.normalizeCondicionForUI(p.condicion_pago || p.condicion || "CREDITO");
+    const diasCredito = this.getClienteDiasCredito(cli);
+    const numPedido = p.numero_pedido || p.numero_documento || p.id;
+    const fechaStr = fmtFecha(p.fecha_pedido || p.fecha_emision || p.creado_en);
+    const vendedorStr = p.vendedor_nombre || p.vendedor || "-";
+    const obsStr = p.observacion || p.notas || "Sin observaciones";
+
+    const badgeStyle = esAnulado
+      ? "background:#fee2e2; color:#b91c1c; border:1px solid #fecaca;"
+      : esFacturado
+      ? "background:#dcfce7; color:#15803d; border:1px solid #86efac;"
+      : "background:#fef3c7; color:#b45309; border:1px solid #fde68a;";
+
+    const rowsHtml = detalles.length
+      ? detalles.map(d => {
+          const prod = prodMap[Number(d.producto_id)] || {};
+          const sku = prod.sku || d.sku || "-";
+          const nombre = prod.nombre || d.nombre || `Producto #${d.producto_id}`;
+          const upe = Math.max(1, Number(d.unidades_por_empaque || prod.unidades_por_empaque || 1));
+          const pres = prod.presentacion || d.presentacion || "emp";
+          const cant = Number(d.cantidad ?? (upe > 1 ? Number(d.unidades_totales || 0) / upe : Number(d.unidades_totales || 0)));
+          const precioUsd = Number(d.precio_unitario_usd || 0);
+          const subUsd = d.subtotal_usd !== undefined && d.subtotal_usd !== null ? Number(d.subtotal_usd) : (cant * precioUsd);
+          const tipoTexto = String(d.modo_venta || "").toUpperCase() === "UNIDAD"
+            ? "Unidad"
+            : (upe > 1 ? `${pres} (x${upe})` : pres);
+
+          return `
+            <tr style="border-bottom:1px solid #f1f5f9;">
+              <td style="padding:8px 10px; font-size:0.78rem; font-weight:700; color:#0f172a;">${escapeHtml(sku)}</td>
+              <td style="padding:8px 10px; font-size:0.8rem; color:#1e293b;">${escapeHtml(nombre)}</td>
+              <td style="padding:8px 10px; font-size:0.76rem; color:#475569;">${escapeHtml(tipoTexto)}</td>
+              <td style="padding:8px 10px; font-size:0.8rem; font-weight:700; text-align:center; color:#0f172a;">${cant}</td>
+              <td style="padding:8px 10px; font-size:0.78rem; text-align:right; color:#334155;">${fmtUSD(precioUsd)}</td>
+              <td style="padding:8px 10px; font-size:0.8rem; font-weight:700; text-align:right; color:#0f172a;">${fmtUSD(subUsd)}</td>
+            </tr>
+          `;
+        }).join("")
+      : `
+        <tr>
+          <td colspan="6" style="padding:18px 10px; text-align:center; color:#64748b; font-size:0.82rem;">
+            No hay líneas de detalle registradas para este pedido (Total registrado: <strong>${fmtUSD(totalUsd)}</strong>).
+          </td>
+        </tr>
+      `;
+
+    modal.innerHTML = `
+      <div
+        onclick="event.stopPropagation()"
+        style="
+          background:#ffffff;
+          border-radius:14px;
+          width:100%;
+          max-width:780px;
+          max-height:90vh;
+          overflow:hidden;
+          display:flex;
+          flex-direction:column;
+          box-shadow:0 20px 50px rgba(15,23,42,0.28);
+          border:1px solid #e2e8f0;
+        "
+      >
+        <div style="padding:16px 20px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; gap:12px; background:#f8fafc;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <h3 style="margin:0; font-size:1.05rem; font-weight:800; color:#0f172a;">Pedido #${escapeHtml(numPedido)}</h3>
+            <span style="display:inline-block; padding:3px 10px; border-radius:999px; font-size:0.72rem; font-weight:700; ${badgeStyle}">
+              ${escapeHtml(estado)}
+            </span>
+          </div>
+          <button
+            type="button"
+            onclick="PedidosModule.cerrarModalPedido()"
+            style="border:none; background:#e2e8f0; color:#0f172a; width:30px; height:30px; border-radius:8px; font-weight:800; font-size:1rem; cursor:pointer;"
+            title="Cerrar"
+          >×</button>
+        </div>
+
+        <div style="padding:18px 20px; overflow-y:auto;">
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; margin-bottom:16px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px;">
+            <div>
+              <div style="font-size:0.68rem; font-weight:700; color:#64748b; text-transform:uppercase;">Cliente</div>
+              <div style="font-size:0.86rem; font-weight:700; color:#0f172a; margin-top:2px;">${escapeHtml(cli.razon_social || cli.nombre || p.cliente_nombre || "-")}</div>
+              <div style="font-size:0.74rem; color:#475569;">RIF: <strong>${escapeHtml(cli.rif || "-")}</strong></div>
+            </div>
+
+            <div>
+              <div style="font-size:0.68rem; font-weight:700; color:#64748b; text-transform:uppercase;">Fecha y Condición</div>
+              <div style="font-size:0.84rem; font-weight:700; color:#0f172a; margin-top:2px;">${escapeHtml(fechaStr)}</div>
+              <div style="font-size:0.74rem; color:#475569;">${escapeHtml(condicionLabel)} (${diasCredito} días)</div>
+            </div>
+
+            <div>
+              <div style="font-size:0.68rem; font-weight:700; color:#64748b; text-transform:uppercase;">Vendedor y Tasa</div>
+              <div style="font-size:0.84rem; font-weight:700; color:#0f172a; margin-top:2px;">${escapeHtml(vendedorStr)}</div>
+              <div style="font-size:0.74rem; color:#475569;">Tasa: <strong>${fmtTasa(tasa)}</strong></div>
+            </div>
+          </div>
+
+          <div style="border:1px solid #e2e8f0; border-radius:10px; overflow:hidden; margin-bottom:14px;">
+            <table style="width:100%; border-collapse:collapse; margin:0;">
+              <thead>
+                <tr style="background:#f1f5f9; border-bottom:1px solid #e2e8f0;">
+                  <th style="padding:8px 10px; font-size:0.7rem; text-align:left; color:#475569;">SKU</th>
+                  <th style="padding:8px 10px; font-size:0.7rem; text-align:left; color:#475569;">PRODUCTO</th>
+                  <th style="padding:8px 10px; font-size:0.7rem; text-align:left; color:#475569;">PRESENTACIÓN</th>
+                  <th style="padding:8px 10px; font-size:0.7rem; text-align:center; color:#475569;">CANT.</th>
+                  <th style="padding:8px 10px; font-size:0.7rem; text-align:right; color:#475569;">PRECIO</th>
+                  <th style="padding:8px 10px; font-size:0.7rem; text-align:right; color:#475569;">SUBTOTAL</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rowsHtml}
+              </tbody>
+            </table>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:14px; flex-wrap:wrap; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px;">
+            <div style="max-width:420px;">
+              <div style="font-size:0.68rem; font-weight:700; color:#64748b; text-transform:uppercase;">Observaciones</div>
+              <div style="font-size:0.8rem; color:#334155; margin-top:2px;">${escapeHtml(obsStr)}</div>
+            </div>
+            <div style="text-align:right;">
+              <div style="font-size:0.68rem; font-weight:700; color:#64748b; text-transform:uppercase;">Total del Pedido</div>
+              <div style="font-size:1.1rem; font-weight:800; color:#0f172a; margin-top:2px;">${fmtUSD(totalUsd)}</div>
+              <div style="font-size:0.8rem; font-weight:600; color:#475569;">${fmtBs(totalBs)}</div>
+            </div>
+          </div>
+        </div>
+
+        <div style="padding:12px 20px; border-top:1px solid #e2e8f0; background:#f8fafc; display:flex; justify-content:flex-end; gap:8px;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="PedidosModule.cerrarModalPedido()">Cerrar</button>
+        </div>
+      </div>
+    `;
+
+    modal.style.display = "flex";
+    modal.onclick = () => this.cerrarModalPedido();
+  },
+
+  cerrarModalPedido() {
+    const modal = document.getElementById("ped-detalle-modal");
+    if (!modal) return;
+    modal.style.display = "none";
+    modal.innerHTML = "";
   },
 
   bindHistorialPedidosEvents() {
