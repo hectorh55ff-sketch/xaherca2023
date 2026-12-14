@@ -20,6 +20,39 @@ const PedidosModule = {
     return `${year}-${month}-${day}`;
   },
 
+  formatPedidoHora(p) {
+    if (!p) return "";
+    const candidates = [p.creado_en, p.created_at, p.fecha_creacion, p.hora_pedido, p.fecha_pedido];
+    for (const raw of candidates) {
+      if (!raw) continue;
+      if (typeof raw === "string") {
+        // Si es un string tipo "YYYY-MM-DD" puro sin hora, no tiene hora real
+        if (/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) continue;
+        // Si trae hora explícita en formato HH:MM(:SS)
+        const timeMatch = raw.match(/T(\d{2}:\d{2})|\s(\d{2}:\d{2})/);
+        if (timeMatch) {
+          const d = new Date(raw);
+          if (!Number.isNaN(d.getTime())) {
+            return d.toLocaleTimeString("es-VE", {
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: true
+            });
+          }
+          return (timeMatch[1] || timeMatch[2]);
+        }
+      }
+      if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+        return raw.toLocaleTimeString("es-VE", {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: true
+        });
+      }
+    }
+    return "";
+  },
+
   parseISODateToUtcDayIndex(isoStr = "") {
     if (typeof isoStr !== "string") return null;
     const match = isoStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -47,7 +80,7 @@ const PedidosModule = {
     if (typeof rawDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawDate.trim())) {
       return rawDate.trim().slice(0, 10);
     }
-    const rawTs = rawDate || (p && p.creado_en);
+    const rawTs = rawDate || (p && (p.creado_en || p.created_at));
     if (!rawTs) return "";
     return this.getLocalDateISO(rawTs);
   },
@@ -240,18 +273,50 @@ const PedidosModule = {
     };
   },
 
-  compactTipoLabel(rawLabel = "") {
-    const clean = String(rawLabel || "").trim();
-    if (!clean) return "Tipo";
-    const words = clean.split(/\s+/);
-    const shortStr = words.length > 2 ? words.slice(0, 2).join(" ") : clean;
-    return shortStr.length > 16 ? shortStr.slice(0, 15).trim() : shortStr;
+  buildTipoCasilleroMap() {
+    const tipoMap = {};
+    const candidateSources = [
+      AppState.tiposCasilleros,
+      AppState.casillerosTipos,
+      AppState.tipos_casilleros,
+      AppState.tiposEnvases,
+      AppState.casilleros,
+      AppState.catalogos?.tiposCasilleros,
+      AppState.catalogos?.casilleros
+    ];
+
+    for (const src of candidateSources) {
+      if (!src) continue;
+      if (Array.isArray(src)) {
+        src.forEach(item => {
+          if (item && item.id !== undefined && item.id !== null) {
+            const label = item.nombre || item.descripcion || item.tipo || item.codigo || item.sku || "";
+            if (label) {
+              tipoMap[String(item.id)] = String(label).trim();
+            }
+          }
+        });
+      } else if (typeof src === "object") {
+        Object.entries(src).forEach(([k, v]) => {
+          if (typeof v === "string" && v.trim()) {
+            tipoMap[String(k)] = v.trim();
+          } else if (v && typeof v === "object") {
+            const label = v.nombre || v.descripcion || v.tipo || v.codigo || "";
+            if (label) tipoMap[String(k)] = String(label).trim();
+          }
+        });
+      }
+    }
+
+    return tipoMap;
   },
 
   resolveTipoCasilleroNombre(mov, prodMap, tipoMap) {
     const directName =
       mov.tipo_casillero_nombre ||
       mov.nombre_tipo_casillero ||
+      mov.casillero_tipo_nombre ||
+      mov.casillero_nombre ||
       mov.casillero_tipo ||
       mov.tipo_casillero ||
       mov.tipo_envase ||
@@ -260,30 +325,35 @@ const PedidosModule = {
       "";
 
     if (directName && typeof directName === "string" && directName.trim()) {
-      return this.compactTipoLabel(directName);
+      return directName.trim();
     }
 
     const tipoId =
       mov.tipo_casillero_id ??
       mov.casillero_tipo_id ??
       mov.tipo_envase_id ??
+      mov.casillero_id ??
       (mov.producto_id && prodMap[Number(mov.producto_id)]
-        ? (prodMap[Number(mov.producto_id)].tipo_casillero_id ?? prodMap[Number(mov.producto_id)].casillero_tipo_id)
+        ? (
+            prodMap[Number(mov.producto_id)].tipo_casillero_id ??
+            prodMap[Number(mov.producto_id)].casillero_tipo_id ??
+            prodMap[Number(mov.producto_id)].casillero_id
+          )
         : null);
 
     if (tipoId !== null && tipoId !== undefined && tipoId !== "") {
-      const found = tipoMap[String(tipoId)];
-      if (found) {
-        const nom = found.nombre || found.descripcion || found.tipo || `Tipo ${tipoId}`;
-        return this.compactTipoLabel(nom);
+      const mapped = tipoMap[String(tipoId)];
+      if (mapped) {
+        return mapped;
       }
       return `Tipo ${tipoId}`;
     }
 
     if (mov.producto_id && prodMap[Number(mov.producto_id)]) {
       const p = prodMap[Number(mov.producto_id)];
-      if (p.tipo_casillero) return this.compactTipoLabel(p.tipo_casillero);
-      if (p.presentacion) return this.compactTipoLabel(p.presentacion);
+      if (p.tipo_casillero_nombre) return String(p.tipo_casillero_nombre).trim();
+      if (p.tipo_casillero) return String(p.tipo_casillero).trim();
+      if (p.presentacion) return String(p.presentacion).trim();
     }
 
     return "General";
@@ -292,22 +362,7 @@ const PedidosModule = {
   getClienteCasillerosDesglose(cliId) {
     if (!cliId) return [];
 
-    const tiposLista =
-      AppState.tiposCasilleros ||
-      AppState.casillerosTipos ||
-      AppState.tipos_casilleros ||
-      AppState.tiposEnvases ||
-      [];
-
-    const tipoMap = {};
-    if (Array.isArray(tiposLista)) {
-      tiposLista.forEach(t => {
-        if (t && t.id !== undefined && t.id !== null) {
-          tipoMap[String(t.id)] = t;
-        }
-      });
-    }
-
+    const tipoMap = this.buildTipoCasilleroMap();
     const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
 
     const movs = (AppState.movimientosCasilleros || []).filter(
@@ -354,7 +409,7 @@ const PedidosModule = {
     }
 
     const itemsHtml = desglose
-      .map(d => `<div style="font-size:0.72rem; line-height:1.25; color:#475569;">${escapeHtml(d.tipo)}: <strong>${d.cantidad}</strong></div>`)
+      .map(d => `<div style="font-size:0.72rem; line-height:1.25; color:#475569; max-width:210px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(d.tipo)}">${escapeHtml(d.tipo)}: <strong>${d.cantidad}</strong></div>`)
       .join("");
 
     return `
@@ -1736,7 +1791,7 @@ const PedidosModule = {
             <thead>
               <tr>
                 <th>PEDIDO</th>
-                <th>CLIENTE / VENDEDOR</th>
+                <th>CLIENTE / VENDEDOR / HORA</th>
                 <th>FECHA</th>
                 <th>TOTAL ($ / BS.)</th>
                 <th>ESTADO</th>
@@ -1787,8 +1842,8 @@ const PedidosModule = {
     const isDefaultToday = !this.hasActiveHistorialSearch();
 
     const ordenados = [...pedidosList].sort((a, b) => {
-      const da = new Date(a.fecha_pedido || a.fecha_emision || a.creado_en || 0).getTime();
-      const db = new Date(b.fecha_pedido || b.fecha_emision || b.creado_en || 0).getTime();
+      const da = new Date(a.creado_en || a.created_at || a.fecha_pedido || a.fecha_emision || 0).getTime();
+      const db = new Date(b.creado_en || b.created_at || b.fecha_pedido || b.fecha_emision || 0).getTime();
       return db - da || Number(b.id || 0) - Number(a.id || 0);
     });
 
@@ -1820,6 +1875,10 @@ const PedidosModule = {
       const strikeStyle = esAnulado ? "text-decoration:line-through; color:#94a3b8;" : "";
       const totalUsd = Number(p.total_usd || 0);
       const vendedorNombre = this.getPedidoVendedorNombre(p);
+      const horaStr = this.formatPedidoHora(p);
+      const metaSubline = horaStr
+        ? `Vendedor: <strong>${escapeHtml(vendedorNombre)}</strong> · Hora: <strong>${escapeHtml(horaStr)}</strong>`
+        : `Vendedor: <strong>${escapeHtml(vendedorNombre)}</strong>`;
 
       return `
         <tr style="${rowStyle}">
@@ -1827,7 +1886,7 @@ const PedidosModule = {
           <td style="${strikeStyle}">
             <div>${escapeHtml(cliMap[Number(p.cliente_id)] || p.cliente_nombre || "-")}</div>
             <div style="font-size:0.72rem; color:${esAnulado ? "#94a3b8" : "#64748b"}; margin-top:1px;">
-              Vendedor: <strong>${escapeHtml(vendedorNombre)}</strong>
+              ${metaSubline}
             </div>
           </td>
           <td style="${strikeStyle}">${fmtFecha(p.fecha_pedido || p.fecha_emision || p.creado_en)}</td>
@@ -1908,6 +1967,7 @@ const PedidosModule = {
     const vencimientoTexto = this.calcularFechaVencimiento(p, diasCredito, esContado);
     const numPedido = p.numero_pedido || p.numero_documento || p.id;
     const fechaStr = fmtFecha(p.fecha_pedido || p.fecha_emision || p.creado_en);
+    const horaStr = this.formatPedidoHora(p);
     const vendedorStr = this.getPedidoVendedorNombre(p);
     const obsStr = p.observacion || p.notas || "Sin observaciones";
 
@@ -1990,8 +2050,8 @@ const PedidosModule = {
             </div>
 
             <div>
-              <div style="font-size:0.68rem; font-weight:700; color:#64748b; text-transform:uppercase;">Fecha y Condición</div>
-              <div style="font-size:0.84rem; font-weight:700; color:#0f172a; margin-top:2px;">${escapeHtml(fechaStr)}</div>
+              <div style="font-size:0.68rem; font-weight:700; color:#64748b; text-transform:uppercase;">Fecha, Hora y Condición</div>
+              <div style="font-size:0.84rem; font-weight:700; color:#0f172a; margin-top:2px;">${escapeHtml(fechaStr)}${horaStr ? ` · ${escapeHtml(horaStr)}` : ""}</div>
               <div style="font-size:0.74rem; color:#475569;">${escapeHtml(condicionLabel)} (${diasCredito} días)</div>
               <div style="font-size:0.74rem; font-weight:700; color:#0369a1; margin-top:2px;">${escapeHtml(vencimientoTexto)}</div>
             </div>
