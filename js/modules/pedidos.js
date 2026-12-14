@@ -185,7 +185,6 @@ const PedidosModule = {
       }
 
       const vencIdx = this.parseISODateToUtcDayIndex(vencISO);
-      // diffDias > 0 => días vencidos; diffDias < 0 => días restantes de crédito; diffDias === 0 => vence hoy
       const diffDias = (hoyIdx !== null && vencIdx !== null) ? (hoyIdx - vencIdx) : 0;
       const docRef = f.numero_factura || f.numero_documento || f.numero || f.id || "";
 
@@ -241,22 +240,120 @@ const PedidosModule = {
     };
   },
 
-  getClienteCasillerosPendientes(cliId) {
-    if (!cliId) return 0;
+  resolveTipoCasilleroNombre(mov, prodMap, tipoMap) {
+    const directName =
+      mov.tipo_casillero_nombre ||
+      mov.nombre_tipo_casillero ||
+      mov.casillero_tipo ||
+      mov.tipo_casillero ||
+      mov.tipo_envase ||
+      mov.envase_nombre ||
+      mov.nombre_casillero ||
+      "";
+
+    if (directName && typeof directName === "string" && directName.trim()) {
+      return directName.trim();
+    }
+
+    const tipoId =
+      mov.tipo_casillero_id ??
+      mov.casillero_tipo_id ??
+      mov.tipo_envase_id ??
+      (mov.producto_id && prodMap[Number(mov.producto_id)]
+        ? (prodMap[Number(mov.producto_id)].tipo_casillero_id ?? prodMap[Number(mov.producto_id)].casillero_tipo_id)
+        : null);
+
+    if (tipoId !== null && tipoId !== undefined && tipoId !== "") {
+      const found = tipoMap[String(tipoId)];
+      if (found) {
+        return found.nombre || found.descripcion || found.tipo || `Tipo #${tipoId}`;
+      }
+      return `Casillero #${tipoId}`;
+    }
+
+    if (mov.producto_id && prodMap[Number(mov.producto_id)]) {
+      const p = prodMap[Number(mov.producto_id)];
+      if (p.tipo_casillero) return String(p.tipo_casillero).trim();
+      if (p.presentacion) return `Casillero (${String(p.presentacion).trim()})`;
+    }
+
+    return "General";
+  },
+
+  getClienteCasillerosDesglose(cliId) {
+    if (!cliId) return [];
+
+    const tiposLista =
+      AppState.tiposCasilleros ||
+      AppState.casillerosTipos ||
+      AppState.tipos_casilleros ||
+      AppState.tiposEnvases ||
+      [];
+
+    const tipoMap = {};
+    if (Array.isArray(tiposLista)) {
+      tiposLista.forEach(t => {
+        if (t && t.id !== undefined && t.id !== null) {
+          tipoMap[String(t.id)] = t;
+        }
+      });
+    }
+
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
+
     const movs = (AppState.movimientosCasilleros || []).filter(
       m => String(m.entidad || "").toUpperCase() === "CLIENTE" && Number(m.cliente_id) === Number(cliId)
     );
-    return movs.reduce((acc, m) => {
+
+    const porTipo = new Map();
+
+    movs.forEach(m => {
       const op = String(m.tipo_movimiento || "").toUpperCase();
       const cant = Number(m.cantidad || 0);
+      if (!Number.isFinite(cant) || cant === 0) return;
+
+      let delta = 0;
       if (op.includes("PRESTAMO") || op.includes("CARGO") || op.includes("ENTREGA")) {
-        return acc + cant;
+        delta = cant;
+      } else if (op.includes("DEVOLUCION") || op.includes("PAGO") || op.includes("RETORNO")) {
+        delta = -cant;
+      } else {
+        return;
       }
-      if (op.includes("DEVOLUCION") || op.includes("PAGO") || op.includes("RETORNO")) {
-        return acc - cant;
-      }
-      return acc;
-    }, 0);
+
+      const nombreTipo = this.resolveTipoCasilleroNombre(m, prodMap, tipoMap);
+      const key = nombreTipo.toLowerCase();
+      const actual = porTipo.get(key) || { tipo: nombreTipo, cantidad: 0 };
+      actual.cantidad = Number((actual.cantidad + delta).toFixed(4));
+      porTipo.set(key, actual);
+    });
+
+    return Array.from(porTipo.values())
+      .filter(item => item.cantidad > 0)
+      .sort((a, b) => b.cantidad - a.cantidad || a.tipo.localeCompare(b.tipo));
+  },
+
+  getClienteCasillerosPendientes(cliId) {
+    const desglose = this.getClienteCasillerosDesglose(cliId);
+    return desglose.reduce((acc, item) => acc + Number(item.cantidad || 0), 0);
+  },
+
+  renderCasillerosEnCalleHtml(cliId) {
+    const desglose = this.getClienteCasillerosDesglose(cliId);
+    if (!desglose.length) {
+      return `<div style="font-size:0.78rem; color:#475569; margin-top:2px;">Casilleros en calle: <strong>0</strong></div>`;
+    }
+
+    const itemsHtml = desglose
+      .map(d => `<div style="font-size:0.76rem; color:#334155; margin-top:1px;">${escapeHtml(d.tipo)}: <strong>${d.cantidad}</strong></div>`)
+      .join("");
+
+    return `
+      <div style="margin-top:2px;">
+        <div style="font-size:0.76rem; font-weight:700; color:#475569;">Casilleros en calle:</div>
+        ${itemsHtml}
+      </div>
+    `;
   },
 
   formatPriceBadge(usdVal) {
@@ -432,7 +529,7 @@ const PedidosModule = {
     const diasCredito = this.getClienteDiasCredito(cli);
     const creditoTexto = diasCredito === 1 ? "1 día de crédito" : `${diasCredito} días de crédito`;
     const deudaUsd = this.getClienteDeudaUsd(cli.id);
-    const casCalle = Math.max(0, this.getClienteCasillerosPendientes(cli.id));
+    const casillerosHtml = this.renderCasillerosEnCalleHtml(cli.id);
     const estadoFact = this.getClienteEstadoFacturas(cli.id, cli);
 
     const estadoFactStyle =
@@ -467,7 +564,7 @@ const PedidosModule = {
         </div>
         <div style="text-align:right;">
           <div style="font-size:0.95rem; font-weight:700; color:#be123c;">Deuda: ${fmtUSD(deudaUsd)}</div>
-          <div style="font-size:0.78rem; color:#475569; margin-top:2px;">Casilleros en calle: <strong>${casCalle}</strong></div>
+          ${casillerosHtml}
         </div>
       </div>
     `;
