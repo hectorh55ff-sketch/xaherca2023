@@ -1448,6 +1448,3 @@ const ProductosModule = {
     document.getElementById("prov-dias").value = p.dias_credito || 0;
   }
 };
-```[cite: 14, 15]
-
-*Verificación:* Guarda ambos archivos, recarga con `Ctrl + F5` y ve a **Control de Casilleros**: los casilleros llenos del stock inicial de tus productos retornables ya se sumarán al total en almacén[cite: 15].
