@@ -7,6 +7,40 @@ const PedidosModule = {
   selectedCategoryId: "",
   recentProdIds: [],
 
+  getLocalDateISO(input = new Date()) {
+    if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
+      return input.trim();
+    }
+    const d = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(d.getTime())) return "";
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  },
+
+  getPedidoFechaISO(p) {
+    const rawDate = p && (p.fecha_pedido || p.fecha_emision);
+    if (typeof rawDate === "string" && /^\d{4}-\d{2}-\d{2}/.test(rawDate.trim())) {
+      return rawDate.trim().slice(0, 10);
+    }
+    const rawTs = rawDate || (p && p.creado_en);
+    if (!rawTs) return "";
+    return this.getLocalDateISO(rawTs);
+  },
+
+  getClienteDiasCredito(cli) {
+    if (!cli) return 0;
+    const raw =
+      cli.dias_credito ??
+      cli.diasCredito ??
+      cli.credit_days ??
+      cli.plazo_credito ??
+      0;
+    const num = parseInt(raw, 10);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  },
+
   getClienteNivelPrecio(cli) {
     if (!cli) return "normal";
     const raw = String(
@@ -93,7 +127,7 @@ const PedidosModule = {
     if (!cli) {
       return `
         <div id="ped-cli-card" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; margin-bottom:14px; color:#64748b; font-size:0.84rem;">
-          Selecciona un <strong>Cliente</strong> para consultar su RIF, lista de precios, deuda y casilleros en calle.
+          Selecciona un <strong>Cliente</strong> para consultar su RIF, lista de precios, días de crédito, deuda y casilleros en calle.
         </div>
       `;
     }
@@ -103,6 +137,8 @@ const PedidosModule = {
       nivel === "distribuidor" ? "Distribuidor" :
       nivel === "mayorista" ? "Mayorista" : "Normal";
 
+    const diasCredito = this.getClienteDiasCredito(cli);
+    const creditoTexto = diasCredito === 1 ? "1 día de crédito" : `${diasCredito} días de crédito`;
     const deudaUsd = this.getClienteDeudaUsd(cli.id);
     const casCalle = Math.max(0, this.getClienteCasillerosPendientes(cli.id));
 
@@ -111,11 +147,14 @@ const PedidosModule = {
         <div>
           <div style="font-size:0.98rem; font-weight:700; color:#0f172a;">${escapeHtml(cli.razon_social || cli.nombre || "Cliente")}</div>
           <div style="font-size:0.78rem; color:#475569; margin-top:2px;">
-            RIF: <strong>${escapeHtml(cli.rif || "00000")}</strong> · Lista: <strong>${nivelLabel}</strong>
+            RIF: <strong>${escapeHtml(cli.rif || "00000")}</strong> · Lista: <strong>${nivelLabel}</strong> · Crédito: <strong>${creditoTexto}</strong>
           </div>
-          <div style="margin-top:8px;">
+          <div style="margin-top:8px; display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
             <span style="display:inline-block; background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 9px; border-radius:999px; font-size:0.73rem; font-weight:600;">
               Condición seleccionada: ${escapeHtml(condicion)}
+            </span>
+            <span style="display:inline-block; background:#e0f2fe; color:#0369a1; border:1px solid #bae6fd; padding:2px 9px; border-radius:999px; font-size:0.73rem; font-weight:600;">
+              Plazo: ${creditoTexto}
             </span>
           </div>
         </div>
@@ -473,6 +512,7 @@ const PedidosModule = {
   render(container) {
     const clientes = AppState.clientes || [];
     const tasa = Number(AppState.tasaActual || 1);
+    const hoyISO = this.getLocalDateISO();
 
     container.innerHTML = `
       <div style="display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
@@ -542,7 +582,7 @@ const PedidosModule = {
               </div>
               <div class="form-group" style="margin-bottom:0;">
                 <label style="font-size:0.75rem;">Fecha</label>
-                <input type="date" id="ped-fecha" value="${new Date().toISOString().slice(0, 10)}" required />
+                <input type="date" id="ped-fecha" value="${hoyISO}" required />
               </div>
             </div>
 
@@ -805,7 +845,7 @@ const PedidosModule = {
     if (saveBtn) saveBtn.textContent = "Enviar Pedido a Facturación";
 
     const fechaInp = document.getElementById("ped-fecha");
-    if (fechaInp) fechaInp.value = new Date().toISOString().slice(0, 10);
+    if (fechaInp) fechaInp.value = this.getLocalDateISO();
 
     this.refreshCatalogUI();
     this.refreshOrderPanelUI();
@@ -846,7 +886,7 @@ const PedidosModule = {
 
     const fechaInp = document.getElementById("ped-fecha");
     if (fechaInp) {
-      fechaInp.value = String(pedido.fecha_pedido || pedido.fecha_emision || pedido.creado_en || "").slice(0, 10);
+      fechaInp.value = this.getPedidoFechaISO(pedido) || this.getLocalDateISO();
     }
 
     const obsInp = document.getElementById("ped-obs");
@@ -939,7 +979,7 @@ const PedidosModule = {
       const notNullCol = this.extractNotNullColumn(error.message);
       if (notNullCol && payload[notNullCol] == null) {
         if (notNullCol.includes("fecha")) {
-          payload[notNullCol] = new Date().toISOString().slice(0, 10);
+          payload[notNullCol] = this.getLocalDateISO();
         } else if (notNullCol.includes("condicion")) {
           payload[notNullCol] = "CREDITO";
         } else if (notNullCol.includes("total") || notNullCol.includes("tasa") || notNullCol.includes("saldo") || notNullCol.includes("id")) {
@@ -1033,7 +1073,7 @@ const PedidosModule = {
     const cliId = parseInt(document.getElementById("ped-cli")?.value || "0", 10);
     const condicionUI = document.getElementById("ped-condicion")?.value || "Crédito";
     const condicionDB = this.normalizeCondicionForDB(condicionUI);
-    const fechaPedido = document.getElementById("ped-fecha")?.value || new Date().toISOString().slice(0, 10);
+    const fechaPedido = document.getElementById("ped-fecha")?.value || this.getLocalDateISO();
     const obs = (document.getElementById("ped-obs")?.value || "").trim();
     const numManual = (document.getElementById("ped-num")?.value || "").trim().slice(0, 20);
     const tasa = Number(AppState.tasaActual || 1);
@@ -1108,15 +1148,38 @@ const PedidosModule = {
     if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
   },
 
+  hasActiveHistorialSearch() {
+    const cliId = document.getElementById("flt-ped-cli")?.value || "";
+    const estado = document.getElementById("flt-ped-est")?.value || "";
+    const numQ = (document.getElementById("flt-ped-num")?.value || "").trim();
+    const desde = document.getElementById("flt-ped-desde")?.value || "";
+    const hasta = document.getElementById("flt-ped-hasta")?.value || "";
+    return Boolean(cliId || estado || numQ || desde || hasta);
+  },
+
+  updateHistorialCaption() {
+    const capEl = document.getElementById("flt-ped-caption");
+    if (!capEl) return;
+    if (this.hasActiveHistorialSearch()) {
+      capEl.textContent = "Resultados de búsqueda avanzada";
+    } else {
+      capEl.textContent = `Pedidos de hoy (${fmtFecha(this.getLocalDateISO())})`;
+    }
+  },
+
   renderHistorialPedidosCard() {
     const clientes = AppState.clientes || [];
-    const pedidos = AppState.pedidos || [];
+    const pedidosHoy = this.getFilteredPedidos();
+    const hoyISO = this.getLocalDateISO();
 
     return `
       <div class="card">
-        <div class="card-header">
+        <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
           <h3>Historial de Pedidos</h3>
-          <span class="muted" style="font-size:0.82rem;">Mostrando últimos 15 pedidos</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span id="flt-ped-caption" class="muted" style="font-size:0.82rem;">Pedidos de hoy (${fmtFecha(hoyISO)})</span>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-flt-ped-hoy">Solo hoy</button>
+          </div>
         </div>
 
         <div class="grid-4" style="margin-bottom:14px;">
@@ -1165,7 +1228,7 @@ const PedidosModule = {
               </tr>
             </thead>
             <tbody id="tbody-historial-pedidos">
-              ${this.renderHistorialPedidosRows(pedidos)}
+              ${this.renderHistorialPedidosRows(pedidosHoy)}
             </tbody>
           </table>
         </div>
@@ -1179,11 +1242,17 @@ const PedidosModule = {
     const numQ = (document.getElementById("flt-ped-num")?.value || "").trim().toLowerCase();
     const desde = document.getElementById("flt-ped-desde")?.value || "";
     const hasta = document.getElementById("flt-ped-hasta")?.value || "";
+    const hasSearch = Boolean(cliId || estado || numQ || desde || hasta);
+    const hoyISO = this.getLocalDateISO();
 
     return (AppState.pedidos || []).filter(p => {
-      const fDate = String(p.fecha_pedido || p.fecha_emision || p.creado_en || "").slice(0, 10);
+      const fDate = this.getPedidoFechaISO(p);
       const estActual = String(p.estado || "PENDIENTE").toUpperCase();
       const numPed = String(p.numero_pedido || p.numero_documento || p.id || "").toLowerCase();
+
+      if (!hasSearch) {
+        return fDate === hoyISO;
+      }
 
       if (cliId && String(p.cliente_id) !== String(cliId)) return false;
       if (estado && estActual !== estado) return false;
@@ -1199,20 +1268,24 @@ const PedidosModule = {
     const cliMap = Object.fromEntries(
       (AppState.clientes || []).map(c => [Number(c.id), c.razon_social || c.nombre || "Cliente"])
     );
+    const isDefaultToday = !this.hasActiveHistorialSearch();
 
-    const ultimos = [...pedidosList]
-      .sort((a, b) => {
-        const da = new Date(a.fecha_pedido || a.fecha_emision || a.creado_en || 0).getTime();
-        const db = new Date(b.fecha_pedido || b.fecha_emision || b.creado_en || 0).getTime();
-        return db - da || Number(b.id || 0) - Number(a.id || 0);
-      })
-      .slice(0, 15);
+    const ordenados = [...pedidosList].sort((a, b) => {
+      const da = new Date(a.fecha_pedido || a.fecha_emision || a.creado_en || 0).getTime();
+      const db = new Date(b.fecha_pedido || b.fecha_emision || b.creado_en || 0).getTime();
+      return db - da || Number(b.id || 0) - Number(a.id || 0);
+    });
 
-    if (!ultimos.length) {
-      return `<tr><td colspan="6" class="text-center muted">No hay pedidos para este filtro.</td></tr>`;
+    const rowsToShow = isDefaultToday ? ordenados : ordenados.slice(0, 50);
+
+    if (!rowsToShow.length) {
+      const msg = isDefaultToday
+        ? "No hay pedidos registrados hoy. Usa los filtros para buscar en otras fechas."
+        : "No hay pedidos para este filtro.";
+      return `<tr><td colspan="6" class="text-center muted">${msg}</td></tr>`;
     }
 
-    return ultimos.map(p => {
+    return rowsToShow.map(p => {
       const estado = String(p.estado || "PENDIENTE").toUpperCase();
       const badgeClass =
         estado === "ANULADO" ? "badge-danger" :
@@ -1242,6 +1315,7 @@ const PedidosModule = {
 
   bindHistorialPedidosEvents() {
     const refreshRows = () => {
+      this.updateHistorialCaption();
       const tbody = document.getElementById("tbody-historial-pedidos");
       if (!tbody) return;
       tbody.innerHTML = this.renderHistorialPedidosRows(this.getFilteredPedidos());
@@ -1252,6 +1326,20 @@ const PedidosModule = {
       if (!el) return;
       el.addEventListener("input", refreshRows);
       el.addEventListener("change", refreshRows);
+    });
+
+    document.getElementById("btn-flt-ped-hoy")?.addEventListener("click", () => {
+      const cliEl = document.getElementById("flt-ped-cli");
+      const estEl = document.getElementById("flt-ped-est");
+      const numEl = document.getElementById("flt-ped-num");
+      const desdeEl = document.getElementById("flt-ped-desde");
+      const hastaEl = document.getElementById("flt-ped-hasta");
+      if (cliEl) cliEl.value = "";
+      if (estEl) estEl.value = "";
+      if (numEl) numEl.value = "";
+      if (desdeEl) desdeEl.value = "";
+      if (hastaEl) hastaEl.value = "";
+      refreshRows();
     });
   },
 
