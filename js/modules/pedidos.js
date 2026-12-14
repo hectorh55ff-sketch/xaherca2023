@@ -6,6 +6,7 @@ const PedidosModule = {
   displayCurrency: "AMBAS",
   selectedCategoryId: "",
   recentProdIds: [],
+  clienteDropdownOpen: false,
 
   getLocalDateISO(input = new Date()) {
     if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
@@ -120,19 +121,18 @@ const PedidosModule = {
     return fmtUSD(usd);
   },
 
-  formatClienteOptionLabel(c) {
-    const nombre = c.razon_social || c.nombre || "Cliente";
-    const rif = String(c.rif || "").trim();
-    return rif ? `${nombre} — RIF: ${rif}` : nombre;
+  formatClienteDisplayName(c) {
+    return c.razon_social || c.nombre || "Cliente";
   },
 
-  renderClienteOptionsHtml(filtro = "", selectedId = "") {
-    const q = String(filtro || "").trim().toLowerCase();
+  getFilteredClientes(rawQuery = "") {
+    const q = String(rawQuery || "").trim().toLowerCase();
     const qDigits = q.replace(/[^a-z0-9]/g, "");
     const clientes = AppState.clientes || [];
 
-    const filtrados = clientes.filter(c => {
-      if (!q) return true;
+    if (!q) return clientes;
+
+    return clientes.filter(c => {
       const nombre = String(c.razon_social || c.nombre || "").toLowerCase();
       const rif = String(c.rif || "").toLowerCase();
       const rifDigits = rif.replace(/[^a-z0-9]/g, "");
@@ -142,59 +142,128 @@ const PedidosModule = {
         (qDigits && rifDigits.includes(qDigits))
       );
     });
-
-    const lista = filtrados.length ? filtrados : clientes;
-    const optionsHtml = lista
-      .map(c => {
-        const isSel = selectedId && String(c.id) === String(selectedId);
-        return `<option value="${c.id}" ${isSel ? "selected" : ""}>${escapeHtml(this.formatClienteOptionLabel(c))}</option>`;
-      })
-      .join("");
-
-    return `<option value="">-- Seleccionar cliente (${filtrados.length}) --</option>${optionsHtml}`;
   },
 
-  filtrarClientesSelector(rawQuery = "") {
-    const sel = document.getElementById("ped-cli");
-    if (!sel) return;
+  renderClienteDropdownListHtml(rawQuery = "") {
+    const matches = this.getFilteredClientes(rawQuery);
+    const selectedId = document.getElementById("ped-cli")?.value || "";
 
-    const currentVal = sel.value || "";
+    if (!matches.length) {
+      return `
+        <div style="padding:10px 12px; font-size:0.8rem; color:#64748b;">
+          No se encontraron clientes con ese nombre o RIF.
+        </div>
+      `;
+    }
+
+    return matches.slice(0, 40).map(c => {
+      const nombre = this.formatClienteDisplayName(c);
+      const rif = String(c.rif || "").trim();
+      const isSelected = selectedId && String(c.id) === String(selectedId);
+      return `
+        <button
+          type="button"
+          onmousedown="event.preventDefault(); PedidosModule.seleccionarClienteDesdeCombo(${c.id});"
+          style="
+            width:100%;
+            text-align:left;
+            border:none;
+            border-bottom:1px solid #f1f5f9;
+            background:${isSelected ? "#eff6ff" : "#ffffff"};
+            padding:8px 12px;
+            cursor:pointer;
+            display:flex;
+            justify-content:space-between;
+            align-items:center;
+            gap:8px;
+          "
+        >
+          <span style="font-size:0.82rem; font-weight:${isSelected ? "700" : "600"}; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+            ${escapeHtml(nombre)}
+          </span>
+          <span style="font-size:0.74rem; font-weight:600; color:#475569; white-space:nowrap;">
+            ${rif ? `RIF: ${escapeHtml(rif)}` : "Sin RIF"}
+          </span>
+        </button>
+      `;
+    }).join("");
+  },
+
+  toggleClienteDropdown(forceOpen = null) {
+    const listEl = document.getElementById("ped-cli-dropdown");
+    const inpEl = document.getElementById("ped-cli-input");
+    if (!listEl) return;
+
+    this.clienteDropdownOpen = forceOpen !== null ? Boolean(forceOpen) : !this.clienteDropdownOpen;
+    if (this.clienteDropdownOpen) {
+      listEl.innerHTML = this.renderClienteDropdownListHtml(inpEl ? inpEl.value : "");
+      listEl.style.display = "block";
+    } else {
+      listEl.style.display = "none";
+    }
+  },
+
+  onClienteInputTyping(rawQuery = "") {
+    const hiddenSel = document.getElementById("ped-cli");
+    const listEl = document.getElementById("ped-cli-dropdown");
     const q = String(rawQuery || "").trim();
-    sel.innerHTML = this.renderClienteOptionsHtml(q, currentVal);
 
-    if (!q) {
-      if (currentVal) sel.value = currentVal;
-      return;
+    if (!q && hiddenSel) {
+      hiddenSel.value = "";
+      this.recalculateDraftPricesForCliente();
+      this.refreshCatalogUI();
+      this.refreshOrderPanelUI();
+    } else if (hiddenSel && hiddenSel.value) {
+      const actual = (AppState.clientes || []).find(c => Number(c.id) === Number(hiddenSel.value));
+      const labelActual = actual ? this.formatClienteDisplayName(actual) : "";
+      if (q.toLowerCase() !== labelActual.toLowerCase()) {
+        hiddenSel.value = "";
+        this.refreshOrderPanelUI();
+      }
+    }
+
+    if (listEl) {
+      listEl.innerHTML = this.renderClienteDropdownListHtml(q);
+      listEl.style.display = "block";
+      this.clienteDropdownOpen = true;
     }
 
     const qLower = q.toLowerCase();
     const qDigits = qLower.replace(/[^a-z0-9]/g, "");
-    const clientes = AppState.clientes || [];
-
-    const exactRif = clientes.find(c => {
+    const exactRif = (AppState.clientes || []).find(c => {
       const rif = String(c.rif || "").toLowerCase();
       const rifDigits = rif.replace(/[^a-z0-9]/g, "");
-      return rif === qLower || (qDigits.length >= 5 && rifDigits === qDigits);
+      return (rif && rif === qLower) || (qDigits.length >= 6 && rifDigits === qDigits);
     });
 
-    const matches = clientes.filter(c => {
-      const nombre = String(c.razon_social || c.nombre || "").toLowerCase();
-      const rif = String(c.rif || "").toLowerCase();
-      const rifDigits = rif.replace(/[^a-z0-9]/g, "");
-      return (
-        nombre.includes(qLower) ||
-        rif.includes(qLower) ||
-        (qDigits && rifDigits.includes(qDigits))
-      );
-    });
-
-    let targetCli = exactRif || (matches.length === 1 ? matches[0] : null);
-    if (targetCli && String(sel.value) !== String(targetCli.id)) {
-      sel.value = String(targetCli.id);
+    if (exactRif && hiddenSel && String(hiddenSel.value) !== String(exactRif.id)) {
+      hiddenSel.value = String(exactRif.id);
       this.recalculateDraftPricesForCliente();
       this.refreshCatalogUI();
       this.refreshOrderPanelUI();
     }
+  },
+
+  seleccionarClienteDesdeCombo(cliId) {
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
+    const hiddenSel = document.getElementById("ped-cli");
+    const inpEl = document.getElementById("ped-cli-input");
+    const listEl = document.getElementById("ped-cli-dropdown");
+
+    if (!cli || !hiddenSel) return;
+
+    hiddenSel.value = String(cli.id);
+    if (inpEl) {
+      const rif = String(cli.rif || "").trim();
+      inpEl.value = rif ? `${this.formatClienteDisplayName(cli)} (${rif})` : this.formatClienteDisplayName(cli);
+    }
+
+    this.clienteDropdownOpen = false;
+    if (listEl) listEl.style.display = "none";
+
+    this.recalculateDraftPricesForCliente();
+    this.refreshCatalogUI();
+    this.refreshOrderPanelUI();
   },
 
   renderClienteCard(cliId) {
@@ -204,7 +273,7 @@ const PedidosModule = {
     if (!cli) {
       return `
         <div id="ped-cli-card" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; margin-bottom:14px; color:#64748b; font-size:0.84rem;">
-          Selecciona o busca un <strong>Cliente</strong> por nombre o RIF para consultar su lista de precios, días de crédito, deuda y casilleros en calle.
+          Escribe o selecciona un <strong>Cliente</strong> por nombre o RIF para consultar su lista de precios, días de crédito, deuda y casilleros en calle.
         </div>
       `;
     }
@@ -589,6 +658,7 @@ const PedidosModule = {
   render(container) {
     const tasa = Number(AppState.tasaActual || 1);
     const hoyISO = this.getLocalDateISO();
+    this.clienteDropdownOpen = false;
 
     container.innerHTML = `
       <div style="display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
@@ -611,26 +681,42 @@ const PedidosModule = {
         <div style="display:grid; grid-template-columns:minmax(0, 1.55fr) minmax(360px, 1.05fr); gap:16px; align-items:start;" class="ped-main-grid">
           <div class="card" style="margin-bottom:0;">
             <div class="grid-2">
-              <div class="form-group">
-                <label>Cliente (Nombre o RIF)</label>
-                <div style="display:flex; gap:6px; margin-bottom:6px;">
+              <div class="form-group" style="position:relative;">
+                <label>Cliente</label>
+                <input type="hidden" id="ped-cli" value="" />
+                <div style="position:relative; display:flex; align-items:center;">
                   <input
                     type="text"
-                    id="ped-cli-search"
-                    placeholder="Buscar por nombre o RIF..."
+                    id="ped-cli-input"
+                    placeholder="Escribe nombre o RIF del cliente..."
                     autocomplete="off"
-                    style="flex:1; padding:7px 10px; font-size:0.82rem;"
+                    style="width:100%; padding-right:32px;"
                   />
                   <button
                     type="button"
-                    class="btn btn-outline btn-sm"
-                    id="btn-ped-cli-clear"
-                    title="Limpiar filtro de cliente"
-                  >×</button>
+                    id="btn-ped-cli-toggle"
+                    aria-label="Desplegar clientes"
+                    style="position:absolute; right:6px; border:none; background:transparent; color:#64748b; font-size:0.85rem; font-weight:700; cursor:pointer; padding:2px 6px;"
+                  >▾</button>
                 </div>
-                <select id="ped-cli" required>
-                  ${this.renderClienteOptionsHtml("", "")}
-                </select>
+                <div
+                  id="ped-cli-dropdown"
+                  style="
+                    display:none;
+                    position:absolute;
+                    left:0;
+                    right:0;
+                    top:100%;
+                    margin-top:3px;
+                    background:#ffffff;
+                    border:1px solid #cbd5e1;
+                    border-radius:8px;
+                    box-shadow:0 12px 28px rgba(15,23,42,0.16);
+                    max-height:230px;
+                    overflow-y:auto;
+                    z-index:60;
+                  "
+                ></div>
               </div>
 
               <div class="form-group">
@@ -868,21 +954,44 @@ const PedidosModule = {
   },
 
   bindFormularioEvents() {
-    const cliSearch = document.getElementById("ped-cli-search");
-    const cliClear = document.getElementById("btn-ped-cli-clear");
-    const cliSel = document.getElementById("ped-cli");
+    const cliInp = document.getElementById("ped-cli-input");
+    const cliToggle = document.getElementById("btn-ped-cli-toggle");
+    const cliDropdown = document.getElementById("ped-cli-dropdown");
     const condSel = document.getElementById("ped-condicion");
     const searchInp = document.getElementById("ped-search-q");
     const currSel = document.getElementById("ped-currency-mode");
 
-    cliSearch?.addEventListener("input", () => {
-      this.filtrarClientesSelector(cliSearch.value);
+    cliInp?.addEventListener("focus", () => {
+      this.toggleClienteDropdown(true);
     });
 
-    cliClear?.addEventListener("click", () => {
-      if (cliSearch) cliSearch.value = "";
-      if (cliSel) cliSel.innerHTML = this.renderClienteOptionsHtml("", cliSel.value || "");
-      cliSearch?.focus();
+    cliInp?.addEventListener("input", () => {
+      this.onClienteInputTyping(cliInp.value);
+    });
+
+    cliInp?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const matches = this.getFilteredClientes(cliInp.value);
+        if (matches.length === 1) {
+          e.preventDefault();
+          this.seleccionarClienteDesdeCombo(matches[0].id);
+        }
+      } else if (e.key === "Escape") {
+        this.toggleClienteDropdown(false);
+      }
+    });
+
+    cliToggle?.addEventListener("click", () => {
+      this.toggleClienteDropdown();
+      if (this.clienteDropdownOpen) cliInp?.focus();
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!cliDropdown || !cliInp) return;
+      const clickedInside = cliDropdown.contains(e.target) || cliInp.contains(e.target) || (cliToggle && cliToggle.contains(e.target));
+      if (!clickedInside && this.clienteDropdownOpen) {
+        this.toggleClienteDropdown(false);
+      }
     });
 
     currSel?.addEventListener("change", () => {
@@ -899,12 +1008,6 @@ const PedidosModule = {
         btn.style.color = this.showPhotos ? "#ffffff" : "#334155";
       }
       this.refreshCatalogUI();
-    });
-
-    cliSel?.addEventListener("change", () => {
-      this.recalculateDraftPricesForCliente();
-      this.refreshCatalogUI();
-      this.refreshOrderPanelUI();
     });
 
     condSel?.addEventListener("change", () => {
@@ -938,15 +1041,19 @@ const PedidosModule = {
     this.selectedProdId = null;
     this.itemsDraft = [];
     this.selectedCategoryId = "";
+    this.clienteDropdownOpen = false;
 
     const form = document.getElementById("form-pedido");
     if (form) form.reset();
 
-    const cliSearch = document.getElementById("ped-cli-search");
-    if (cliSearch) cliSearch.value = "";
+    const hiddenSel = document.getElementById("ped-cli");
+    if (hiddenSel) hiddenSel.value = "";
 
-    const cliSel = document.getElementById("ped-cli");
-    if (cliSel) cliSel.innerHTML = this.renderClienteOptionsHtml("", "");
+    const cliInp = document.getElementById("ped-cli-input");
+    if (cliInp) cliInp.value = "";
+
+    const cliDropdown = document.getElementById("ped-cli-dropdown");
+    if (cliDropdown) cliDropdown.style.display = "none";
 
     const titleEl = document.getElementById("ped-form-title");
     if (titleEl) titleEl.textContent = "Resumen de Pedido";
@@ -984,13 +1091,18 @@ const PedidosModule = {
     const saveBtn = document.getElementById("btn-save-pedido");
     if (saveBtn) saveBtn.textContent = "Actualizar Pedido";
 
-    const cliSearch = document.getElementById("ped-cli-search");
-    if (cliSearch) cliSearch.value = "";
+    const hiddenSel = document.getElementById("ped-cli");
+    if (hiddenSel) hiddenSel.value = pedido.cliente_id || "";
 
-    const cliSel = document.getElementById("ped-cli");
-    if (cliSel) {
-      cliSel.innerHTML = this.renderClienteOptionsHtml("", pedido.cliente_id || "");
-      cliSel.value = pedido.cliente_id || "";
+    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(pedido.cliente_id));
+    const cliInp = document.getElementById("ped-cli-input");
+    if (cliInp) {
+      if (cli) {
+        const rif = String(cli.rif || "").trim();
+        cliInp.value = rif ? `${this.formatClienteDisplayName(cli)} (${rif})` : this.formatClienteDisplayName(cli);
+      } else {
+        cliInp.value = pedido.cliente_nombre || "";
+      }
     }
 
     const condSel = document.getElementById("ped-condicion");
