@@ -59,10 +59,23 @@ const ProductosModule = {
   },
 
   getCasilleroBalance(tipoId) {
-    const tipo = AppState.tiposCasillero.find(t => t.id === tipoId);
+    const tipo = AppState.tiposCasillero.find(t => Number(t.id) === Number(tipoId));
     const vaciosAlmacen = Number((tipo && tipo.stock_almacen_vacios) || 0);
 
-    const movs = AppState.movimientosCasilleros.filter(m => m.tipo_casillero_id === tipoId);
+    const llenosAlmacen = (AppState.productos || [])
+      .filter(p =>
+        Boolean(p.lleva_casillero) &&
+        Number(p.tipo_casillero_id) === Number(tipoId) &&
+        Number(p.stock_unidades || 0) > 0
+      )
+      .reduce((acc, p) => {
+        const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+        return acc + Math.floor(Number(p.stock_unidades || 0) / upe);
+      }, 0);
+
+    const totalAlmacen = vaciosAlmacen + llenosAlmacen;
+
+    const movs = AppState.movimientosCasilleros.filter(m => Number(m.tipo_casillero_id) === Number(tipoId));
     const enClientes = movs
       .filter(m => m.entidad === "CLIENTE")
       .reduce((acc, m) => acc + Number(m.cantidad || 0), 0);
@@ -71,10 +84,10 @@ const ProductosModule = {
       .filter(m => m.entidad === "PROVEEDOR")
       .reduce((acc, m) => acc + Number(m.cantidad || 0), 0);
 
-    // Disponible = vacíos en almacén + en clientes - debidos al proveedor
-    const disponible = vaciosAlmacen + enClientes - debidosProveedor;
+    // Disponible = (vacíos + llenos en almacén) + en clientes - debidos al proveedor
+    const disponible = totalAlmacen + enClientes - debidosProveedor;
 
-    return { vaciosAlmacen, enClientes, debidosProveedor, disponible };
+    return { vaciosAlmacen, llenosAlmacen, totalAlmacen, enClientes, debidosProveedor, disponible };
   },
 
   getCategoryPalette(catId) {
@@ -974,6 +987,8 @@ const ProductosModule = {
 
   renderCasilleros(target) {
     let totalVaciosAlm = 0;
+    let totalLlenosAlm = 0;
+    let totalEnAlmacen = 0;
     let totalEnClientes = 0;
     let totalDebidosProv = 0;
     let totalDisponible = 0;
@@ -981,6 +996,8 @@ const ProductosModule = {
     const balances = AppState.tiposCasillero.map(t => {
       const b = this.getCasilleroBalance(t.id);
       totalVaciosAlm += b.vaciosAlmacen;
+      totalLlenosAlm += b.llenosAlmacen;
+      totalEnAlmacen += b.totalAlmacen;
       totalEnClientes += b.enClientes;
       totalDebidosProv += b.debidosProveedor;
       totalDisponible += b.disponible;
@@ -994,9 +1011,9 @@ const ProductosModule = {
     target.innerHTML = `
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-label">Vacíos en Almacén</div>
-          <div class="kpi-value">${totalVaciosAlm}</div>
-          <div class="kpi-sub">Físicos en planta</div>
+          <div class="kpi-label">En Almacén (Llenos + Vacíos)</div>
+          <div class="kpi-value">${totalEnAlmacen}</div>
+          <div class="kpi-sub">Llenos: ${totalLlenosAlm} • Vacíos: ${totalVaciosAlm}</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Vacíos en Clientes</div>
@@ -1011,7 +1028,7 @@ const ProductosModule = {
         <div class="kpi-card">
           <div class="kpi-label">Total Casilleros Disponibles</div>
           <div class="kpi-value" style="color:var(--success);">${totalDisponible}</div>
-          <div class="kpi-sub">Alm + Clientes - Proveedores</div>
+          <div class="kpi-sub">Almacén + Clientes - Proveedores</div>
         </div>
       </div>
 
@@ -1088,7 +1105,9 @@ const ProductosModule = {
               <tr>
                 <th>Tipo de Casillero</th>
                 <th>Costo Bs.</th>
-                <th>Vacíos Almacén</th>
+                <th>Llenos Alm.</th>
+                <th>Vacíos Alm.</th>
+                <th>Total Almacén</th>
                 <th>En Clientes</th>
                 <th>Debidos a Prov.</th>
                 <th>Total Disponible</th>
@@ -1100,7 +1119,9 @@ const ProductosModule = {
                 <tr>
                   <td><strong>${escapeHtml(b.tipo.nombre)}</strong> (${b.tipo.capacidad_unidades} und)</td>
                   <td>${fmtBs(b.tipo.costo_actual_bs)}</td>
+                  <td>${b.llenosAlmacen}</td>
                   <td>${b.vaciosAlmacen}</td>
+                  <td><strong>${b.totalAlmacen}</strong></td>
                   <td>${b.enClientes}</td>
                   <td>${b.debidosProveedor}</td>
                   <td><strong>${b.disponible}</strong></td>
@@ -1427,3 +1448,6 @@ const ProductosModule = {
     document.getElementById("prov-dias").value = p.dias_credito || 0;
   }
 };
+```[cite: 14, 15]
+
+*Verificación:* Guarda ambos archivos, recarga con `Ctrl + F5` y ve a **Control de Casilleros**: los casilleros llenos del stock inicial de tus productos retornables ya se sumarán al total en almacén[cite: 15].
