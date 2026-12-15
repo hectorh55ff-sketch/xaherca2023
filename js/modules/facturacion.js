@@ -3,6 +3,52 @@ const FacturacionModule = {
   items: [],
   prodDropdownOpen: false,
 
+  getLocalDateISO(input = new Date()) {
+    if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
+      return input.trim();
+    }
+    const d = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(d.getTime())) return "";
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  },
+
+  parseLocalDate(isoStr) {
+    const clean = String(isoStr || "").trim().slice(0, 10);
+    const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return null;
+    const y = parseInt(match[1], 10);
+    const m = parseInt(match[2], 10) - 1;
+    const d = parseInt(match[3], 10);
+    const dt = new Date(y, m, d, 12, 0, 0);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  },
+
+  calcularFechaVencimientoFactura(fechaEmisionStr, condicionPago, cliente = null, pedido = null) {
+    const baseISO = this.getLocalDateISO(fechaEmisionStr) || this.getLocalDateISO();
+    const baseDate = this.parseLocalDate(baseISO);
+    if (!baseDate) return baseISO;
+
+    const cond = String(condicionPago || "CONTADO").trim().toUpperCase();
+    if (cond !== "CREDITO") {
+      return baseISO;
+    }
+
+    const rawDias =
+      cliente?.dias_credito ??
+      cliente?.diasCredito ??
+      pedido?.dias_credito ??
+      pedido?.diasCredito ??
+      15;
+    const dias = Math.max(0, parseInt(rawDias, 10) || 0);
+
+    const vencDate = new Date(baseDate.getTime());
+    vencDate.setDate(vencDate.getDate() + dias);
+    return this.getLocalDateISO(vencDate);
+  },
+
   puedeEditarPrecioFactura() {
     const user = AppState.user || {};
     const rol = String(user.rol || user.role || user.perfil || user.tipo || "").trim().toUpperCase();
@@ -603,6 +649,7 @@ const FacturacionModule = {
 
   render(container) {
     const tasaActual = Number(AppState.tasaActual || 1);
+    const hoyLocal = this.getLocalDateISO();
     const pendientes = this.getPedidosPendientes();
     const facturasActivas = (AppState.facturas || []).filter(f => String(f.estado || "").trim().toUpperCase() !== "ANULADA");
     const totalFacturadoUsd = facturasActivas.reduce((acc, f) => acc + Number(f.total_usd || 0), 0);
@@ -738,12 +785,12 @@ const FacturacionModule = {
           <div class="grid-3">
             <div class="form-group">
               <label for="fac-fecha">Fecha de Emisión</label>
-              <input type="date" id="fac-fecha" value="${new Date().toISOString().slice(0, 10)}" required />
+              <input type="date" id="fac-fecha" value="${hoyLocal}" required />
             </div>
 
             <div class="form-group">
               <label for="fac-vence">Fecha de Vencimiento</label>
-              <input type="date" id="fac-vence" value="${new Date().toISOString().slice(0, 10)}" required />
+              <input type="date" id="fac-vence" value="${hoyLocal}" required />
             </div>
 
             <div class="form-group">
@@ -1043,8 +1090,18 @@ const FacturacionModule = {
 
   cargarDesdePedido(pedidoId) {
     this.selectedPedidoId = pedidoId ? parseInt(pedidoId, 10) : null;
+    const inpFecha = document.getElementById("fac-fecha");
+    const inpVence = document.getElementById("fac-vence");
+    const hoyLocal = this.getLocalDateISO();
+
     if (!this.selectedPedidoId) {
       this.items = [];
+      if (inpFecha && !inpFecha.value) inpFecha.value = hoyLocal;
+      if (inpVence && inpFecha) {
+        const condActual = document.getElementById("fac-condicion")?.value || "CONTADO";
+        const cliActual = (AppState.clientes || []).find(c => Number(c.id) === Number(document.getElementById("fac-cliente")?.value));
+        inpVence.value = this.calcularFechaVencimientoFactura(inpFecha.value, condActual, cliActual, null);
+      }
       this.refreshTotalsAndTable();
       return;
     }
@@ -1057,7 +1114,16 @@ const FacturacionModule = {
     if (cliSelect && ped.cliente_id) cliSelect.value = String(ped.cliente_id);
 
     const condSelect = document.getElementById("fac-condicion");
-    if (condSelect && ped.condicion_pago) condSelect.value = String(ped.condicion_pago).toUpperCase();
+    const condValor = ped.condicion_pago
+      ? String(ped.condicion_pago).trim().toUpperCase()
+      : ((Number(cli?.dias_credito || 0) > 0) ? "CREDITO" : "CONTADO");
+    if (condSelect) condSelect.value = condValor;
+
+    const fechaEmisionCalc = hoyLocal;
+    if (inpFecha) inpFecha.value = fechaEmisionCalc;
+    if (inpVence) {
+      inpVence.value = this.calcularFechaVencimientoFactura(fechaEmisionCalc, condValor, cli, ped);
+    }
 
     const obsInput = document.getElementById("fac-obs");
     if (obsInput && ped.observaciones) obsInput.value = ped.observaciones;
@@ -1148,14 +1214,15 @@ const FacturacionModule = {
     const prodDropdown = document.getElementById("fac-prod-dropdown");
 
     const syncVencimiento = () => {
-      const cond = selCond?.value;
+      const cond = selCond?.value || "CONTADO";
       const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(selCliente?.value));
-      const fechaEmision = inpFecha?.value || new Date().toISOString().slice(0, 10);
-      const dias = cond === "CREDITO" ? Number(cli?.dias_credito || 15) : 0;
-      const baseDate = new Date(`${fechaEmision}T00:00:00`);
-      if (!Number.isNaN(baseDate.getTime()) && inpVence) {
-        baseDate.setDate(baseDate.getDate() + dias);
-        inpVence.value = baseDate.toISOString().slice(0, 10);
+      const ped = this.selectedPedidoId
+        ? (AppState.pedidos || []).find(p => Number(p.id) === Number(this.selectedPedidoId))
+        : null;
+      const fechaEmision = this.getLocalDateISO(inpFecha?.value) || this.getLocalDateISO();
+      if (inpFecha && !inpFecha.value) inpFecha.value = fechaEmision;
+      if (inpVence) {
+        inpVence.value = this.calcularFechaVencimientoFactura(fechaEmision, cond, cli, ped);
       }
     };
 
@@ -1164,12 +1231,17 @@ const FacturacionModule = {
     });
 
     selCliente?.addEventListener("change", () => {
+      const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(selCliente?.value));
+      if (!this.selectedPedidoId && selCond && cli) {
+        selCond.value = Number(cli.dias_credito || 0) > 0 ? "CREDITO" : "CONTADO";
+      }
       syncVencimiento();
       this.recalcularPreciosSegunCliente();
       this.updateLimiteAlerta();
     });
     selCond?.addEventListener("change", syncVencimiento);
     inpFecha?.addEventListener("change", syncVencimiento);
+    syncVencimiento();
     inpTasa?.addEventListener("input", () => this.refreshTotalsAndTable());
 
     prodInp?.addEventListener("focus", () => {
@@ -1259,13 +1331,14 @@ const FacturacionModule = {
     });
 
     document.getElementById("btn-limpiar-fac")?.addEventListener("click", () => {
+      const hoy = this.getLocalDateISO();
       this.selectedPedidoId = null;
       this.items = [];
       document.getElementById("form-facturacion").reset();
       document.getElementById("fac-numero").value = this.getNextNumeroFactura();
       document.getElementById("fac-tasa").value = Number(AppState.tasaActual || 1);
-      document.getElementById("fac-fecha").value = new Date().toISOString().slice(0, 10);
-      document.getElementById("fac-vence").value = new Date().toISOString().slice(0, 10);
+      document.getElementById("fac-fecha").value = hoy;
+      document.getElementById("fac-vence").value = hoy;
       this.setProductoSeleccionado("");
       this.refreshTotalsAndTable();
     });
@@ -1276,11 +1349,18 @@ const FacturacionModule = {
         return showToast("Sin permiso para procesar facturas", "error");
       }
 
+      const hoyLocal = this.getLocalDateISO();
       const clienteId = parseInt(document.getElementById("fac-cliente").value, 10);
       const numeroFactura = document.getElementById("fac-numero").value.trim();
       const condicionPago = document.getElementById("fac-condicion").value;
-      const fechaEmision = document.getElementById("fac-fecha").value;
-      const fechaVencimiento = document.getElementById("fac-vence").value;
+      const fechaEmision = this.getLocalDateISO(document.getElementById("fac-fecha").value) || hoyLocal;
+      const cliObj = (AppState.clientes || []).find(c => Number(c.id) === clienteId) || {};
+      const pedObj = this.selectedPedidoId
+        ? (AppState.pedidos || []).find(p => Number(p.id) === Number(this.selectedPedidoId))
+        : null;
+      const fechaVencimiento =
+        this.getLocalDateISO(document.getElementById("fac-vence").value) ||
+        this.calcularFechaVencimientoFactura(fechaEmision, condicionPago, cliObj, pedObj);
       const tasaCambio = parseFloat(document.getElementById("fac-tasa").value) || Number(AppState.tasaActual || 1);
       let observaciones = document.getElementById("fac-obs").value.trim();
 
@@ -1300,10 +1380,6 @@ const FacturacionModule = {
 
       const totalBs = totalUsd * tasaCambio;
       const usuarioNombre = (AppState.user && AppState.user.nombre) || "Sistema";
-      const pedObj = this.selectedPedidoId
-        ? (AppState.pedidos || []).find(p => Number(p.id) === Number(this.selectedPedidoId))
-        : null;
-      const cliObj = (AppState.clientes || []).find(c => Number(c.id) === clienteId) || {};
       const vendedorNombre =
         (pedObj && pedObj.vendedor_nombre) ||
         cliObj.vendedor_nombre ||
