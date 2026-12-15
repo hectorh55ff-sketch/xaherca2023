@@ -3,16 +3,50 @@ const ComprasModule = {
   editingCompraId: null,
   prodDropdownOpen: false,
 
+  getLocalDateISO(input = new Date()) {
+    if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
+      return input.trim();
+    }
+    const d = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(d.getTime())) return "";
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  },
+
+  getCompraFechaISO(c) {
+    if (!c) return "";
+    const raw = c.fecha_emision || c.fecha_compra || c.creado_en || c.created_at || "";
+    if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}/.test(raw.trim())) {
+      return raw.trim().slice(0, 10);
+    }
+    return this.getLocalDateISO(raw);
+  },
+
+  formatFechaCorta(input) {
+    const iso = this.getCompraFechaISO({ fecha_emision: input });
+    if (typeof fmtFecha === "function") {
+      return fmtFecha(input || iso);
+    }
+    if (!iso) return "-";
+    const [y, m, d] = iso.split("-");
+    return `${d}/${m}/${y}`;
+  },
+
   getProveedorDiasCredito(provId) {
     const prov = (AppState.proveedores || []).find(p => Number(p.id) === Number(provId));
     return Number((prov && prov.dias_credito) || 0);
   },
 
   calcularFechaVencimiento(fechaEmisionStr, diasCredito) {
-    const base = fechaEmisionStr ? new Date(`${fechaEmisionStr}T12:00:00`) : new Date();
+    const baseISO = fechaEmisionStr || this.getLocalDateISO();
+    const parts = String(baseISO).slice(0, 10).split("-").map(n => parseInt(n, 10));
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+    const base = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
     if (Number.isNaN(base.getTime())) return null;
     base.setDate(base.getDate() + Math.max(0, Number(diasCredito || 0)));
-    return base.toISOString().slice(0, 10);
+    return this.getLocalDateISO(base);
   },
 
   getActiveProductos() {
@@ -336,6 +370,7 @@ const ComprasModule = {
   render(container) {
     const proveedores = AppState.proveedores || [];
     const tasa = Number(AppState.tasaActual || 1);
+    const hoyISO = this.getLocalDateISO();
     this.prodDropdownOpen = false;
 
     container.innerHTML = `
@@ -382,7 +417,7 @@ const ComprasModule = {
 
             <div class="form-group">
               <label>Fecha Emisión</label>
-              <input type="date" id="comp-emision" value="${new Date().toISOString().slice(0, 10)}" required />
+              <input type="date" id="comp-emision" value="${hoyISO}" required />
             </div>
 
             <div class="form-group">
@@ -664,7 +699,7 @@ const ComprasModule = {
     const saveBtn = document.getElementById("btn-save-compra");
     if (saveBtn) saveBtn.textContent = "Guardar Compra";
     const emisionInp = document.getElementById("comp-emision");
-    if (emisionInp) emisionInp.value = new Date().toISOString().slice(0, 10);
+    if (emisionInp) emisionInp.value = this.getLocalDateISO();
     this.setProductoSeleccionado("");
     this.syncVencimientoInput();
     this.refreshDraftUI();
@@ -687,7 +722,7 @@ const ComprasModule = {
 
     const emisionInp = document.getElementById("comp-emision");
     if (emisionInp) {
-      emisionInp.value = String(compra.fecha_emision || compra.creado_en || "").slice(0, 10);
+      emisionInp.value = this.getCompraFechaISO(compra) || this.getLocalDateISO();
     }
 
     const diasInp = document.getElementById("comp-dias");
@@ -738,7 +773,7 @@ const ComprasModule = {
 
     const provId = parseInt(document.getElementById("comp-prov")?.value || "0", 10);
     const numDoc = (document.getElementById("comp-doc")?.value || "").trim();
-    const fechaEmision = document.getElementById("comp-emision")?.value || new Date().toISOString().slice(0, 10);
+    const fechaEmision = document.getElementById("comp-emision")?.value || this.getLocalDateISO();
     const diasCredito = parseInt(document.getElementById("comp-dias")?.value || "0", 10) || 0;
     const fechaVencimiento = document.getElementById("comp-vence")?.value || this.calcularFechaVencimiento(fechaEmision, diasCredito);
     const tasa = Number(AppState.tasaActual || 1);
@@ -841,15 +876,38 @@ const ComprasModule = {
     if (typeof App !== "undefined" && App.reloadAll) await App.reloadAll();
   },
 
+  hasActiveHistorialSearch() {
+    const provId = document.getElementById("flt-comp-prov")?.value || "";
+    const estado = document.getElementById("flt-comp-est")?.value || "";
+    const docQ = (document.getElementById("flt-comp-doc")?.value || "").trim();
+    const desde = document.getElementById("flt-comp-desde")?.value || "";
+    const hasta = document.getElementById("flt-comp-hasta")?.value || "";
+    return Boolean(provId || estado || docQ || desde || hasta);
+  },
+
+  updateHistorialCaption() {
+    const capEl = document.getElementById("flt-comp-caption");
+    if (!capEl) return;
+    if (this.hasActiveHistorialSearch()) {
+      capEl.textContent = "Resultados de búsqueda avanzada";
+    } else {
+      capEl.textContent = `Compras de hoy (${this.formatFechaCorta(this.getLocalDateISO())})`;
+    }
+  },
+
   renderHistorialComprasCard() {
     const proveedores = AppState.proveedores || [];
-    const compras = AppState.compras || [];
+    const comprasHoy = this.getFilteredCompras();
+    const hoyISO = this.getLocalDateISO();
 
     return `
       <div class="card">
-        <div class="card-header">
+        <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
           <h3>Historial de Compras y Cuentas por Pagar</h3>
-          <span class="muted" style="font-size:0.82rem;">Mostrando últimas 10 compras</span>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span id="flt-comp-caption" class="muted" style="font-size:0.82rem;">Compras de hoy (${this.formatFechaCorta(hoyISO)})</span>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-flt-comp-hoy">Solo hoy</button>
+          </div>
         </div>
 
         <div class="grid-4" style="margin-bottom:14px;">
@@ -899,7 +957,7 @@ const ComprasModule = {
               </tr>
             </thead>
             <tbody id="tbody-historial-compras">
-              ${this.renderHistorialComprasRows(compras)}
+              ${this.renderHistorialComprasRows(comprasHoy)}
             </tbody>
           </table>
         </div>
@@ -913,11 +971,17 @@ const ComprasModule = {
     const docQ = (document.getElementById("flt-comp-doc")?.value || "").trim().toLowerCase();
     const desde = document.getElementById("flt-comp-desde")?.value || "";
     const hasta = document.getElementById("flt-comp-hasta")?.value || "";
+    const hasSearch = Boolean(provId || estado || docQ || desde || hasta);
+    const hoyISO = this.getLocalDateISO();
 
     return (AppState.compras || []).filter(c => {
-      const fDate = String(c.fecha_emision || c.creado_en || "").slice(0, 10);
+      const fDate = this.getCompraFechaISO(c);
       const estActual = String(c.estado || "PENDIENTE").toUpperCase();
       const docNum = String(c.numero_documento || c.id || "").toLowerCase();
+
+      if (!hasSearch) {
+        return fDate === hoyISO;
+      }
 
       if (provId && String(c.proveedor_id) !== String(provId)) return false;
       if (estado && estActual !== estado) return false;
@@ -930,20 +994,24 @@ const ComprasModule = {
 
   renderHistorialComprasRows(comprasList) {
     const provMap = Object.fromEntries((AppState.proveedores || []).map(p => [p.id, p.nombre]));
+    const isDefaultToday = !this.hasActiveHistorialSearch();
 
-    const ultimas10 = [...comprasList]
-      .sort((a, b) => {
-        const da = new Date(a.fecha_emision || a.creado_en || 0).getTime();
-        const db = new Date(b.fecha_emision || b.creado_en || 0).getTime();
-        return db - da || Number(b.id || 0) - Number(a.id || 0);
-      })
-      .slice(0, 10);
+    const ordenadas = [...comprasList].sort((a, b) => {
+      const da = new Date(a.creado_en || a.created_at || a.fecha_emision || 0).getTime();
+      const db = new Date(b.creado_en || b.created_at || b.fecha_emision || 0).getTime();
+      return db - da || Number(b.id || 0) - Number(a.id || 0);
+    });
 
-    if (!ultimas10.length) {
-      return `<tr><td colspan="7" class="text-center muted">No hay compras registradas para este filtro.</td></tr>`;
+    const rowsToShow = isDefaultToday ? ordenadas : ordenadas.slice(0, 50);
+
+    if (!rowsToShow.length) {
+      const msg = isDefaultToday
+        ? "No hay compras registradas hoy. Usa los filtros para buscar compras anteriores."
+        : "No hay compras registradas para este filtro.";
+      return `<tr><td colspan="7" class="text-center muted">${msg}</td></tr>`;
     }
 
-    return ultimas10.map(c => {
+    return rowsToShow.map(c => {
       const estado = String(c.estado || "PENDIENTE").toUpperCase();
       const badgeClass =
         estado === "ANULADA" ? "badge-danger" :
@@ -951,7 +1019,7 @@ const ComprasModule = {
 
       const diasText = c.dias_credito ? ` (${c.dias_credito}d)` : "";
       const venceText = c.fecha_vencimiento
-        ? ` → <strong>${fmtFecha(c.fecha_vencimiento)}</strong>${diasText}`
+        ? ` → <strong>${this.formatFechaCorta(c.fecha_vencimiento)}</strong>${diasText}`
         : "";
       const anulada = estado === "ANULADA";
       const saldoCxp = anulada
@@ -962,7 +1030,7 @@ const ComprasModule = {
         <tr>
           <td><strong>${escapeHtml(c.numero_documento || c.id)}</strong></td>
           <td>${escapeHtml(provMap[c.proveedor_id] || c.proveedor_nombre || "-")}</td>
-          <td>${fmtFecha(c.fecha_emision || c.creado_en)}${venceText}</td>
+          <td>${this.formatFechaCorta(c.fecha_emision || c.creado_en)}${venceText}</td>
           <td>${fmtUSD(c.total_usd)}</td>
           <td><strong>${fmtUSD(saldoCxp)}</strong></td>
           <td><span class="badge ${badgeClass}">${escapeHtml(estado)}</span></td>
@@ -978,6 +1046,7 @@ const ComprasModule = {
 
   bindHistorialComprasEvents() {
     const refreshRows = () => {
+      this.updateHistorialCaption();
       const tbody = document.getElementById("tbody-historial-compras");
       if (!tbody) return;
       tbody.innerHTML = this.renderHistorialComprasRows(this.getFilteredCompras());
@@ -988,6 +1057,20 @@ const ComprasModule = {
       if (!el) return;
       el.addEventListener("input", refreshRows);
       el.addEventListener("change", refreshRows);
+    });
+
+    document.getElementById("btn-flt-comp-hoy")?.addEventListener("click", () => {
+      const provEl = document.getElementById("flt-comp-prov");
+      const estEl = document.getElementById("flt-comp-est");
+      const docEl = document.getElementById("flt-comp-doc");
+      const desdeEl = document.getElementById("flt-comp-desde");
+      const hastaEl = document.getElementById("flt-comp-hasta");
+      if (provEl) provEl.value = "";
+      if (estEl) estEl.value = "";
+      if (docEl) docEl.value = "";
+      if (desdeEl) desdeEl.value = "";
+      if (hastaEl) hastaEl.value = "";
+      refreshRows();
     });
   },
 
@@ -1031,7 +1114,7 @@ const ComprasModule = {
         <div class="grid-2">
           <div class="form-group">
             <label>Fecha Emisión</label>
-            <input type="date" id="mod-comp-emision" value="${escapeHtml(String(c.fecha_emision || c.creado_en || "").slice(0, 10))}" />
+            <input type="date" id="mod-comp-emision" value="${escapeHtml(this.getCompraFechaISO(c))}" />
           </div>
           <div class="form-group">
             <label>Fecha Vencimiento</label>
