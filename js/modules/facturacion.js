@@ -1,6 +1,7 @@
 const FacturacionModule = {
   selectedPedidoId: null,
   items: [],
+  prodDropdownOpen: false,
 
   puedeEditarPrecioFactura() {
     const user = AppState.user || {};
@@ -15,6 +16,162 @@ const FacturacionModule = {
     }
 
     return !rol;
+  },
+
+  getActiveProductos() {
+    return (AppState.productos || []).filter(p => p.activo !== false);
+  },
+
+  getFilteredProductos(rawQuery = "") {
+    const q = String(rawQuery || "").trim().toLowerCase();
+    const productos = this.getActiveProductos();
+    if (!q) return productos;
+
+    return productos.filter(p => {
+      const nombre = String(p.nombre || "").toLowerCase();
+      const sku = String(p.sku || "").toLowerCase();
+      const pres = String(p.presentacion || "").toLowerCase();
+      return nombre.includes(q) || sku.includes(q) || pres.includes(q);
+    });
+  },
+
+  formatProductoDisplayLabel(p) {
+    if (!p) return "";
+    const sku = String(p.sku || "").trim();
+    const nom = String(p.nombre || "Producto").trim();
+    const stock = Number(p.stock_unidades || 0);
+    return sku ? `${nom} (${sku}) — Stock: ${stock} und` : `${nom} — Stock: ${stock} und`;
+  },
+
+  renderProductoDropdownListHtml(rawQuery = "") {
+    const matches = this.getFilteredProductos(rawQuery);
+    const selectedId = document.getElementById("fac-prod-sel")?.value || "";
+
+    if (!matches.length) {
+      return `
+        <div style="padding:10px 12px; font-size:0.8rem; color:#64748b;">
+          No se encontraron productos con ese nombre o SKU.
+        </div>
+      `;
+    }
+
+    return matches.slice(0, 50).map(p => {
+      const stock = Number(p.stock_unidades || 0);
+      const sku = p.sku || "S/SKU";
+      const isSelected = selectedId && String(p.id) === String(selectedId);
+
+      return `
+        <button
+          type="button"
+          onmousedown="event.preventDefault(); FacturacionModule.seleccionarProductoDesdeCombo(${p.id});"
+          style="
+            width:100%;
+            text-align:left;
+            border:none;
+            border-bottom:1px solid #f1f5f9;
+            background:${isSelected ? "#eff6ff" : "#ffffff"};
+            padding:8px 12px;
+            cursor:pointer;
+            display:flex;
+            justify-content:space-between;
+            align-items:center;
+            gap:10px;
+          "
+        >
+          <span style="font-size:0.82rem; font-weight:${isSelected ? "700" : "600"}; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+            ${escapeHtml(p.nombre || "Producto")}
+          </span>
+          <span style="font-size:0.73rem; font-weight:600; color:${stock > 0 ? "#475569" : "#dc2626"}; white-space:nowrap;">
+            ${escapeHtml(sku)} · Stock: ${stock} und
+          </span>
+        </button>
+      `;
+    }).join("");
+  },
+
+  toggleProductoDropdown(forceOpen = null) {
+    const listEl = document.getElementById("fac-prod-dropdown");
+    const inpEl = document.getElementById("fac-prod-input");
+    if (!listEl) return;
+
+    this.prodDropdownOpen = forceOpen !== null ? Boolean(forceOpen) : !this.prodDropdownOpen;
+    if (this.prodDropdownOpen) {
+      const currentVal = inpEl ? inpEl.value : "";
+      const hiddenSel = document.getElementById("fac-prod-sel");
+      const actual = hiddenSel && hiddenSel.value
+        ? this.getActiveProductos().find(p => Number(p.id) === Number(hiddenSel.value))
+        : null;
+      const queryToUse = actual && currentVal === this.formatProductoDisplayLabel(actual) ? "" : currentVal;
+
+      listEl.innerHTML = this.renderProductoDropdownListHtml(queryToUse);
+      listEl.style.display = "block";
+    } else {
+      listEl.style.display = "none";
+    }
+  },
+
+  onProductoInputTyping(rawQuery = "") {
+    const hiddenSel = document.getElementById("fac-prod-sel");
+    const listEl = document.getElementById("fac-prod-dropdown");
+    const q = String(rawQuery || "").trim();
+
+    if (!q && hiddenSel) {
+      hiddenSel.value = "";
+    } else if (hiddenSel && hiddenSel.value) {
+      const actual = this.getActiveProductos().find(p => Number(p.id) === Number(hiddenSel.value));
+      const labelActual = actual ? this.formatProductoDisplayLabel(actual) : "";
+      if (q.toLowerCase() !== labelActual.toLowerCase()) {
+        hiddenSel.value = "";
+      }
+    }
+
+    if (listEl) {
+      listEl.innerHTML = this.renderProductoDropdownListHtml(q);
+      listEl.style.display = "block";
+      this.prodDropdownOpen = true;
+    }
+  },
+
+  seleccionarProductoDesdeCombo(prodId) {
+    const p = this.getActiveProductos().find(x => Number(x.id) === Number(prodId));
+    const hiddenSel = document.getElementById("fac-prod-sel");
+    const inpEl = document.getElementById("fac-prod-input");
+    const listEl = document.getElementById("fac-prod-dropdown");
+
+    if (!p || !hiddenSel) return;
+
+    hiddenSel.value = String(p.id);
+    if (inpEl) {
+      inpEl.value = this.formatProductoDisplayLabel(p);
+    }
+
+    this.prodDropdownOpen = false;
+    if (listEl) listEl.style.display = "none";
+  },
+
+  setProductoSeleccionado(prodId = "") {
+    const hiddenSel = document.getElementById("fac-prod-sel");
+    const inpEl = document.getElementById("fac-prod-input");
+    const listEl = document.getElementById("fac-prod-dropdown");
+
+    this.prodDropdownOpen = false;
+    if (listEl) listEl.style.display = "none";
+
+    if (!prodId) {
+      if (hiddenSel) hiddenSel.value = "";
+      if (inpEl) inpEl.value = "";
+      return;
+    }
+
+    const p = this.getActiveProductos().find(x => Number(x.id) === Number(prodId));
+    if (!p) {
+      if (hiddenSel) hiddenSel.value = "";
+      if (inpEl) inpEl.value = "";
+      return;
+    }
+
+    if (hiddenSel) hiddenSel.value = String(p.id);
+    if (inpEl) inpEl.value = this.formatProductoDisplayLabel(p);
   },
 
   getFechaPedido(pedido) {
@@ -451,6 +608,7 @@ const FacturacionModule = {
     const totalFacturadoUsd = facturasActivas.reduce((acc, f) => acc + Number(f.total_usd || 0), 0);
     const saldoPorCobrarUsd = facturasActivas.reduce((acc, f) => acc + Number(f.saldo_pendiente_usd ?? f.total_usd ?? 0), 0);
     const esAdminPrecio = this.puedeEditarPrecioFactura();
+    this.prodDropdownOpen = false;
 
     const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [Number(c.id), c]));
     const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
@@ -595,14 +753,42 @@ const FacturacionModule = {
           </div>
 
           <div class="grid-4" style="background:var(--bg-subtle); padding:12px; border-radius:8px; border:1px solid var(--border); margin-bottom:14px;">
-            <div class="form-group">
-              <label for="fac-prod-sel">Producto</label>
-              <select id="fac-prod-sel">
-                <option value="">Seleccione producto...</option>
-                ${(AppState.productos || []).map(p => `
-                  <option value="${p.id}">${escapeHtml(p.sku || "")} — ${escapeHtml(p.nombre)} (Stock: ${Number(p.stock_unidades || 0)} und)</option>
-                `).join("")}
-              </select>
+            <div class="form-group" style="position:relative;">
+              <label for="fac-prod-input">Producto (Nombre o SKU)</label>
+              <input type="hidden" id="fac-prod-sel" value="" />
+              <div style="position:relative; display:flex; align-items:center;">
+                <input
+                  type="text"
+                  id="fac-prod-input"
+                  placeholder="Buscar producto por nombre o SKU..."
+                  autocomplete="off"
+                  style="width:100%; padding-right:30px;"
+                />
+                <button
+                  type="button"
+                  id="btn-fac-prod-toggle"
+                  aria-label="Desplegar productos"
+                  style="position:absolute; right:6px; border:none; background:transparent; color:#64748b; font-size:0.85rem; font-weight:700; cursor:pointer; padding:2px 6px;"
+                >▾</button>
+              </div>
+              <div
+                id="fac-prod-dropdown"
+                style="
+                  display:none;
+                  position:absolute;
+                  left:0;
+                  right:0;
+                  top:100%;
+                  margin-top:3px;
+                  background:#ffffff;
+                  border:1px solid #cbd5e1;
+                  border-radius:8px;
+                  box-shadow:0 12px 28px rgba(15,23,42,0.16);
+                  max-height:240px;
+                  overflow-y:auto;
+                  z-index:60;
+                "
+              ></div>
             </div>
 
             <div class="form-group">
@@ -956,6 +1142,10 @@ const FacturacionModule = {
     const inpFecha = document.getElementById("fac-fecha");
     const inpVence = document.getElementById("fac-vence");
     const selCond = document.getElementById("fac-condicion");
+    const hiddenProd = document.getElementById("fac-prod-sel");
+    const prodInp = document.getElementById("fac-prod-input");
+    const prodToggle = document.getElementById("btn-fac-prod-toggle");
+    const prodDropdown = document.getElementById("fac-prod-dropdown");
 
     const syncVencimiento = () => {
       const cond = selCond?.value;
@@ -982,8 +1172,53 @@ const FacturacionModule = {
     inpFecha?.addEventListener("change", syncVencimiento);
     inpTasa?.addEventListener("input", () => this.refreshTotalsAndTable());
 
+    prodInp?.addEventListener("focus", () => {
+      this.toggleProductoDropdown(true);
+    });
+
+    prodInp?.addEventListener("input", () => {
+      this.onProductoInputTyping(prodInp.value);
+    });
+
+    prodInp?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const matches = this.getFilteredProductos(prodInp.value);
+        if (matches.length === 1) {
+          e.preventDefault();
+          this.seleccionarProductoDesdeCombo(matches[0].id);
+        }
+      } else if (e.key === "Escape") {
+        this.toggleProductoDropdown(false);
+      }
+    });
+
+    prodToggle?.addEventListener("click", () => {
+      this.toggleProductoDropdown();
+      if (this.prodDropdownOpen) prodInp?.focus();
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!prodDropdown || !prodInp) return;
+      const clickedInside =
+        prodDropdown.contains(e.target) ||
+        prodInp.contains(e.target) ||
+        (prodToggle && prodToggle.contains(e.target));
+      if (!clickedInside && this.prodDropdownOpen) {
+        this.toggleProductoDropdown(false);
+      }
+    });
+
     document.getElementById("btn-add-fac-item")?.addEventListener("click", () => {
-      const prodId = parseInt(document.getElementById("fac-prod-sel").value, 10);
+      let prodId = parseInt(hiddenProd?.value || "0", 10);
+
+      if (!prodId && prodInp && prodInp.value.trim()) {
+        const matches = this.getFilteredProductos(prodInp.value.trim());
+        if (matches.length === 1) {
+          this.seleccionarProductoDesdeCombo(matches[0].id);
+          prodId = matches[0].id;
+        }
+      }
+
       const cant = parseFloat(document.getElementById("fac-cant-sel").value);
       const modalidad = document.getElementById("fac-modalidad-sel").value;
       const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(selCliente?.value));
@@ -1031,6 +1266,7 @@ const FacturacionModule = {
       document.getElementById("fac-tasa").value = Number(AppState.tasaActual || 1);
       document.getElementById("fac-fecha").value = new Date().toISOString().slice(0, 10);
       document.getElementById("fac-vence").value = new Date().toISOString().slice(0, 10);
+      this.setProductoSeleccionado("");
       this.refreshTotalsAndTable();
     });
 
