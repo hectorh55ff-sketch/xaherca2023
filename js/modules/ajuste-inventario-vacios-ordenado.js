@@ -1,6 +1,6 @@
 const AjusteInventarioVaciosModule = {
   // =========================================================================
-  // 1. ESTADO Y UTILIDADES DE FECHA / USUARIO
+  // 1. ESTADO Y UTILIDADES DE FECHA / USUARIO / TASA
   // =========================================================================
   estado: {
     historial: []
@@ -60,7 +60,7 @@ const AjusteInventarioVaciosModule = {
   obtenerNombreCliente(clienteId) {
     const lista = (typeof AppState !== "undefined" && AppState.clientes) ? AppState.clientes : [];
     const cli = lista.find(c => Number(c.id) === Number(clienteId));
-    return cli ? (cli.nombre || cli.razon_social || `Cliente #${clienteId}`) : `Cliente #${clienteId}`;
+    return cli ? (cli.razon_social || cli.nombre || `Cliente #${clienteId}`) : `Cliente #${clienteId}`;
   },
 
   obtenerInfoCasillero(tipoId) {
@@ -68,8 +68,16 @@ const AjusteInventarioVaciosModule = {
     const tipo = lista.find(t => Number(t.id) === Number(tipoId));
     return {
       nombre: tipo ? (tipo.nombre || `Casillero #${tipoId}`) : `Casillero #${tipoId}`,
-      costoBs: Number((tipo && tipo.costo_actual_bs) || 0)
+      costoBs: Number((tipo && tipo.costo_actual_bs) || 0),
+      stockAlmacen: Number((tipo && tipo.stock_almacen_vacios) || 0)
     };
+  },
+
+  obtenerTasaCorte(fechaCorte) {
+    if (typeof DB !== "undefined" && typeof DB.getTasaPorFecha === "function") {
+      return Number(DB.getTasaPorFecha(fechaCorte) || AppState.tasaActual || 1);
+    }
+    return Number((typeof AppState !== "undefined" && AppState.tasaActual) || 1);
   },
 
   // =========================================================================
@@ -90,7 +98,7 @@ const AjusteInventarioVaciosModule = {
           <div>
             <h3>Ajuste de Inventario — Vacíos Pendientes (Stock Inicial)</h3>
             <p class="muted" style="margin:4px 0 0; font-size:0.82rem;">
-              Carga vacíos/casilleros pendientes de stock inicial por cliente sin tocar facturas, cuentas por cobrar ni saldos actuales.
+              Registra el stock inicial de vacíos/casilleros pendientes del cliente y suma su monto al saldo pendiente de casilleros sin alterar facturas anteriores.
             </p>
           </div>
           <div style="font-size:0.8rem; text-align:right;" class="muted">
@@ -105,7 +113,7 @@ const AjusteInventarioVaciosModule = {
               <label>Cliente</label>
               <select id="ajv-cliente" required>
                 <option value="">-- Seleccionar cliente --</option>
-                ${clientes.map(c => `<option value="${c.id}">${escapeHtml(c.nombre || c.razon_social || `Cliente #${c.id}`)}</option>`).join("")}
+                ${clientes.map(c => `<option value="${c.id}">${escapeHtml(c.razon_social || c.nombre || `Cliente #${c.id}`)}</option>`).join("")}
               </select>
             </div>
 
@@ -142,7 +150,7 @@ const AjusteInventarioVaciosModule = {
 
           <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
             <div id="ajv-preview" style="font-size:0.85rem;">${this.renderPreviewHtml()}</div>
-            <span class="badge badge-warning">NO ALTERA FACTURAS NI SALDOS ACTUALES</span>
+            <span class="badge badge-info">SUMA A SALDO PENDIENTE DE VACÍOS</span>
           </div>
 
           <div style="display:flex; justify-content:flex-end; gap:8px;">
@@ -156,7 +164,7 @@ const AjusteInventarioVaciosModule = {
         <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
           <div>
             <h3>Registro Auditable de Ajustes Iniciales</h3>
-            <span class="muted" style="font-size:0.8rem;">Quién lo registró, fecha y hora exacta, cantidad, motivo y estado</span>
+            <span class="muted" style="font-size:0.8rem;">Quién lo registró, fecha y hora exacta, cantidad, monto pendiente, motivo y estado</span>
           </div>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <input type="text" id="ajv-buscar" placeholder="Buscar cliente, motivo o usuario..." style="min-width:210px;" />
@@ -204,12 +212,14 @@ const AjusteInventarioVaciosModule = {
     const nombreCliente = clienteId ? this.obtenerNombreCliente(clienteId) : "Sin seleccionar";
     const infoCasillero = tipoId ? this.obtenerInfoCasillero(tipoId) : { nombre: "Sin seleccionar", costoBs: 0 };
     const valorRefBs = cantidad * infoCasillero.costoBs;
+    const tasa = this.obtenerTasaCorte(fechaCorte);
+    const valorRefUsd = valorRefBs / Math.max(0.0001, tasa);
 
     return `
       Cliente: <strong>${escapeHtml(nombreCliente)}</strong> ·
       Casillero: <strong>${escapeHtml(infoCasillero.nombre)}</strong> ·
       Vacíos: <strong>${cantidad}</strong> ·
-      Ref. Bs.: <strong>${fmtBs(valorRefBs)}</strong> ·
+      Saldo Pend. Bs.: <strong>${fmtBs(valorRefBs)}</strong> (${typeof fmtUSD === "function" ? fmtUSD(valorRefUsd) : `$ ${valorRefUsd.toFixed(2)}`}) ·
       Corte: <strong>${escapeHtml(this.formatearFecha(fechaCorte))}</strong> ·
       Por: <strong>${escapeHtml(usuario.nombre)}</strong>
     `;
@@ -282,7 +292,7 @@ const AjusteInventarioVaciosModule = {
       const badgeClass = esRevertido ? "badge-danger" : "badge-success";
       const casillero = this.obtenerInfoCasillero(r.tipo_casillero_id);
       const cantidad = Number(r.cantidad_vacios || 0);
-      const montoRef = Number(r.monto_referencial_bs ?? (cantidad * casillero.costoBs));
+      const montoRefBs = Number(r.monto_referencial_bs ?? (cantidad * casillero.costoBs));
 
       const detalleReversion = esRevertido
         ? `<div style="font-size:0.72rem; color:#991b1b; margin-top:3px;">
@@ -301,7 +311,7 @@ const AjusteInventarioVaciosModule = {
           <td><strong>${escapeHtml(this.obtenerNombreCliente(r.cliente_id))}</strong></td>
           <td>
             <div><strong>${escapeHtml(casillero.nombre)}</strong>: <strong>${cantidad}</strong> vacíos</div>
-            <div style="font-size:0.74rem; color:#64748b;">Ref. Bs.: ${fmtBs(montoRef)}</div>
+            <div style="font-size:0.74rem; color:#64748b;">Saldo Pend. Bs.: ${fmtBs(montoRefBs)}</div>
           </td>
           <td>
             <div>Corte: <strong>${escapeHtml(this.formatearFecha(r.fecha_corte))}</strong> · <span class="muted">${escapeHtml(r.referencia || "AJUSTE_INICIAL_VACIOS")}</span></div>
@@ -393,6 +403,9 @@ const AjusteInventarioVaciosModule = {
 
     const usuario = this.obtenerUsuarioActual();
     const casillero = this.obtenerInfoCasillero(tipoCasilleroId);
+    const montoRefBs = Number((cantidad * casillero.costoBs).toFixed(2));
+    const tasaCorte = this.obtenerTasaCorte(fechaCorte);
+    const montoRefUsd = Number((montoRefBs / Math.max(0.0001, tasaCorte)).toFixed(2));
     const ahoraISO = new Date().toISOString();
     const fechaMovISO = `${String(fechaCorte).slice(0, 10)}T12:00:00`;
 
@@ -404,7 +417,7 @@ const AjusteInventarioVaciosModule = {
         tipo_casillero_id: tipoCasilleroId,
         cantidad_vacios: cantidad,
         costo_referencial_bs: casillero.costoBs,
-        monto_referencial_bs: Number((cantidad * casillero.costoBs).toFixed(2)),
+        monto_referencial_bs: montoRefBs,
         fecha_corte: fechaCorte,
         motivo,
         referencia,
@@ -420,8 +433,8 @@ const AjusteInventarioVaciosModule = {
       return showToast(`Error al guardar auditoría: ${errAudit.message}`, "error");
     }
 
-    // 2. Registra el saldo inicial de vacíos del cliente en movimientos_casilleros
-    //    con monto_bs = 0 para no alterar cuentas monetarias ni facturas existentes.
+    // 2. Registra el saldo inicial de vacíos en movimientos_casilleros con su monto_bs
+    //    para sumarse al saldo pendiente de casilleros del cliente sin tocar facturas previas.
     const { error: errMov } = await supabaseClient
       .from("movimientos_casilleros")
       .insert([{
@@ -433,7 +446,7 @@ const AjusteInventarioVaciosModule = {
         tipo_casillero_id: tipoCasilleroId,
         tipo_movimiento: "AJUSTE_INICIAL",
         cantidad,
-        monto_bs: 0,
+        monto_bs: montoRefBs,
         referencia: `${referencia} #${creado.id}`,
         fecha_movimiento: fechaMovISO,
         usuario_nombre: usuario.nombre,
@@ -459,7 +472,20 @@ const AjusteInventarioVaciosModule = {
     this.estado.historial.unshift(creado);
     this.limpiarFormulario();
     this.actualizarTablaAuditoria();
-    showToast(`Ajuste inicial #${creado.id} guardado y auditado`, "success");
+
+    if (typeof App !== "undefined" && typeof App.reloadAll === "function") {
+      try {
+        await App.reloadAll();
+        if (typeof App.navigate === "function") {
+          App.navigate("ajuste-inventario-vacios");
+        }
+      } catch (_) {}
+    }
+
+    showToast(
+      `Ajuste #${creado.id} guardado: +${cantidad} vacíos (${fmtBs(montoRefBs)} / ${typeof fmtUSD === "function" ? fmtUSD(montoRefUsd) : `$${montoRefUsd.toFixed(2)}`})`,
+      "success"
+    );
   },
 
   async revertirAjuste(ajusteId) {
@@ -503,7 +529,16 @@ const AjusteInventarioVaciosModule = {
     registro.revertido_en = ahoraISO;
     registro.motivo_reversion = motivoFinal;
 
+    if (typeof App !== "undefined" && typeof App.reloadAll === "function") {
+      try {
+        await App.reloadAll();
+        if (typeof App.navigate === "function") {
+          App.navigate("ajuste-inventario-vacios");
+        }
+      } catch (_) {}
+    }
+
     this.actualizarTablaAuditoria();
-    showToast(`Ajuste #${registro.id} revertido y auditado`, "success");
+    showToast(`Ajuste #${registro.id} revertido y saldo actualizado`, "success");
   }
 };
