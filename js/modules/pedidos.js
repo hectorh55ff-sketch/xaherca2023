@@ -148,6 +148,46 @@ const PedidosModule = {
     return precioEmp;
   },
 
+  // =========================================================================
+  // CONTROL DE EXISTENCIAS / STOCK DISPONIBLE
+  // =========================================================================
+  getProductStockUnits(prod) {
+    if (!prod) return 0;
+    return Math.max(0, Number(prod.stock_unidades || 0));
+  },
+
+  getItemRequiredUnits(item, prod = null) {
+    if (!item) return 0;
+    const cant = Math.max(0, Number(item.cantidad || 0));
+    const modo = String(item.modo_venta || "EMPAQUE").toUpperCase();
+    const upe = Math.max(1, Number(item.unidades_por_empaque || prod?.unidades_por_empaque || 1));
+    return modo === "UNIDAD" ? cant : (cant * upe);
+  },
+
+  getDraftTotalUnitsForProd(prodId, excludeIndex = -1) {
+    const prod = (AppState.productos || []).find(x => Number(x.id) === Number(prodId)) || null;
+    return this.itemsDraft.reduce((acc, item, idx) => {
+      if (idx === excludeIndex) return acc;
+      if (Number(item.producto_id) !== Number(prodId)) return acc;
+      return acc + this.getItemRequiredUnits(item, prod);
+    }, 0);
+  },
+
+  formatStockLimitMessage(prod, stockUnd) {
+    const sku = prod?.sku || "SKU";
+    const nombre = prod?.nombre || "Producto";
+    const upe = Math.max(1, Number(prod?.unidades_por_empaque || 1));
+    const pres = prod?.presentacion || "emp";
+    if (stockUnd <= 0) {
+      return `No se puede tomar preventa de ${sku} (${nombre}): producto agotado (0 und).`;
+    }
+    if (upe > 1) {
+      const empCompletos = Math.floor(stockUnd / upe);
+      return `Stock insuficiente para ${sku}: disponible ${stockUnd} und (${empCompletos} ${pres} de ${upe} und).`;
+    }
+    return `Stock insuficiente para ${sku}: solo hay ${stockUnd} ${pres} disponibles.`;
+  },
+
   getFacturaSaldoPendienteUsd(f) {
     if (!f) return 0;
     const raw = f.saldo_cxc_usd ?? f.saldo_pendiente_usd ?? f.saldo_usd ?? f.total_usd ?? 0;
@@ -730,7 +770,7 @@ const PedidosModule = {
 
   renderProductTile(p, cli) {
     const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
-    const stockUnd = Number(p.stock_unidades || 0);
+    const stockUnd = this.getProductStockUnits(p);
     const agotado = stockUnd <= 0;
     const precio = this.getPrecioPorCliente(p, cli, "EMPAQUE");
     const presLabel = p.presentacion || "bto";
@@ -742,26 +782,28 @@ const PedidosModule = {
       ? `<div style="height:54px; display:flex; align-items:center; justify-content:center; margin:6px 0; background:#f8fafc; border-radius:6px; overflow:hidden; border:1px solid #f1f5f9;">
            <img src="${escapeHtml(p.imagen_url || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='48'%3E%3Crect width='64' height='48' fill='%23eef2ff'/%3E%3Ctext x='50%25' y='58%25' font-size='11' font-family='sans-serif' text-anchor='middle' fill='%234f46e5'%3E" + encodeURIComponent(initials) + "%3C/text%3E%3C/svg%3E")}" alt="${escapeHtml(skuCode)}" style="max-height:100%; max-width:100%; object-fit:contain;" />
          </div>`
-      : `<div style="background:#eef2ff; color:#3730a3; font-weight:700; font-size:0.86rem; letter-spacing:0.5px; text-align:center; padding:8px 6px; border-radius:6px; margin:6px 0;">
+      : `<div style="background:${agotado ? "#f1f5f9" : "#eef2ff"}; color:${agotado ? "#94a3b8" : "#3730a3"}; font-weight:700; font-size:0.86rem; letter-spacing:0.5px; text-align:center; padding:8px 6px; border-radius:6px; margin:6px 0;">
            ${escapeHtml(initials)}
          </div>`;
 
     return `
       <div
         role="button"
-        tabindex="0"
+        tabindex="${agotado ? "-1" : "0"}"
+        aria-disabled="${agotado ? "true" : "false"}"
         onclick="PedidosModule.onSelectProductTile(${p.id})"
         style="
-          background:#ffffff;
-          border:1.5px solid ${isSelected ? "#0284c7" : "#e2e8f0"};
+          background:${agotado ? "#f8fafc" : "#ffffff"};
+          border:1.5px solid ${isSelected && !agotado ? "#0284c7" : "#e2e8f0"};
           border-radius:10px;
           padding:9px 10px;
-          cursor:pointer;
+          cursor:${agotado ? "not-allowed" : "pointer"};
+          opacity:${agotado ? "0.62" : "1"};
           display:flex;
           flex-direction:column;
           justify-content:space-between;
           transition:transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
-          box-shadow:${isSelected ? "0 0 0 2px rgba(2,132,199,0.18)" : "0 1px 2px rgba(15,23,42,0.04)"};
+          box-shadow:${isSelected && !agotado ? "0 0 0 2px rgba(2,132,199,0.18)" : "0 1px 2px rgba(15,23,42,0.04)"};
         "
       >
         <div>
@@ -779,7 +821,7 @@ const PedidosModule = {
           </div>
         </div>
 
-        <div style="background:#f8fafc; border-top:1px solid #f1f5f9; border-radius:6px; padding:5px 6px; text-align:center; font-size:0.8rem; font-weight:700; color:#0284c7;">
+        <div style="background:#f8fafc; border-top:1px solid #f1f5f9; border-radius:6px; padding:5px 6px; text-align:center; font-size:0.8rem; font-weight:700; color:${agotado ? "#94a3b8" : "#0284c7"};">
           ${this.formatPriceBadge(precio)} / ${escapeHtml(presLabel)}
         </div>
       </div>
@@ -859,6 +901,8 @@ const PedidosModule = {
     const precioEmp = this.getPrecioPorCliente(p, cli, "EMPAQUE");
     const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
     const precioUnd = precioEmp / upe;
+    const stockUnd = this.getProductStockUnits(p);
+    const agotado = stockUnd <= 0;
 
     return `
       <div id="ped-selected-box" style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:10px; padding:10px 12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
@@ -866,10 +910,15 @@ const PedidosModule = {
           <div style="font-size:0.66rem; font-weight:700; letter-spacing:0.06em; color:#0369a1; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
           <div style="font-size:0.85rem; font-weight:700; color:#0f172a; margin-top:2px;">${escapeHtml(p.sku)} — ${escapeHtml(p.nombre)}</div>
           <div style="font-size:0.74rem; color:#475569;">
-            ${escapeHtml(p.presentacion || "emp")} x${upe} · Emp: <strong>${fmtUSD(precioEmp)}</strong>${upe > 1 ? ` · Und: <strong>${fmtUSD(precioUnd)}</strong>` : ""}
+            Stock: <strong>${stockUnd} und</strong> · ${escapeHtml(p.presentacion || "emp")} x${upe} · Emp: <strong>${fmtUSD(precioEmp)}</strong>${upe > 1 ? ` · Und: <strong>${fmtUSD(precioUnd)}</strong>` : ""}
           </div>
         </div>
-        <button type="button" class="btn btn-primary btn-sm" onclick="PedidosModule.addProductToDraft(${p.id}, 1)">+1</button>
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          ${agotado ? "disabled style=\"opacity:0.45; cursor:not-allowed;\"" : ""}
+          onclick="PedidosModule.addProductToDraft(${p.id}, 1)"
+        >+1</button>
       </div>
     `;
   },
@@ -960,6 +1009,10 @@ const PedidosModule = {
               const cant = Number(item.cantidad || 0);
               const precio = Number(item.precio_unitario_usd || 0);
               const sub = cant * precio;
+              const stockUnd = this.getProductStockUnits(p);
+              const otrasUnd = this.getDraftTotalUnitsForProd(p.id, idx);
+              const dispLinea = Math.max(0, stockUnd - otrasUnd);
+              const maxParaModo = modo === "UNIDAD" ? dispLinea : Math.floor(dispLinea / upe);
 
               const tipoControl = upe > 1
                 ? `
@@ -989,6 +1042,7 @@ const PedidosModule = {
                   <td style="padding:8px 8px; vertical-align:middle;">
                     <div style="font-weight:700; font-size:0.78rem; color:#0f172a; line-height:1.2;">${escapeHtml(p.sku || item.sku || "")}</div>
                     <div style="font-size:0.7rem; color:#64748b; max-width:118px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:1px;">${escapeHtml(p.nombre || item.nombre || "")}</div>
+                    <div style="font-size:0.66rem; color:#0284c7; margin-top:1px;">Disp: ${stockUnd} und</div>
                   </td>
                   <td style="padding:8px 6px; vertical-align:middle;">${tipoControl}</td>
                   <td style="padding:8px 6px; vertical-align:middle; text-align:center; white-space:nowrap;">
@@ -1001,6 +1055,7 @@ const PedidosModule = {
                       <input
                         type="number"
                         min="0"
+                        max="${Math.max(0, maxParaModo)}"
                         step="any"
                         class="ped-qty-input"
                         value="${cant}"
@@ -1231,6 +1286,13 @@ const PedidosModule = {
   onSelectProductTile(prodId) {
     const p = (AppState.productos || []).find(x => Number(x.id) === Number(prodId));
     if (!p) return;
+    const stockUnd = this.getProductStockUnits(p);
+    if (stockUnd <= 0) {
+      if (typeof showToast === "function") {
+        showToast(this.formatStockLimitMessage(p, 0), "error");
+      }
+      return;
+    }
     this.selectedProdId = p.id;
     this.addProductToDraft(p.id, 1);
   },
@@ -1238,6 +1300,14 @@ const PedidosModule = {
   addProductToDraft(prodId, qtyToAdd = 1) {
     const p = (AppState.productos || []).find(x => Number(x.id) === Number(prodId));
     if (!p) return;
+
+    const stockUnd = this.getProductStockUnits(p);
+    if (stockUnd <= 0) {
+      if (typeof showToast === "function") {
+        showToast(this.formatStockLimitMessage(p, 0), "error");
+      }
+      return;
+    }
 
     const cliId = document.getElementById("ped-cli")?.value || "";
     const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
@@ -1247,20 +1317,62 @@ const PedidosModule = {
     const existingIdx = this.itemsDraft.findIndex(x => Number(x.producto_id) === Number(p.id));
     if (existingIdx >= 0) {
       const modo = String(this.itemsDraft[existingIdx].modo_venta || "EMPAQUE").toUpperCase();
+      const factor = modo === "UNIDAD" ? 1 : upe;
+      const currentQty = Number(this.itemsDraft[existingIdx].cantidad || 0);
+      const nextQty = Number((currentQty + addQty).toFixed(4));
+      const otrasUnidades = this.getDraftTotalUnitsForProd(p.id, existingIdx);
+      const totalRequerido = otrasUnidades + (nextQty * factor);
+
+      if (totalRequerido > stockUnd + 0.0001) {
+        if (typeof showToast === "function") {
+          showToast(this.formatStockLimitMessage(p, stockUnd), "error");
+        }
+        return;
+      }
+
       const precio = this.getPrecioPorCliente(p, cli, modo);
-      this.itemsDraft[existingIdx].cantidad = Number((Number(this.itemsDraft[existingIdx].cantidad || 0) + addQty).toFixed(4));
+      this.itemsDraft[existingIdx].cantidad = nextQty;
       this.itemsDraft[existingIdx].precio_unitario_usd = precio;
       this.itemsDraft[existingIdx].unidades_por_empaque = upe;
     } else {
-      const precio = this.getPrecioPorCliente(p, cli, "EMPAQUE");
+      const otrasUnidades = this.getDraftTotalUnitsForProd(p.id, -1);
+      const disponibleRestante = Math.max(0, stockUnd - otrasUnidades);
+
+      let modoInicial = "EMPAQUE";
+      let qtyInicial = addQty;
+
+      if (upe > 1 && addQty * upe > disponibleRestante + 0.0001) {
+        if (disponibleRestante >= 1) {
+          modoInicial = "UNIDAD";
+          qtyInicial = Math.min(addQty, disponibleRestante);
+          if (typeof showToast === "function") {
+            showToast(
+              `Solo quedan ${disponibleRestante} und de ${p.sku} (menos de 1 ${p.presentacion || "emp"} x${upe}). Se agregó por Unidad.`,
+              "warning"
+            );
+          }
+        } else {
+          if (typeof showToast === "function") {
+            showToast(this.formatStockLimitMessage(p, stockUnd), "error");
+          }
+          return;
+        }
+      } else if (addQty > disponibleRestante + 0.0001) {
+        if (typeof showToast === "function") {
+          showToast(this.formatStockLimitMessage(p, stockUnd), "error");
+        }
+        return;
+      }
+
+      const precio = this.getPrecioPorCliente(p, cli, modoInicial);
       this.itemsDraft.push({
         producto_id: p.id,
         sku: p.sku || "",
         nombre: p.nombre || "",
         presentacion: p.presentacion || "unidad",
         unidades_por_empaque: upe,
-        modo_venta: "EMPAQUE",
-        cantidad: addQty,
+        modo_venta: modoInicial,
+        cantidad: qtyInicial,
         precio_unitario_usd: precio,
         lleva_casillero: Boolean(p.lleva_casillero),
         tipo_casillero_id: p.tipo_casillero_id || null
@@ -1281,6 +1393,35 @@ const PedidosModule = {
       this.removeDraftItem(index);
       return;
     }
+
+    const p = (AppState.productos || []).find(x => Number(x.id) === Number(item.producto_id));
+    if (p) {
+      const stockUnd = this.getProductStockUnits(p);
+      const upe = Math.max(1, Number(item.unidades_por_empaque || p.unidades_por_empaque || 1));
+      const modo = String(item.modo_venta || "EMPAQUE").toUpperCase();
+      const factor = modo === "UNIDAD" ? 1 : upe;
+      const otrasUnidades = this.getDraftTotalUnitsForProd(p.id, index);
+      const disponibleParaLinea = Math.max(0, stockUnd - otrasUnidades);
+
+      if (val * factor > disponibleParaLinea + 0.0001) {
+        const maxPermitido = modo === "UNIDAD"
+          ? Math.floor(disponibleParaLinea)
+          : Math.floor(disponibleParaLinea / upe);
+
+        if (typeof showToast === "function") {
+          showToast(this.formatStockLimitMessage(p, stockUnd), "error");
+        }
+
+        if (maxPermitido <= 0) {
+          this.removeDraftItem(index);
+        } else {
+          item.cantidad = maxPermitido;
+          this.refreshOrderPanelUI();
+        }
+        return;
+      }
+    }
+
     item.cantidad = val;
     this.refreshOrderPanelUI();
   },
@@ -1292,6 +1433,37 @@ const PedidosModule = {
     const cliId = document.getElementById("ped-cli")?.value || "";
     const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(cliId));
     const modoNorm = String(nuevoModo || "EMPAQUE").toUpperCase() === "UNIDAD" ? "UNIDAD" : "EMPAQUE";
+
+    if (p) {
+      const stockUnd = this.getProductStockUnits(p);
+      const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
+      const factor = modoNorm === "UNIDAD" ? 1 : upe;
+      const otrasUnidades = this.getDraftTotalUnitsForProd(p.id, index);
+      const disponibleParaLinea = Math.max(0, stockUnd - otrasUnidades);
+      const cantActual = Number(item.cantidad || 0);
+
+      if (cantActual * factor > disponibleParaLinea + 0.0001) {
+        const maxPermitido = modoNorm === "UNIDAD"
+          ? Math.floor(disponibleParaLinea)
+          : Math.floor(disponibleParaLinea / upe);
+
+        if (maxPermitido <= 0) {
+          if (typeof showToast === "function") {
+            showToast(this.formatStockLimitMessage(p, stockUnd), "error");
+          }
+          this.refreshOrderPanelUI();
+          return;
+        }
+
+        item.cantidad = maxPermitido;
+        if (typeof showToast === "function") {
+          showToast(
+            `Cantidad ajustada a ${maxPermitido} por límite de stock (${stockUnd} und disponibles).`,
+            "warning"
+          );
+        }
+      }
+    }
 
     item.modo_venta = modoNorm;
     if (p) {
@@ -1309,12 +1481,32 @@ const PedidosModule = {
   stepDraftQty(index, delta) {
     const item = this.itemsDraft[index];
     if (!item) return;
-    const nextVal = Number(item.cantidad || 0) + Number(delta || 0);
+    const nextVal = Number((Number(item.cantidad || 0) + Number(delta || 0)).toFixed(4));
     if (nextVal <= 0) {
       this.removeDraftItem(index);
       return;
     }
-    item.cantidad = Number(nextVal.toFixed(4));
+
+    if (Number(delta || 0) > 0) {
+      const p = (AppState.productos || []).find(x => Number(x.id) === Number(item.producto_id));
+      if (p) {
+        const stockUnd = this.getProductStockUnits(p);
+        const upe = Math.max(1, Number(item.unidades_por_empaque || p.unidades_por_empaque || 1));
+        const modo = String(item.modo_venta || "EMPAQUE").toUpperCase();
+        const factor = modo === "UNIDAD" ? 1 : upe;
+        const otrasUnidades = this.getDraftTotalUnitsForProd(p.id, index);
+        const totalRequerido = otrasUnidades + (nextVal * factor);
+
+        if (totalRequerido > stockUnd + 0.0001) {
+          if (typeof showToast === "function") {
+            showToast(this.formatStockLimitMessage(p, stockUnd), "error");
+          }
+          return;
+        }
+      }
+    }
+
+    item.cantidad = nextVal;
     this.refreshOrderPanelUI();
   },
 
@@ -1709,6 +1901,27 @@ const PedidosModule = {
     }
     if (!this.itemsDraft.length) {
       return showToast("Agrega al menos un producto al pedido", "error");
+    }
+
+    // Validación final de existencia / stock por SKU antes de guardar
+    const unidadesPorProducto = new Map();
+    for (const item of this.itemsDraft) {
+      const prodId = Number(item.producto_id);
+      const prod = (AppState.productos || []).find(p => Number(p.id) === prodId);
+      const reqUnd = this.getItemRequiredUnits(item, prod);
+      if (reqUnd <= 0) {
+        return showToast(`Cantidad inválida en ${item.sku || "un producto"}`, "error");
+      }
+      unidadesPorProducto.set(prodId, (unidadesPorProducto.get(prodId) || 0) + reqUnd);
+    }
+
+    for (const [prodId, reqUnd] of unidadesPorProducto.entries()) {
+      const prod = (AppState.productos || []).find(p => Number(p.id) === prodId);
+      if (!prod) continue;
+      const stockUnd = this.getProductStockUnits(prod);
+      if (reqUnd > stockUnd + 0.0001) {
+        return showToast(this.formatStockLimitMessage(prod, stockUnd), "error");
+      }
     }
 
     const totalUsd = this.itemsDraft.reduce(
