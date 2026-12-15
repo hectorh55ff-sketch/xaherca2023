@@ -276,15 +276,17 @@ const PedidosModule = {
   buildTipoCasilleroMap() {
     const tipoMap = { ...this._casilleroNombreCache };
     const candidateSources = [
+      AppState.tiposCasillero,
+      AppState.tipos_casillero,
       AppState.existenciaPorTipoCasillero,
       AppState.existenciaTipoCasillero,
       AppState.existenciasTipoCasillero,
       AppState.tiposCasilleros,
       AppState.casillerosTipos,
-      AppState.tipos_casilleros,
       AppState.tipoCasillero,
       AppState.tiposEnvases,
       AppState.casilleros,
+      AppState.catalogos?.tiposCasillero,
       AppState.catalogos?.tiposCasilleros,
       AppState.catalogos?.existenciaPorTipoCasillero
     ];
@@ -299,10 +301,10 @@ const PedidosModule = {
             item.casillero_tipo_id ??
             item.id;
           const label =
+            item.nombre ||
             item.tipo_de_casillero ||
             item.tipo_casillero ||
             item.tipo_casillero_nombre ||
-            item.nombre ||
             item.descripcion ||
             item.tipo ||
             "";
@@ -316,9 +318,9 @@ const PedidosModule = {
             tipoMap[String(k)] = v.trim();
           } else if (v && typeof v === "object") {
             const label =
+              v.nombre ||
               v.tipo_de_casillero ||
               v.tipo_casillero ||
-              v.nombre ||
               v.descripcion ||
               v.tipo ||
               "";
@@ -352,39 +354,23 @@ const PedidosModule = {
 
     if (!this._casilleroFetchPromise) {
       this._casilleroFetchPromise = (async () => {
-        const tablasPosibles = [
-          "tipos_casilleros",
-          "tipo_casillero",
-          "casilleros_tipos",
-          "casilleros",
-          "existencia_por_tipo_de_casillero",
-          "existencia_tipo_casillero",
-          "existencias_tipo_casillero",
-          "catalogo_casilleros"
-        ];
+        try {
+          const { data, error } = await supabaseClient
+            .from("tipos_casillero")
+            .select("id, nombre");
 
-        await Promise.all(
-          tablasPosibles.map(async (tabla) => {
-            try {
-              const { data, error } = await supabaseClient.from(tabla).select("*");
-              if (error || !Array.isArray(data) || !data.length) return;
-              data.forEach(row => {
-                if (!row) return;
-                const idKey = row.id ?? row.tipo_casillero_id ?? row.casillero_tipo_id;
-                const label =
-                  row.nombre ||
-                  row.tipo_de_casillero ||
-                  row.tipo_casillero ||
-                  row.tipo_casillero_nombre ||
-                  row.descripcion ||
-                  "";
-                if (idKey !== undefined && idKey !== null && label) {
-                  this._casilleroNombreCache[String(idKey)] = String(label).trim();
-                }
-              });
-            } catch (_) {}
-          })
-        );
+          if (error) {
+            console.warn("No se pudo leer tipos_casillero (revisa políticas RLS):", error.message);
+          } else if (Array.isArray(data) && data.length) {
+            data.forEach(row => {
+              if (row && row.id !== undefined && row.id !== null && row.nombre) {
+                this._casilleroNombreCache[String(row.id)] = String(row.nombre).trim();
+              }
+            });
+          }
+        } catch (err) {
+          console.warn("Error consultando tipos_casillero:", err);
+        }
       })().finally(() => {
         this._casilleroFetchPromise = null;
       });
