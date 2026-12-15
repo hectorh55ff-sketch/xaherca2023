@@ -24,6 +24,57 @@ const ComprasModule = {
     return this.getLocalDateISO(raw);
   },
 
+  formatCompraHora(c) {
+    if (!c) return "";
+    const candidates = [c.creado_en, c.created_at, c.fecha_creacion, c.hora_compra, c.fecha_emision];
+    for (const raw of candidates) {
+      if (!raw) continue;
+      if (typeof raw === "string") {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) continue;
+        const normalized = raw.trim().replace(" ", "T");
+        const d = new Date(normalized);
+        if (!Number.isNaN(d.getTime())) {
+          return d.toLocaleTimeString("es-VE", {
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: true
+          });
+        }
+        const timeMatch = raw.match(/T(\d{2}:\d{2})|\s(\d{2}:\d{2})/);
+        if (timeMatch) return timeMatch[1] || timeMatch[2];
+      }
+      if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+        return raw.toLocaleTimeString("es-VE", {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: true
+        });
+      }
+    }
+    return "";
+  },
+
+  getCompraUsuarioNombre(c) {
+    if (!c) return "Usuario";
+    const direct =
+      c.creado_por ||
+      c.usuario_nombre ||
+      c.cargado_por ||
+      c.vendedor_nombre ||
+      c.usuario ||
+      "";
+    if (direct && String(direct).trim()) return String(direct).trim();
+
+    const userId = c.creado_por_id ?? c.usuario_id;
+    if (userId !== undefined && userId !== null) {
+      const listaUsers = AppState.usuarios || [];
+      const found = listaUsers.find(u => Number(u.id) === Number(userId));
+      if (found) return found.nombre || found.full_name || found.email || `Usuario #${userId}`;
+    }
+
+    return "Usuario";
+  },
+
   formatFechaCorta(input) {
     const iso = this.getCompraFechaISO({ fecha_emision: input });
     if (typeof fmtFecha === "function") {
@@ -948,7 +999,7 @@ const ComprasModule = {
             <thead>
               <tr>
                 <th>DOCUMENTO</th>
-                <th>PROVEEDOR</th>
+                <th>PROVEEDOR / USUARIO / HORA</th>
                 <th>EMISIÓN / VENCE</th>
                 <th>TOTAL $</th>
                 <th>SALDO CXP $</th>
@@ -1026,10 +1077,21 @@ const ComprasModule = {
         ? 0
         : (c.saldo_cxp_usd !== undefined && c.saldo_cxp_usd !== null ? c.saldo_cxp_usd : c.total_usd);
 
+      const usuarioNombre = this.getCompraUsuarioNombre(c);
+      const horaStr = this.formatCompraHora(c);
+      const metaSubline = horaStr
+        ? `Cargado por: <strong>${escapeHtml(usuarioNombre)}</strong> · Hora: <strong>${escapeHtml(horaStr)}</strong>`
+        : `Cargado por: <strong>${escapeHtml(usuarioNombre)}</strong>`;
+
       return `
         <tr>
           <td><strong>${escapeHtml(c.numero_documento || c.id)}</strong></td>
-          <td>${escapeHtml(provMap[c.proveedor_id] || c.proveedor_nombre || "-")}</td>
+          <td>
+            <div>${escapeHtml(provMap[c.proveedor_id] || c.proveedor_nombre || "-")}</div>
+            <div style="font-size:0.72rem; color:#64748b; margin-top:1px;">
+              ${metaSubline}
+            </div>
+          </td>
           <td>${this.formatFechaCorta(c.fecha_emision || c.creado_en)}${venceText}</td>
           <td>${fmtUSD(c.total_usd)}</td>
           <td><strong>${fmtUSD(saldoCxp)}</strong></td>
