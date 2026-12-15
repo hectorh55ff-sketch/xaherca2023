@@ -86,6 +86,17 @@ const FacturacionModule = {
     return !rol;
   },
 
+  puedeAnularFactura() {
+    const user = AppState.user || {};
+    const rol = String(user.rol || user.role || user.perfil || user.tipo || "")
+      .trim()
+      .toUpperCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+
+    return ["ADMIN", "ADMINISTRADOR", "SUPERADMIN", "GERENTE", "OWNER", "DUENO"].includes(rol);
+  },
+
   getActiveProductos() {
     return (AppState.productos || []).filter(p => p.activo !== false);
   },
@@ -272,6 +283,32 @@ const FacturacionModule = {
       const vendedores = AppState.vendedores || [];
       const foundVend = vendedores.find(v => Number(v.id) === Number(vendId));
       if (foundVend) return foundVend.nombre || foundVend.full_name || `Vendedor #${vendId}`;
+    }
+
+    return "Sin asignar";
+  },
+
+  getFacturaVendedorNombre(fac, cli = null) {
+    if (!fac && !cli) return "Sin asignar";
+
+    const direct =
+      fac?.vendedor_nombre ||
+      fac?.vendedor ||
+      fac?.asesor_nombre ||
+      "";
+    if (direct && String(direct).trim()) return String(direct).trim();
+
+    if (fac?.pedido_id) {
+      const ped = (AppState.pedidos || []).find(p => Number(p.id) === Number(fac.pedido_id));
+      if (ped) {
+        const nomPed = this.getPedidoVendedorNombre(ped, cli);
+        if (nomPed && nomPed !== "Sin asignar") return nomPed;
+      }
+    }
+
+    if (cli) {
+      const nomCli = this.getPedidoVendedorNombre(null, cli);
+      if (nomCli && nomCli !== "Sin asignar") return nomCli;
     }
 
     return "Sin asignar";
@@ -633,6 +670,129 @@ const FacturacionModule = {
     return { error: { message: "No se pudo insertar el detalle de la factura" } };
   },
 
+  async anularFactura(facturaId) {
+    if (!this.puedeAnularFactura()) {
+      return showToast("Solo usuarios con rol Admin o Gerente pueden anular facturas", "error");
+    }
+
+    const fid = parseInt(facturaId, 10);
+    if (!fid) return;
+
+    const fac = (AppState.facturas || []).find(f => Number(f.id) === fid);
+    if (!fac) {
+      return showToast("No se encontró la factura", "error");
+    }
+
+    const estadoActual = String(fac.estado || "").trim().toUpperCase();
+    if (estadoActual === "ANULADA") {
+      return showToast("Esta factura ya está anulada", "warning");
+    }
+
+    const totalUsd = Number(fac.total_usd || 0);
+    const saldoUsd = Number(fac.saldo_pendiente_usd ?? totalUsd);
+    if (estadoActual === "PAGADA" || (totalUsd > 0 && saldoUsd < totalUsd - 0.009)) {
+      return showToast("No se puede anular una factura que ya tiene cobros o pagos aplicados", "error");
+    }
+
+    const numFac = fac.numero_factura || `FAC-${fid}`;
+    const motivoRaw = prompt(`Motivo para anular la factura ${numFac} (se devolverán los productos al inventario):`, "Error en facturación");
+    if (motivoRaw === null) return;
+    const motivo = String(motivoRaw || "").trim() || "Anulación administrativa";
+
+    const usuarioNombre = (AppState.user && AppState.user.nombre) || "Admin/Gerente";
+
+    try {
+      const dets = (AppState.facturasDetalle || []).filter(d => Number(d.factura_id) === fid);
+      const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
+
+      // 1. Devolver unidades al inventario y registrar movimiento en kardex
+      for (const d of dets) {
+        if (!d.producto_id) continue;
+        const prod = prodMap[Number(d.producto_id)];
+        const factor = Math.max(1, Number(prod?.unidades_por_empaque || 1));
+        const undsDevolver = Number(
+          d.unidades_totales ??
+          (d.venta_por_unidad ? Number(d.cantidad || 0) : Number(d.cantidad || 0) * factor)
+        );
+
+        if (undsDevolver > 0 && prod) {
+          const stockActual = Number(prod.stock_unidades || 0);
+          const nuevoStock = stockActual + undsDevolver;
+
+          await supabaseClient
+            .from("productos")
+            .update({ stock_unidades: nuevoStock })
+            .eq("id", prod.id);
+
+          prod.stock_unidades = nuevoStock;
+
+          await supabaseClient
+            .from("kardex_productos")
+            .insert([{
+              producto_id: prod.id,
+              tipo_movimiento: "DEVOLUCION_ANULACION_FACTURA",
+              cantidad_unidades: undsDevolver,
+              stock_resultante: nuevoStock,
+              referencia: numFac,
+              usuario_nombre: usuarioNombre
+            }]);
+        }
+
+        // 2. Reversar casilleros prestados en esta factura si aplica
+        const cantCas = Number(d.cantidad_casilleros || 0);
+        if (cantCas > 0 && d.tipo_casillero_id && fac.cliente_id) {
+          await supabaseClient
+            .from("movimientos_casilleros")
+            .insert([{
+              entidad: "CLIENTE",
+              cliente_id: Number(fac.cliente_id),
+              tipo_casillero_id: Number(d.tipo_casillero_id),
+              tipo_movimiento: "DEVOLUCION_ANULACION_FACTURA",
+              cantidad: cantCas,
+              monto_bs: 0,
+              referencia: numFac,
+              usuario_nombre: usuarioNombre,
+              fecha_movimiento: new Date().toISOString()
+            }]);
+        }
+      }
+
+      // 3. Marcar factura como ANULADA con saldo 0 y observación
+      const obsAnterior = String(fac.observaciones || "").trim();
+      const nuevaObs = obsAnterior
+        ? `${obsAnterior} | ANULADA (${usuarioNombre}): ${motivo}`
+        : `ANULADA (${usuarioNombre}): ${motivo}`;
+
+      const { error: updErr } = await supabaseClient
+        .from("facturas")
+        .update({
+          estado: "ANULADA",
+          saldo_pendiente_usd: 0,
+          observaciones: nuevaObs
+        })
+        .eq("id", fid);
+
+      if (updErr) {
+        return showToast(`No se pudo anular la factura ${numFac}: ${updErr.message}`, "error");
+      }
+
+      fac.estado = "ANULADA";
+      fac.saldo_pendiente_usd = 0;
+      fac.observaciones = nuevaObs;
+
+      if (typeof DB !== "undefined" && typeof DB.loadAll === "function") {
+        await DB.loadAll();
+      }
+
+      const container = document.getElementById("module-container");
+      if (container) this.render(container);
+
+      showToast(`Factura ${numFac} anulada y productos devueltos al inventario`, "success");
+    } catch (err) {
+      showToast(`Error al anular factura: ${err.message || err}`, "error");
+    }
+  },
+
   getPrecioProducto(prod, cliente, ventaPorUnidad = false) {
     if (!prod) return 0;
     const tipo = (cliente && cliente.tipo_cliente) || "normal";
@@ -817,7 +977,8 @@ const FacturacionModule = {
         const cli = cliMap[Number(f.cliente_id)];
         const cliNom = String(cli?.razon_social || f.cliente_nombre || "").toLowerCase();
         const cliRif = String(cli?.rif_cedula || "").toLowerCase();
-        if (!numFac.includes(q) && !cliNom.includes(q) && !cliRif.includes(q)) {
+        const vendNom = String(this.getFacturaVendedorNombre(f, cli) || "").toLowerCase();
+        if (!numFac.includes(q) && !cliNom.includes(q) && !cliRif.includes(q) && !vendNom.includes(q)) {
           return false;
         }
       }
@@ -829,6 +990,7 @@ const FacturacionModule = {
   renderFacturasRows(facturasList) {
     const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [Number(c.id), c]));
     const isDefaultToday = !this.hasActiveFacturasSearch();
+    const puedeAnular = this.puedeAnularFactura();
 
     const ordenadas = [...(facturasList || [])].sort((a, b) => {
       const da = new Date(a.created_at || a.fecha_creacion || a.fecha_emision || 0).getTime();
@@ -848,19 +1010,32 @@ const FacturacionModule = {
     return rowsToShow.map(f => {
       const cli = cliMap[Number(f.cliente_id)];
       const estado = String(f.estado || "PENDIENTE").trim().toUpperCase();
+      const vendedorNombre = this.getFacturaVendedorNombre(f, cli);
+      const totalUsd = Number(f.total_usd || 0);
+      const saldoUsd = Number(f.saldo_pendiente_usd ?? totalUsd);
+      const esAnulable = puedeAnular && estado !== "ANULADA" && estado !== "PAGADA" && (totalUsd <= 0 || saldoUsd >= totalUsd - 0.009);
+
       return `
-        <tr>
+        <tr style="${estado === "ANULADA" ? "opacity:0.72;" : ""}">
           <td><strong>${escapeHtml(f.numero_factura || f.id)}</strong></td>
-          <td>${escapeHtml(cli ? cli.razon_social : "Cliente #" + f.cliente_id)}</td>
+          <td>
+            <div>${escapeHtml(cli ? cli.razon_social : "Cliente #" + f.cliente_id)}</div>
+            <div style="font-size:0.72rem; color:#64748b; margin-top:1px;">
+              Vendedor: <strong>${escapeHtml(vendedorNombre)}</strong>
+            </div>
+          </td>
           <td>${fmtFecha(f.fecha_emision)}</td>
           <td>${fmtFecha(f.fecha_vencimiento)}</td>
           <td>${escapeHtml(f.condicion_pago || "-")}</td>
-          <td><strong>${fmtUSD(f.total_usd || 0)}</strong></td>
-          <td>${fmtUSD(f.saldo_pendiente_usd ?? f.total_usd ?? 0)}</td>
+          <td><strong>${fmtUSD(totalUsd)}</strong></td>
+          <td>${fmtUSD(saldoUsd)}</td>
           <td><span class="badge ${estado === "PAGADA" ? "badge-success" : (estado === "ANULADA" ? "badge-danger" : "badge-warning")}">${escapeHtml(estado || "PENDIENTE")}</span></td>
           <td class="actions-cell">
             <button type="button" class="btn btn-primary btn-sm" onclick="FacturacionModule.imprimirFactura(${f.id}, false)">🖨️ 2 Copias</button>
             <button type="button" class="btn btn-outline btn-sm" onclick="ClientesModule && ClientesModule.viewFacturaDetalle && ClientesModule.viewFacturaDetalle(${f.id})">Ver</button>
+            ${esAnulable
+              ? `<button type="button" class="btn btn-danger btn-sm" onclick="FacturacionModule.anularFactura(${f.id})">Anular</button>`
+              : ""}
           </td>
         </tr>
       `;
@@ -1172,8 +1347,8 @@ const FacturacionModule = {
 
         <div class="grid-4" style="margin-bottom:14px;">
           <div class="form-group">
-            <label for="flt-fac-buscar">Buscar N° Factura o Cliente</label>
-            <input type="text" id="flt-fac-buscar" placeholder="Ej: FAC-000019 o cliente..." />
+            <label for="flt-fac-buscar">Buscar N° Factura, Cliente o Vendedor</label>
+            <input type="text" id="flt-fac-buscar" placeholder="Ej: FAC-000019, cliente o vendedor..." />
           </div>
 
           <div class="form-group">
@@ -1655,10 +1830,9 @@ const FacturacionModule = {
 
       const totalBs = totalUsd * tasaCambio;
       const usuarioNombre = (AppState.user && AppState.user.nombre) || "Sistema";
-      const vendedorNombre =
-        (pedObj && pedObj.vendedor_nombre) ||
-        cliObj.vendedor_nombre ||
-        usuarioNombre;
+      const vendedorNombre = this.getPedidoVendedorNombre(pedObj, cliObj) !== "Sin asignar"
+        ? this.getPedidoVendedorNombre(pedObj, cliObj)
+        : usuarioNombre;
 
       const itemsSnapshot = [...this.items];
       const itemsEspeciales = itemsSnapshot.filter(it => it.precio_especial);
