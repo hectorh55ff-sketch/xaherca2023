@@ -80,14 +80,64 @@ const AjusteInventarioVaciosModule = {
     return Number((typeof AppState !== "undefined" && AppState.tasaActual) || 1);
   },
 
+  obtenerClientesActivos() {
+    return ((typeof AppState !== "undefined" && AppState.clientes) || [])
+      .filter(c => c && c.activo !== false);
+  },
+
+  renderOpcionesCliente(filtroTexto = "", clienteSeleccionadoId = "") {
+    const q = String(filtroTexto || "").trim().toLowerCase();
+    const clientes = this.obtenerClientesActivos();
+    const selIdNum = Number(clienteSeleccionadoId || 0);
+
+    const filtrados = clientes.filter(c => {
+      if (selIdNum && Number(c.id) === selIdNum) return true;
+      if (!q) return true;
+      const nombre = String(c.razon_social || c.nombre || "").toLowerCase();
+      const rif = String(c.rif_cedula || c.rif || "").toLowerCase();
+      const idStr = String(c.id || "");
+      return nombre.includes(q) || rif.includes(q) || idStr.includes(q);
+    });
+
+    const opciones = filtrados.map(c => {
+      const label = c.razon_social || c.nombre || `Cliente #${c.id}`;
+      const selected = selIdNum && Number(c.id) === selIdNum ? " selected" : "";
+      return `<option value="${c.id}"${selected}>${escapeHtml(label)}</option>`;
+    });
+
+    return `<option value="">-- Seleccionar cliente (${filtrados.length}) --</option>${opciones.join("")}`;
+  },
+
+  filtrarSelectorCliente() {
+    const inputBuscar = document.getElementById("ajv-cliente-buscar");
+    const selectCli = document.getElementById("ajv-cliente");
+    if (!selectCli) return;
+
+    const currentVal = selectCli.value || "";
+    const q = (inputBuscar?.value || "").trim().toLowerCase();
+    selectCli.innerHTML = this.renderOpcionesCliente(q, currentVal);
+
+    if (!currentVal && q) {
+      const clientes = this.obtenerClientesActivos();
+      const matches = clientes.filter(c => {
+        const nombre = String(c.razon_social || c.nombre || "").toLowerCase();
+        const rif = String(c.rif_cedula || c.rif || "").toLowerCase();
+        return nombre.includes(q) || rif.includes(q);
+      });
+      if (matches.length === 1) {
+        selectCli.value = String(matches[0].id);
+      }
+    }
+
+    this.actualizarPreview();
+  },
+
   // =========================================================================
   // 2. RENDER PRINCIPAL (FORMULARIO + BITÁCORA DE AUDITORÍA)
   // =========================================================================
   render(container) {
     if (!container) return;
 
-    const clientes = ((typeof AppState !== "undefined" && AppState.clientes) || [])
-      .filter(c => c && c.activo !== false);
     const tiposCasillero = (typeof AppState !== "undefined" && AppState.tiposCasillero) || [];
     const usuario = this.obtenerUsuarioActual();
     const hoy = this.fechaHoyISO();
@@ -111,9 +161,15 @@ const AjusteInventarioVaciosModule = {
           <div class="grid-4">
             <div class="form-group">
               <label>Cliente</label>
+              <input
+                type="text"
+                id="ajv-cliente-buscar"
+                placeholder="Escribir nombre o RIF para filtrar..."
+                autocomplete="off"
+                style="margin-bottom:6px;"
+              />
               <select id="ajv-cliente" required>
-                <option value="">-- Seleccionar cliente --</option>
-                ${clientes.map(c => `<option value="${c.id}">${escapeHtml(c.razon_social || c.nombre || `Cliente #${c.id}`)}</option>`).join("")}
+                ${this.renderOpcionesCliente("", "")}
               </select>
             </div>
 
@@ -341,6 +397,24 @@ const AjusteInventarioVaciosModule = {
   // 4. EVENTOS, GUARDADO Y REVERSIÓN AUDITABLE
   // =========================================================================
   enlazarEventos() {
+    const buscarCliEl = document.getElementById("ajv-cliente-buscar");
+    if (buscarCliEl) {
+      buscarCliEl.addEventListener("input", () => this.filtrarSelectorCliente());
+      buscarCliEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          const selectCli = document.getElementById("ajv-cliente");
+          if (selectCli && !selectCli.value) {
+            const firstOption = Array.from(selectCli.options).find(opt => opt.value !== "");
+            if (firstOption) {
+              e.preventDefault();
+              selectCli.value = firstOption.value;
+              this.actualizarPreview();
+            }
+          }
+        }
+      });
+    }
+
     ["ajv-cliente", "ajv-casillero", "ajv-cantidad", "ajv-fecha"].forEach(id => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -373,6 +447,12 @@ const AjusteInventarioVaciosModule = {
   limpiarFormulario() {
     const form = document.getElementById("form-ajuste-vacios");
     if (form) form.reset();
+
+    const buscarCliEl = document.getElementById("ajv-cliente-buscar");
+    if (buscarCliEl) buscarCliEl.value = "";
+
+    const selectCli = document.getElementById("ajv-cliente");
+    if (selectCli) selectCli.innerHTML = this.renderOpcionesCliente("", "");
 
     const fechaEl = document.getElementById("ajv-fecha");
     if (fechaEl) fechaEl.value = this.fechaHoyISO();
@@ -409,7 +489,6 @@ const AjusteInventarioVaciosModule = {
     const ahoraISO = new Date().toISOString();
     const fechaMovISO = `${String(fechaCorte).slice(0, 10)}T12:00:00`;
 
-    // 1. Guarda el registro auditable en ajustes_vacios_iniciales
     const { data: creado, error: errAudit } = await supabaseClient
       .from("ajustes_vacios_iniciales")
       .insert([{
@@ -433,8 +512,6 @@ const AjusteInventarioVaciosModule = {
       return showToast(`Error al guardar auditoría: ${errAudit.message}`, "error");
     }
 
-    // 2. Registra el saldo inicial de vacíos en movimientos_casilleros con su monto_bs
-    //    para sumarse al saldo pendiente de casilleros del cliente sin tocar facturas previas.
     const { error: errMov } = await supabaseClient
       .from("movimientos_casilleros")
       .insert([{
