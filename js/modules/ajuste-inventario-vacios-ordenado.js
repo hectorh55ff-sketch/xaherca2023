@@ -85,49 +85,84 @@ const AjusteInventarioVaciosModule = {
       .filter(c => c && c.activo !== false);
   },
 
-  renderOpcionesCliente(filtroTexto = "", clienteSeleccionadoId = "") {
+  obtenerClientesFiltrados(filtroTexto = "") {
     const q = String(filtroTexto || "").trim().toLowerCase();
     const clientes = this.obtenerClientesActivos();
-    const selIdNum = Number(clienteSeleccionadoId || 0);
+    if (!q) return clientes;
 
-    const filtrados = clientes.filter(c => {
-      if (selIdNum && Number(c.id) === selIdNum) return true;
-      if (!q) return true;
+    return clientes.filter(c => {
       const nombre = String(c.razon_social || c.nombre || "").toLowerCase();
       const rif = String(c.rif_cedula || c.rif || "").toLowerCase();
+      const zona = String(c.zona_ruta || "").toLowerCase();
       const idStr = String(c.id || "");
-      return nombre.includes(q) || rif.includes(q) || idStr.includes(q);
+      return nombre.includes(q) || rif.includes(q) || zona.includes(q) || idStr.includes(q);
     });
-
-    const opciones = filtrados.map(c => {
-      const label = c.razon_social || c.nombre || `Cliente #${c.id}`;
-      const selected = selIdNum && Number(c.id) === selIdNum ? " selected" : "";
-      return `<option value="${c.id}"${selected}>${escapeHtml(label)}</option>`;
-    });
-
-    return `<option value="">-- Seleccionar cliente (${filtrados.length}) --</option>${opciones.join("")}`;
   },
 
-  filtrarSelectorCliente() {
-    const inputBuscar = document.getElementById("ajv-cliente-buscar");
-    const selectCli = document.getElementById("ajv-cliente");
-    if (!selectCli) return;
+  renderDropdownClientes(filtroTexto = "") {
+    const dropdown = document.getElementById("ajv-cliente-dropdown");
+    if (!dropdown) return;
 
-    const currentVal = selectCli.value || "";
-    const q = (inputBuscar?.value || "").trim().toLowerCase();
-    selectCli.innerHTML = this.renderOpcionesCliente(q, currentVal);
+    const lista = this.obtenerClientesFiltrados(filtroTexto);
+    const idActual = Number(document.getElementById("ajv-cliente")?.value || 0);
 
-    if (!currentVal && q) {
-      const clientes = this.obtenerClientesActivos();
-      const matches = clientes.filter(c => {
-        const nombre = String(c.razon_social || c.nombre || "").toLowerCase();
-        const rif = String(c.rif_cedula || c.rif || "").toLowerCase();
-        return nombre.includes(q) || rif.includes(q);
-      });
-      if (matches.length === 1) {
-        selectCli.value = String(matches[0].id);
-      }
+    if (!lista.length) {
+      dropdown.innerHTML = `<div style="padding:10px 12px; font-size:0.82rem; color:#64748b;">No se encontraron clientes con ese criterio.</div>`;
+      dropdown.classList.remove("hidden");
+      return;
     }
+
+    dropdown.innerHTML = lista.map(c => {
+      const nombre = c.razon_social || c.nombre || `Cliente #${c.id}`;
+      const rif = c.rif_cedula || c.rif || "";
+      const activa = idActual && Number(c.id) === idActual;
+      return `
+        <button
+          type="button"
+          class="ajv-cli-option"
+          data-id="${c.id}"
+          style="
+            width:100%;
+            text-align:left;
+            border:0;
+            border-bottom:1px solid #f1f5f9;
+            background:${activa ? "#eff6ff" : "#ffffff"};
+            padding:8px 12px;
+            cursor:pointer;
+            display:flex;
+            justify-content:space-between;
+            align-items:center;
+            gap:10px;
+            font-size:0.83rem;
+          "
+        >
+          <strong style="color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(nombre)}</strong>
+          <span style="color:#64748b; font-size:0.76rem; white-space:nowrap;">${escapeHtml(rif || `#${c.id}`)}</span>
+        </button>
+      `;
+    }).join("");
+
+    dropdown.classList.remove("hidden");
+
+    dropdown.querySelectorAll(".ajv-cli-option").forEach(btn => {
+      btn.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        const cliId = btn.dataset.id;
+        this.seleccionarCliente(cliId);
+      });
+    });
+  },
+
+  seleccionarCliente(clienteId) {
+    const hiddenInput = document.getElementById("ajv-cliente");
+    const searchInput = document.getElementById("ajv-cliente-input");
+    const dropdown = document.getElementById("ajv-cliente-dropdown");
+
+    if (hiddenInput) hiddenInput.value = clienteId ? String(clienteId) : "";
+    if (searchInput) {
+      searchInput.value = clienteId ? this.obtenerNombreCliente(clienteId) : "";
+    }
+    if (dropdown) dropdown.classList.add("hidden");
 
     this.actualizarPreview();
   },
@@ -159,18 +194,54 @@ const AjusteInventarioVaciosModule = {
 
         <form id="form-ajuste-vacios">
           <div class="grid-4">
-            <div class="form-group">
+            <div class="form-group" style="position:relative;">
               <label>Cliente</label>
-              <input
-                type="text"
-                id="ajv-cliente-buscar"
-                placeholder="Escribir nombre o RIF para filtrar..."
-                autocomplete="off"
-                style="margin-bottom:6px;"
-              />
-              <select id="ajv-cliente" required>
-                ${this.renderOpcionesCliente("", "")}
-              </select>
+              <input type="hidden" id="ajv-cliente" value="" />
+              <div style="position:relative; display:flex; align-items:center;">
+                <input
+                  type="text"
+                  id="ajv-cliente-input"
+                  placeholder="Buscar cliente por nombre o RIF..."
+                  autocomplete="off"
+                  style="width:100%; padding-right:30px;"
+                  required
+                />
+                <button
+                  type="button"
+                  id="ajv-cliente-toggle"
+                  aria-label="Mostrar clientes"
+                  style="
+                    position:absolute;
+                    right:4px;
+                    top:50%;
+                    transform:translateY(-50%);
+                    border:0;
+                    background:transparent;
+                    color:#475569;
+                    cursor:pointer;
+                    padding:4px 6px;
+                    font-size:0.8rem;
+                  "
+                >▼</button>
+              </div>
+              <div
+                id="ajv-cliente-dropdown"
+                class="hidden"
+                style="
+                  position:absolute;
+                  top:100%;
+                  left:0;
+                  right:0;
+                  z-index:40;
+                  max-height:240px;
+                  overflow-y:auto;
+                  background:#ffffff;
+                  border:1px solid #cbd5e1;
+                  border-radius:8px;
+                  box-shadow:0 10px 25px rgba(15,23,42,0.14);
+                  margin-top:4px;
+                "
+              ></div>
             </div>
 
             <div class="form-group">
@@ -397,25 +468,54 @@ const AjusteInventarioVaciosModule = {
   // 4. EVENTOS, GUARDADO Y REVERSIÓN AUDITABLE
   // =========================================================================
   enlazarEventos() {
-    const buscarCliEl = document.getElementById("ajv-cliente-buscar");
-    if (buscarCliEl) {
-      buscarCliEl.addEventListener("input", () => this.filtrarSelectorCliente());
-      buscarCliEl.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          const selectCli = document.getElementById("ajv-cliente");
-          if (selectCli && !selectCli.value) {
-            const firstOption = Array.from(selectCli.options).find(opt => opt.value !== "");
-            if (firstOption) {
-              e.preventDefault();
-              selectCli.value = firstOption.value;
-              this.actualizarPreview();
-            }
+    const searchInput = document.getElementById("ajv-cliente-input");
+    const hiddenInput = document.getElementById("ajv-cliente");
+    const dropdown = document.getElementById("ajv-cliente-dropdown");
+    const toggleBtn = document.getElementById("ajv-cliente-toggle");
+
+    if (searchInput) {
+      searchInput.addEventListener("focus", () => {
+        this.renderDropdownClientes(searchInput.value);
+      });
+
+      searchInput.addEventListener("input", () => {
+        if (hiddenInput) hiddenInput.value = "";
+        this.renderDropdownClientes(searchInput.value);
+        this.actualizarPreview();
+      });
+
+      searchInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && dropdown) {
+          dropdown.classList.add("hidden");
+        } else if (e.key === "Enter") {
+          const lista = this.obtenerClientesFiltrados(searchInput.value);
+          if (lista.length === 1) {
+            e.preventDefault();
+            this.seleccionarCliente(lista[0].id);
           }
+        }
+      });
+
+      searchInput.addEventListener("blur", () => {
+        setTimeout(() => {
+          if (dropdown) dropdown.classList.add("hidden");
+        }, 150);
+      });
+    }
+
+    if (toggleBtn && searchInput) {
+      toggleBtn.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        if (dropdown && !dropdown.classList.contains("hidden")) {
+          dropdown.classList.add("hidden");
+        } else {
+          searchInput.focus();
+          this.renderDropdownClientes(searchInput.value);
         }
       });
     }
 
-    ["ajv-cliente", "ajv-casillero", "ajv-cantidad", "ajv-fecha"].forEach(id => {
+    ["ajv-casillero", "ajv-cantidad", "ajv-fecha"].forEach(id => {
       const el = document.getElementById(id);
       if (!el) return;
       el.addEventListener("input", () => this.actualizarPreview());
@@ -448,11 +548,14 @@ const AjusteInventarioVaciosModule = {
     const form = document.getElementById("form-ajuste-vacios");
     if (form) form.reset();
 
-    const buscarCliEl = document.getElementById("ajv-cliente-buscar");
-    if (buscarCliEl) buscarCliEl.value = "";
+    const hiddenCli = document.getElementById("ajv-cliente");
+    if (hiddenCli) hiddenCli.value = "";
 
-    const selectCli = document.getElementById("ajv-cliente");
-    if (selectCli) selectCli.innerHTML = this.renderOpcionesCliente("", "");
+    const searchCli = document.getElementById("ajv-cliente-input");
+    if (searchCli) searchCli.value = "";
+
+    const dropdown = document.getElementById("ajv-cliente-dropdown");
+    if (dropdown) dropdown.classList.add("hidden");
 
     const fechaEl = document.getElementById("ajv-fecha");
     if (fechaEl) fechaEl.value = this.fechaHoyISO();
@@ -477,8 +580,11 @@ const AjusteInventarioVaciosModule = {
     const motivo = (document.getElementById("ajv-motivo")?.value || "").trim() || "Stock inicial de vacíos pendientes";
     const referencia = (document.getElementById("ajv-referencia")?.value || "").trim() || "AJUSTE_INICIAL_VACIOS";
 
-    if (!clienteId || !tipoCasilleroId || !cantidad || cantidad <= 0) {
-      return showToast("Selecciona un cliente, un casillero y una cantidad mayor a 0", "error");
+    if (!clienteId) {
+      return showToast("Selecciona un cliente de la lista desplegable", "error");
+    }
+    if (!tipoCasilleroId || !cantidad || cantidad <= 0) {
+      return showToast("Selecciona un casillero y una cantidad mayor a 0", "error");
     }
 
     const usuario = this.obtenerUsuarioActual();
