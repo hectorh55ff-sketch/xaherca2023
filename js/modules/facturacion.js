@@ -220,6 +220,110 @@ const FacturacionModule = {
     if (inpEl) inpEl.value = this.formatProductoDisplayLabel(p);
   },
 
+  getPedidoVendedorNombre(pedido, cli = null) {
+    if (!pedido && !cli) return "Sin asignar";
+
+    const direct =
+      pedido?.vendedor_nombre ||
+      pedido?.vendedor ||
+      pedido?.usuario_nombre ||
+      pedido?.creado_por ||
+      pedido?.asesor_nombre ||
+      cli?.vendedor_nombre ||
+      cli?.vendedor ||
+      "";
+    if (direct && String(direct).trim()) return String(direct).trim();
+
+    const vendId =
+      pedido?.vendedor_id ??
+      pedido?.usuario_id ??
+      pedido?.creado_por_id ??
+      cli?.vendedor_id ??
+      cli?.usuario_id ??
+      null;
+
+    if (vendId !== undefined && vendId !== null && vendId !== "") {
+      const usuarios = AppState.usuarios || [];
+      const foundUser = usuarios.find(u => Number(u.id) === Number(vendId));
+      if (foundUser) return foundUser.nombre || foundUser.full_name || foundUser.usuario || `Vendedor #${vendId}`;
+
+      const vendedores = AppState.vendedores || [];
+      const foundVend = vendedores.find(v => Number(v.id) === Number(vendId));
+      if (foundVend) return foundVend.nombre || foundVend.full_name || `Vendedor #${vendId}`;
+    }
+
+    return "Sin asignar";
+  },
+
+  formatPedidoHora(pedido) {
+    if (!pedido) return "";
+
+    const candidatos = [
+      pedido.hora_pedido,
+      pedido.hora,
+      pedido.created_at,
+      pedido.fecha_creacion,
+      pedido.fecha_registro,
+      pedido.registrado_en,
+      pedido.fecha_pedido,
+      pedido.fecha_emision,
+      pedido.fecha
+    ];
+
+    for (const raw of candidatos) {
+      if (!raw) continue;
+
+      if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) continue;
+
+        const horaSolaMatch = trimmed.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM|a\.\s*m\.|p\.\s*m\.))?$/i);
+        if (horaSolaMatch) {
+          let hh = parseInt(horaSolaMatch[1], 10);
+          const mm = horaSolaMatch[2];
+          const ampmRaw = (horaSolaMatch[4] || "").toLowerCase().replace(/\s+/g, "");
+          let period = "";
+          if (ampmRaw.startsWith("p")) period = "p. m.";
+          else if (ampmRaw.startsWith("a")) period = "a. m.";
+          else {
+            period = hh >= 12 ? "p. m." : "a. m.";
+            hh = hh % 12 || 12;
+          }
+          return `${String(hh).padStart(2, "0")}:${mm} ${period}`;
+        }
+
+        const normalized = trimmed.replace(" ", "T");
+        const d = new Date(normalized);
+        if (!Number.isNaN(d.getTime())) {
+          return d.toLocaleTimeString("es-VE", {
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: true
+          });
+        }
+
+        const isoTimeMatch = trimmed.match(/[T\s](\d{2}):(\d{2})/);
+        if (isoTimeMatch) {
+          let hh = parseInt(isoTimeMatch[1], 10);
+          const mm = isoTimeMatch[2];
+          const period = hh >= 12 ? "p. m." : "a. m.";
+          hh = hh % 12 || 12;
+          return `${String(hh).padStart(2, "0")}:${mm} ${period}`;
+        }
+      }
+
+      if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+        return raw.toLocaleTimeString("es-VE", {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: true
+        });
+      }
+    }
+
+    return "";
+  },
+
   getFechaPedido(pedido) {
     if (!pedido) return "-";
 
@@ -695,7 +799,7 @@ const FacturacionModule = {
               <thead>
                 <tr>
                   <th>N° Pedido</th>
-                  <th>Cliente</th>
+                  <th>Cliente / Vendedor / Hora</th>
                   <th>Fecha</th>
                   <th>Condición</th>
                   <th>Total $</th>
@@ -709,10 +813,21 @@ const FacturacionModule = {
                   const isSel = Number(this.selectedPedidoId) === Number(p.id);
                   const totalPed = this.getTotalPedido(p);
                   const fechaPed = this.getFechaPedido(p);
+                  const vendedorNombre = this.getPedidoVendedorNombre(p, cli);
+                  const horaStr = this.formatPedidoHora(p);
+                  const metaSubline = horaStr
+                    ? `Vendedor: <strong>${escapeHtml(vendedorNombre)}</strong> · Hora: <strong>${escapeHtml(horaStr)}</strong>`
+                    : `Vendedor: <strong>${escapeHtml(vendedorNombre)}</strong>`;
+
                   return `
                     <tr style="${isSel ? "background:#eff6ff;" : ""}">
                       <td><strong>${escapeHtml(p.numero_pedido || "PED-" + p.id)}</strong></td>
-                      <td>${escapeHtml(cli ? cli.razon_social : "Cliente #" + p.cliente_id)}</td>
+                      <td>
+                        <div>${escapeHtml(cli ? cli.razon_social : "Cliente #" + p.cliente_id)}</div>
+                        <div style="font-size:0.72rem; color:#64748b; margin-top:1px;">
+                          ${metaSubline}
+                        </div>
+                      </td>
                       <td>${escapeHtml(fechaPed)}</td>
                       <td>${escapeHtml(p.condicion_pago || "-")}</td>
                       <td><strong>${fmtUSD(totalPed)}</strong></td>
