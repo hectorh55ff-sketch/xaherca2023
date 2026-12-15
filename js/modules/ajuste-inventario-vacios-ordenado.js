@@ -1,509 +1,332 @@
-const AjusteInventarioVaciosModule = {
-  // =========================================================================
-  // 1. ESTADO Y UTILIDADES DE FECHA / USUARIO
-  // =========================================================================
-  estado: {
-    historial: []
+const MODULES = {
+  admin: { title: "Administrativo", handler: AdminModule },
+  clientes: { title: "Clientes", handler: ClientesModule },
+  productos: { title: "Productos y Casilleros", handler: ProductosModule },
+  compras: { title: "Compras y Cuentas por Pagar", handler: ComprasModule },
+  "ajuste-inventario-vacios": {
+    title: "Ajuste de Inventario — Vacíos Iniciales",
+    handler: typeof AjusteInventarioVaciosModule !== "undefined" ? AjusteInventarioVaciosModule : null
   },
+  pedidos: { title: "Pedidos (Preventa)", handler: PedidosModule },
+  facturacion: { title: "Facturación", handler: FacturacionModule },
+  consolidacion: { title: "Consolidación de Carga", handler: ConsolidacionModule },
+  cobranza: { title: "Cobranza y Pagos a Proveedores", handler: CobranzaModule },
+  reportes: { title: "Reportes y Análisis", handler: ReportesModule }
+};
 
-  fechaHoyISO() {
-    const ahora = new Date();
-    const y = ahora.getFullYear();
-    const m = String(ahora.getMonth() + 1).padStart(2, "0");
-    const d = String(ahora.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
-  },
+const SESSION_STORAGE_KEY = "distrierp_session_user_v1";
 
-  normalizarFechaISO(valor) {
-    if (!valor) return "";
-    if (typeof valor === "string" && /^\d{4}-\d{2}-\d{2}/.test(valor.trim())) {
-      return valor.trim().slice(0, 10);
+function showToast(msg, type = "info") {
+  const el = document.getElementById("global-feedback");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = `toast ${type}`;
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => {
+    el.className = "toast hidden";
+  }, 3500);
+}
+
+function openModal(title, html) {
+  document.getElementById("modal-title").textContent = title;
+  document.getElementById("modal-body").innerHTML = html;
+  document.getElementById("modal-overlay").classList.remove("hidden");
+}
+
+function closeModal() {
+  document.getElementById("modal-overlay").classList.add("hidden");
+}
+
+function savePersistedUser(userObj) {
+  try {
+    if (userObj) {
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(userObj));
+    } else {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
     }
-    const f = valor instanceof Date ? valor : new Date(valor);
-    if (Number.isNaN(f.getTime())) return "";
-    const y = f.getFullYear();
-    const m = String(f.getMonth() + 1).padStart(2, "0");
-    const d = String(f.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
+  } catch (_) {}
+}
+
+function readPersistedUser() {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function parseUserPerms(rawPerms) {
+  if (!rawPerms) return null;
+  if (typeof rawPerms === "string") {
+    try {
+      return JSON.parse(rawPerms);
+    } catch (_) {
+      return null;
+    }
+  }
+  return typeof rawPerms === "object" ? rawPerms : null;
+}
+
+function resolveUserRoleName(userObj) {
+  if (!userObj) return "Usuario";
+  if (userObj.rol_nombre) return userObj.rol_nombre;
+  if (userObj.rol) return userObj.rol;
+  const roles = (typeof AppState !== "undefined" && Array.isArray(AppState.roles)) ? AppState.roles : [];
+  const found = roles.find(r => Number(r.id) === Number(userObj.rol_id));
+  return found ? found.nombre : "Usuario";
+}
+
+function safeHasPerm(mod, action = "ver") {
+  const u = (typeof AppState !== "undefined" && AppState.user) || null;
+  if (!u || u.activo === false) return false;
+
+  let modKey = String(mod || "").trim().toLowerCase();
+  if (modKey === "ajuste-inventario-vacios") {
+    modKey = "compras";
+  }
+  const actKey = String(action || "ver").trim().toLowerCase();
+  const perms = parseUserPerms(u.permisos);
+
+  // Si el usuario tiene permisos explícitos configurados, respetar estrictamente lo tildado/destildado
+  if (perms && perms[modKey] && typeof perms[modKey] === "object") {
+    if (Object.prototype.hasOwnProperty.call(perms[modKey], actKey)) {
+      return perms[modKey][actKey] === true;
+    }
+    if (actKey !== "ver" && Object.prototype.hasOwnProperty.call(perms[modKey], "ver")) {
+      return perms[modKey].ver === true;
+    }
+    return false;
+  }
+
+  // Si tiene objeto de permisos pero el módulo no está habilitado allí, denegar
+  if (perms && Object.keys(perms).length > 0) {
+    return false;
+  }
+
+  // Respaldo solo si el usuario no tiene matriz de permisos guardada
+  if (typeof hasPerm === "function") {
+    try {
+      return Boolean(hasPerm(modKey, actKey));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+const App = {
+  hasUserPerm(mod, action = "ver") {
+    return safeHasPerm(mod, action);
   },
 
-  formatearFecha(valor) {
-    const iso = this.normalizarFechaISO(valor);
-    if (!iso) return "-";
-    const [y, m, d] = iso.split("-");
-    return `${d}/${m}/${y}`;
+  enrichUser(userObj) {
+    if (!userObj) return null;
+    const usuarios = (typeof AppState !== "undefined" && Array.isArray(AppState.usuarios)) ? AppState.usuarios : [];
+    const latest = usuarios.find(
+      u => (userObj.id != null && Number(u.id) === Number(userObj.id)) ||
+           (userObj.usuario_login && String(u.usuario_login || "").toLowerCase() === String(userObj.usuario_login).toLowerCase())
+    );
+    const merged = { ...(latest || {}), ...userObj };
+    if (latest && latest.permisos !== undefined) merged.permisos = latest.permisos;
+    if (latest && latest.activo !== undefined) merged.activo = latest.activo;
+    merged.rol_nombre = latest?.rol_nombre || userObj.rol_nombre || resolveUserRoleName(merged);
+    return merged;
   },
 
-  formatearFechaHora(valor) {
-    if (!valor) return "-";
-    const f = new Date(String(valor).replace(" ", "T"));
-    if (Number.isNaN(f.getTime())) return String(valor);
-    return f.toLocaleString("es-VE", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: true
-    });
-  },
+  enterAppShell(userObj, preferredMod = null) {
+    const activeUser = this.enrichUser(userObj);
+    AppState.user = activeUser;
+    savePersistedUser(activeUser);
 
-  obtenerUsuarioActual() {
-    const user = (typeof AppState !== "undefined" && AppState.user) ? AppState.user : {};
-    return {
-      id: user.id ?? null,
-      nombre: String(user.nombre || user.full_name || user.usuario || user.email || "Usuario").trim()
-    };
-  },
+    const loginScreen = document.getElementById("login-screen");
+    const appShell = document.getElementById("app-shell");
+    if (loginScreen) loginScreen.classList.add("hidden");
+    if (appShell) appShell.classList.remove("hidden");
 
-  obtenerNombreCliente(clienteId) {
-    const lista = (typeof AppState !== "undefined" && AppState.clientes) ? AppState.clientes : [];
-    const cli = lista.find(c => Number(c.id) === Number(clienteId));
-    return cli ? (cli.nombre || cli.razon_social || `Cliente #${clienteId}`) : `Cliente #${clienteId}`;
-  },
+    this.syncHeaderAndPerms();
 
-  obtenerInfoCasillero(tipoId) {
-    const lista = (typeof AppState !== "undefined" && AppState.tiposCasillero) ? AppState.tiposCasillero : [];
-    const tipo = lista.find(t => Number(t.id) === Number(tipoId));
-    return {
-      nombre: tipo ? (tipo.nombre || `Casillero #${tipoId}`) : `Casillero #${tipoId}`,
-      costoBs: Number((tipo && tipo.costo_actual_bs) || 0)
-    };
-  },
+    const firstAllowed =
+      preferredMod && safeHasPerm(preferredMod, "ver")
+        ? preferredMod
+        : Object.keys(MODULES).find(m => safeHasPerm(m, "ver")) || null;
 
-  // =========================================================================
-  // 2. RENDER PRINCIPAL (FORMULARIO + BITÁCORA DE AUDITORÍA)
-  // =========================================================================
-  render(container) {
-    if (!container) return;
-
-    const clientes = ((typeof AppState !== "undefined" && AppState.clientes) || [])
-      .filter(c => c && c.activo !== false);
-    const tiposCasillero = (typeof AppState !== "undefined" && AppState.tiposCasillero) || [];
-    const usuario = this.obtenerUsuarioActual();
-    const hoy = this.fechaHoyISO();
-
-    container.innerHTML = `
-      <div class="card">
-        <div class="card-header" style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
-          <div>
-            <h3>Ajuste de Inventario — Vacíos Pendientes (Stock Inicial)</h3>
-            <p class="muted" style="margin:4px 0 0; font-size:0.82rem;">
-              Carga vacíos/casilleros pendientes de stock inicial por cliente sin tocar facturas, cuentas por cobrar ni saldos actuales.
-            </p>
-          </div>
-          <div style="font-size:0.8rem; text-align:right;" class="muted">
-            <div>Usuario: <strong>${escapeHtml(usuario.nombre)}</strong></div>
-            <div>Registro auditable con fecha y hora</div>
-          </div>
-        </div>
-
-        <form id="form-ajuste-vacios">
-          <div class="grid-4">
-            <div class="form-group">
-              <label>Cliente</label>
-              <select id="ajv-cliente" required>
-                <option value="">-- Seleccionar cliente --</option>
-                ${clientes.map(c => `<option value="${c.id}">${escapeHtml(c.nombre || c.razon_social || `Cliente #${c.id}`)}</option>`).join("")}
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label>Tipo de Casillero</label>
-              <select id="ajv-casillero" required>
-                <option value="">-- Seleccionar casillero --</option>
-                ${tiposCasillero.map(t => `<option value="${t.id}">${escapeHtml(t.nombre)} (${fmtBs(t.costo_actual_bs || 0)})</option>`).join("")}
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label>Vacíos Pendientes (Stock Inicial)</label>
-              <input type="number" id="ajv-cantidad" min="1" step="1" value="1" required />
-            </div>
-
-            <div class="form-group">
-              <label>Fecha de Corte</label>
-              <input type="date" id="ajv-fecha" value="${hoy}" required />
-            </div>
-          </div>
-
-          <div class="grid-2">
-            <div class="form-group">
-              <label>Motivo / Observación</label>
-              <input type="text" id="ajv-motivo" value="Stock inicial de vacíos pendientes" required />
-            </div>
-
-            <div class="form-group">
-              <label>Referencia</label>
-              <input type="text" id="ajv-referencia" value="AJUSTE_INICIAL_VACIOS" required />
-            </div>
-          </div>
-
-          <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-            <div id="ajv-preview" style="font-size:0.85rem;">${this.renderPreviewHtml()}</div>
-            <span class="badge badge-warning">NO ALTERA FACTURAS NI SALDOS ACTUALES</span>
-          </div>
-
-          <div style="display:flex; justify-content:flex-end; gap:8px;">
-            <button type="submit" class="btn btn-primary" id="btn-ajv-guardar">Guardar Ajuste Inicial</button>
-            <button type="button" class="btn btn-outline" id="btn-ajv-limpiar">Limpiar</button>
-          </div>
-        </form>
-      </div>
-
-      <div class="card">
-        <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-          <div>
-            <h3>Registro Auditable de Ajustes Iniciales</h3>
-            <span class="muted" style="font-size:0.8rem;">Quién lo registró, fecha y hora exacta, cantidad, motivo y estado</span>
-          </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <input type="text" id="ajv-buscar" placeholder="Buscar cliente, motivo o usuario..." style="min-width:210px;" />
-            <select id="ajv-estado-filtro">
-              <option value="">Todos</option>
-              <option value="ACTIVO">Activos</option>
-              <option value="REVERTIDO">Revertidos</option>
-            </select>
-            <button type="button" class="btn btn-outline btn-sm" id="btn-ajv-actualizar">Actualizar</button>
-          </div>
-        </div>
-
-        <div class="table-responsive">
-          <table>
-            <thead>
-              <tr>
-                <th># / FECHA Y HORA</th>
-                <th>USUARIO</th>
-                <th>CLIENTE</th>
-                <th>CASILLERO / CANTIDAD</th>
-                <th>CORTE / REFERENCIA / MOTIVO</th>
-                <th>ESTADO</th>
-                <th>ACCIÓN</th>
-              </tr>
-            </thead>
-            <tbody id="tbody-ajv-auditoria">
-              ${this.renderFilasAuditoria(this.obtenerFilasFiltradas())}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    `;
-
-    this.enlazarEventos();
-    this.cargarAuditoria();
-  },
-
-  renderPreviewHtml() {
-    const clienteId = document.getElementById("ajv-cliente")?.value || "";
-    const tipoId = document.getElementById("ajv-casillero")?.value || "";
-    const cantidad = Math.max(0, parseInt(document.getElementById("ajv-cantidad")?.value || "0", 10) || 0);
-    const fechaCorte = document.getElementById("ajv-fecha")?.value || this.fechaHoyISO();
-    const usuario = this.obtenerUsuarioActual();
-
-    const nombreCliente = clienteId ? this.obtenerNombreCliente(clienteId) : "Sin seleccionar";
-    const infoCasillero = tipoId ? this.obtenerInfoCasillero(tipoId) : { nombre: "Sin seleccionar", costoBs: 0 };
-    const valorRefBs = cantidad * infoCasillero.costoBs;
-
-    return `
-      Cliente: <strong>${escapeHtml(nombreCliente)}</strong> ·
-      Casillero: <strong>${escapeHtml(infoCasillero.nombre)}</strong> ·
-      Vacíos: <strong>${cantidad}</strong> ·
-      Ref. Bs.: <strong>${fmtBs(valorRefBs)}</strong> ·
-      Corte: <strong>${escapeHtml(this.formatearFecha(fechaCorte))}</strong> ·
-      Por: <strong>${escapeHtml(usuario.nombre)}</strong>
-    `;
-  },
-
-  actualizarPreview() {
-    const box = document.getElementById("ajv-preview");
-    if (box) box.innerHTML = this.renderPreviewHtml();
-  },
-
-  // =========================================================================
-  // 3. CONSULTA, FILTRADO Y TABLA DE AUDITORÍA
-  // =========================================================================
-  async cargarAuditoria() {
-    if (typeof supabaseClient === "undefined" || !supabaseClient || typeof supabaseClient.from !== "function") {
-      this.actualizarTablaAuditoria();
+    if (!firstAllowed) {
+      const container = document.getElementById("module-container");
+      if (container) {
+        container.innerHTML = `<div class="card"><h3>Sin módulos habilitados</h3><p class="muted">Este usuario no tiene permisos de lectura activos.</p></div>`;
+      }
       return;
     }
 
-    try {
-      const { data, error } = await supabaseClient
-        .from("ajustes_vacios_iniciales")
-        .select("*")
-        .order("creado_en", { ascending: false })
-        .limit(200);
+    this.navigate(firstAllowed);
+  },
 
-      if (!error && Array.isArray(data)) {
-        this.estado.historial = data;
+  async init() {
+    document.getElementById("btn-close-modal")?.addEventListener("click", closeModal);
+    document.getElementById("modal-overlay")?.addEventListener("click", (e) => {
+      if (e.target.id === "modal-overlay") closeModal();
+    });
+
+    document.getElementById("btn-open-sidebar")?.addEventListener("click", () => {
+      document.getElementById("sidebar")?.classList.add("open");
+      document.getElementById("sidebar-backdrop")?.classList.remove("hidden");
+    });
+
+    const closeSide = () => {
+      document.getElementById("sidebar")?.classList.remove("open");
+      document.getElementById("sidebar-backdrop")?.classList.add("hidden");
+    };
+    document.getElementById("btn-close-sidebar")?.addEventListener("click", closeSide);
+    document.getElementById("sidebar-backdrop")?.addEventListener("click", closeSide);
+
+    document.getElementById("btn-refresh-all")?.addEventListener("click", () => this.reloadAll());
+
+    document.getElementById("btn-logout")?.addEventListener("click", () => {
+      AppState.user = null;
+      savePersistedUser(null);
+      document.getElementById("app-shell")?.classList.add("hidden");
+      document.getElementById("login-screen")?.classList.remove("hidden");
+      document.getElementById("login-form")?.reset();
+      closeSide();
+    });
+
+    document.querySelectorAll(".nav-item").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const mod = btn.dataset.module;
+        if (!safeHasPerm(mod, "ver")) {
+          return showToast("No tienes permiso para acceder a este módulo", "error");
+        }
+        this.navigate(mod);
+        closeSide();
+      });
+    });
+
+    const savedUser = readPersistedUser();
+    if (savedUser && savedUser.activo !== false) {
+      try {
+        await DB.loadAll();
+        const freshUser = (AppState.usuarios || []).find(
+          u => String(u.id) === String(savedUser.id) ||
+               String(u.usuario_login || "").toLowerCase() === String(savedUser.usuario_login || "").toLowerCase()
+        ) || savedUser;
+
+        if (freshUser && freshUser.activo !== false) {
+          this.enterAppShell(freshUser, AppState.currentModule);
+          return;
+        }
+      } catch (_) {
+        this.enterAppShell(savedUser, AppState.currentModule);
+        return;
       }
-    } catch (_) {}
-
-    this.actualizarTablaAuditoria();
-  },
-
-  obtenerFilasFiltradas() {
-    const texto = (document.getElementById("ajv-buscar")?.value || "").trim().toLowerCase();
-    const estadoFiltro = (document.getElementById("ajv-estado-filtro")?.value || "").trim().toUpperCase();
-
-    return (this.estado.historial || []).filter(fila => {
-      const est = String(fila.estado || "ACTIVO").toUpperCase();
-      if (estadoFiltro && est !== estadoFiltro) return false;
-      if (!texto) return true;
-
-      const cliente = this.obtenerNombreCliente(fila.cliente_id).toLowerCase();
-      const casillero = this.obtenerInfoCasillero(fila.tipo_casillero_id).nombre.toLowerCase();
-      const usuario = String(fila.creado_por_nombre || "").toLowerCase();
-      const motivo = String(fila.motivo || "").toLowerCase();
-      const ref = String(fila.referencia || "").toLowerCase();
-      const id = String(fila.id || "").toLowerCase();
-
-      return (
-        cliente.includes(texto) ||
-        casillero.includes(texto) ||
-        usuario.includes(texto) ||
-        motivo.includes(texto) ||
-        ref.includes(texto) ||
-        id.includes(texto)
-      );
-    });
-  },
-
-  renderFilasAuditoria(filas) {
-    if (!filas || !filas.length) {
-      return `<tr><td colspan="7" class="text-center muted">No hay ajustes iniciales registrados.</td></tr>`;
     }
 
-    return filas.map(r => {
-      const est = String(r.estado || "ACTIVO").toUpperCase();
-      const esRevertido = est === "REVERTIDO";
-      const badgeClass = esRevertido ? "badge-danger" : "badge-success";
-      const casillero = this.obtenerInfoCasillero(r.tipo_casillero_id);
-      const cantidad = Number(r.cantidad_vacios || 0);
-      const montoRef = Number(r.monto_referencial_bs ?? (cantidad * casillero.costoBs));
-
-      const detalleReversion = esRevertido
-        ? `<div style="font-size:0.72rem; color:#991b1b; margin-top:3px;">
-             Revertido por <strong>${escapeHtml(r.revertido_por_nombre || "Usuario")}</strong> · ${escapeHtml(this.formatearFechaHora(r.revertido_en))}
-             ${r.motivo_reversion ? `<br/>Motivo: ${escapeHtml(r.motivo_reversion)}` : ""}
-           </div>`
-        : "";
-
-      return `
-        <tr>
-          <td>
-            <div><strong>#${escapeHtml(String(r.id || "-"))}</strong></div>
-            <div style="font-size:0.75rem; color:#475569;">${escapeHtml(this.formatearFechaHora(r.creado_en))}</div>
-          </td>
-          <td><strong>${escapeHtml(r.creado_por_nombre || "Usuario")}</strong></td>
-          <td><strong>${escapeHtml(this.obtenerNombreCliente(r.cliente_id))}</strong></td>
-          <td>
-            <div><strong>${escapeHtml(casillero.nombre)}</strong>: <strong>${cantidad}</strong> vacíos</div>
-            <div style="font-size:0.74rem; color:#64748b;">Ref. Bs.: ${fmtBs(montoRef)}</div>
-          </td>
-          <td>
-            <div>Corte: <strong>${escapeHtml(this.formatearFecha(r.fecha_corte))}</strong> · <span class="muted">${escapeHtml(r.referencia || "AJUSTE_INICIAL_VACIOS")}</span></div>
-            <div style="font-size:0.76rem; color:#334155;">${escapeHtml(r.motivo || "-")}</div>
-            ${detalleReversion}
-          </td>
-          <td><span class="badge ${badgeClass}">${escapeHtml(est)}</span></td>
-          <td class="actions-cell">
-            ${
-              esRevertido
-                ? `<span class="muted" style="font-size:0.75rem;">Revertido</span>`
-                : `<button type="button" class="btn btn-danger btn-sm" onclick="AjusteInventarioVaciosModule.revertirAjuste(${r.id})">Revertir</button>`
-            }
-          </td>
-        </tr>
-      `;
-    }).join("");
-  },
-
-  actualizarTablaAuditoria() {
-    const tbody = document.getElementById("tbody-ajv-auditoria");
-    if (!tbody) return;
-    tbody.innerHTML = this.renderFilasAuditoria(this.obtenerFilasFiltradas());
-  },
-
-  // =========================================================================
-  // 4. EVENTOS, GUARDADO Y REVERSIÓN AUDITABLE
-  // =========================================================================
-  enlazarEventos() {
-    ["ajv-cliente", "ajv-casillero", "ajv-cantidad", "ajv-fecha"].forEach(id => {
-      const el = document.getElementById(id);
-      if (!el) return;
-      el.addEventListener("input", () => this.actualizarPreview());
-      el.addEventListener("change", () => this.actualizarPreview());
-    });
-
-    ["ajv-buscar", "ajv-estado-filtro"].forEach(id => {
-      const el = document.getElementById(id);
-      if (!el) return;
-      el.addEventListener("input", () => this.actualizarTablaAuditoria());
-      el.addEventListener("change", () => this.actualizarTablaAuditoria());
-    });
-
-    document.getElementById("btn-ajv-actualizar")?.addEventListener("click", async () => {
-      await this.cargarAuditoria();
-      showToast("Registro de auditoría actualizado", "success");
-    });
-
-    document.getElementById("btn-ajv-limpiar")?.addEventListener("click", () => {
-      this.limpiarFormulario();
-    });
-
-    document.getElementById("form-ajuste-vacios")?.addEventListener("submit", async (e) => {
+    document.getElementById("login-form")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      await this.guardarAjuste();
+      const errBox = document.getElementById("login-error");
+      if (errBox) errBox.classList.add("hidden");
+
+      const uLogin = (document.getElementById("login-user")?.value || "").trim();
+      const pass = (document.getElementById("login-pass")?.value || "").trim();
+
+      try {
+        await DB.loadAll();
+        const usuarios = Array.isArray(AppState.usuarios) ? AppState.usuarios : [];
+        const found = usuarios.find(
+          u => String(u.usuario_login || "").toLowerCase() === uLogin.toLowerCase() &&
+               String(u.clave_acceso || "") === pass
+        );
+
+        if (!found) {
+          if (errBox) {
+            errBox.textContent = "Usuario o clave incorrectos.";
+            errBox.classList.remove("hidden");
+          }
+          return;
+        }
+
+        if (found.activo === false) {
+          if (errBox) {
+            errBox.textContent = "Este usuario está desactivado.";
+            errBox.classList.remove("hidden");
+          }
+          return;
+        }
+
+        this.enterAppShell(found);
+      } catch (err) {
+        if (errBox) {
+          errBox.textContent = `Error de conexión SQL: ${err.message || err}`;
+          errBox.classList.remove("hidden");
+        }
+      }
     });
   },
 
-  limpiarFormulario() {
-    const form = document.getElementById("form-ajuste-vacios");
-    if (form) form.reset();
+  syncHeaderAndPerms() {
+    const emp = AppState.empresa || {};
+    const empNameEl = document.getElementById("sidebar-empresa-nombre");
+    const empRifEl = document.getElementById("sidebar-empresa-rif");
+    const tasaEl = document.getElementById("sidebar-tasa");
+    const userNameEl = document.getElementById("session-user-name");
+    const userRolEl = document.getElementById("session-user-rol");
 
-    const fechaEl = document.getElementById("ajv-fecha");
-    if (fechaEl) fechaEl.value = this.fechaHoyISO();
+    if (empNameEl) empNameEl.textContent = emp.nombre || "DistriERP";
+    if (empRifEl) empRifEl.textContent = `RIF: ${emp.rif || "-"}`;
+    if (tasaEl) tasaEl.textContent = typeof fmtTasa === "function" ? fmtTasa(AppState.tasaActual) : String(AppState.tasaActual || "0,0000");
+    if (userNameEl) userNameEl.textContent = AppState.user?.nombre || "Usuario";
+    if (userRolEl) userRolEl.textContent = resolveUserRoleName(AppState.user);
 
-    const cantEl = document.getElementById("ajv-cantidad");
-    if (cantEl) cantEl.value = "1";
-
-    const motivoEl = document.getElementById("ajv-motivo");
-    if (motivoEl) motivoEl.value = "Stock inicial de vacíos pendientes";
-
-    const refEl = document.getElementById("ajv-referencia");
-    if (refEl) refEl.value = "AJUSTE_INICIAL_VACIOS";
-
-    this.actualizarPreview();
+    document.querySelectorAll(".nav-item").forEach(btn => {
+      const mod = btn.dataset.module;
+      btn.style.display = safeHasPerm(mod, "ver") ? "flex" : "none";
+    });
   },
 
-  async guardarAjuste() {
-    const clienteId = parseInt(document.getElementById("ajv-cliente")?.value || "0", 10);
-    const tipoCasilleroId = parseInt(document.getElementById("ajv-casillero")?.value || "0", 10);
-    const cantidad = parseInt(document.getElementById("ajv-cantidad")?.value || "0", 10);
-    const fechaCorte = document.getElementById("ajv-fecha")?.value || this.fechaHoyISO();
-    const motivo = (document.getElementById("ajv-motivo")?.value || "").trim() || "Stock inicial de vacíos pendientes";
-    const referencia = (document.getElementById("ajv-referencia")?.value || "").trim() || "AJUSTE_INICIAL_VACIOS";
-
-    if (!clienteId || !tipoCasilleroId || !cantidad || cantidad <= 0) {
-      return showToast("Selecciona un cliente, un casillero y una cantidad mayor a 0", "error");
+  navigate(modKey) {
+    if (!safeHasPerm(modKey, "ver")) {
+      return showToast("No tienes permiso para acceder a este módulo", "error");
     }
+    const mod = MODULES[modKey];
+    if (!mod || !mod.handler || typeof mod.handler.render !== "function") return;
+    AppState.currentModule = modKey;
 
-    const usuario = this.obtenerUsuarioActual();
-    const casillero = this.obtenerInfoCasillero(tipoCasilleroId);
-    const ahoraISO = new Date().toISOString();
-    const fechaMovISO = `${String(fechaCorte).slice(0, 10)}T12:00:00`;
+    document.querySelectorAll(".nav-item").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.module === modKey);
+    });
 
-    // 1. Guarda el registro auditable en ajustes_vacios_iniciales
-    const { data: creado, error: errAudit } = await supabaseClient
-      .from("ajustes_vacios_iniciales")
-      .insert([{
-        cliente_id: clienteId,
-        tipo_casillero_id: tipoCasilleroId,
-        cantidad_vacios: cantidad,
-        costo_referencial_bs: casillero.costoBs,
-        monto_referencial_bs: Number((cantidad * casillero.costoBs).toFixed(2)),
-        fecha_corte: fechaCorte,
-        motivo,
-        referencia,
-        estado: "ACTIVO",
-        creado_por_id: usuario.id,
-        creado_por_nombre: usuario.nombre,
-        creado_en: ahoraISO
-      }])
-      .select()
-      .single();
+    const titleEl = document.getElementById("module-title");
+    if (titleEl) titleEl.textContent = mod.title;
 
-    if (errAudit) {
-      return showToast(`Error al guardar auditoría: ${errAudit.message}`, "error");
+    const container = document.getElementById("module-container");
+    if (container) {
+      mod.handler.render(container);
     }
-
-    // 2. Registra el saldo inicial de vacíos del cliente en movimientos_casilleros
-    //    con monto_bs = 0 para no alterar cuentas monetarias ni facturas existentes.
-    const { error: errMov } = await supabaseClient
-      .from("movimientos_casilleros")
-      .insert([{
-        entidad: "CLIENTE",
-        cliente_id: clienteId,
-        proveedor_id: null,
-        factura_id: null,
-        compra_id: null,
-        tipo_casillero_id: tipoCasilleroId,
-        tipo_movimiento: "AJUSTE_INICIAL",
-        cantidad,
-        monto_bs: 0,
-        referencia: `${referencia} #${creado.id}`,
-        fecha_movimiento: fechaMovISO,
-        usuario_nombre: usuario.nombre,
-        origen_ajuste: "AJUSTE_INVENTARIO_INICIAL",
-        ajuste_inicial_id: creado.id,
-        es_saldo_inicial: true
-      }]);
-
-    if (errMov) {
-      await supabaseClient
-        .from("ajustes_vacios_iniciales")
-        .update({
-          estado: "REVERTIDO",
-          revertido_por_nombre: "Sistema",
-          revertido_en: new Date().toISOString(),
-          motivo_reversion: `Error al insertar movimiento: ${errMov.message}`
-        })
-        .eq("id", creado.id);
-
-      return showToast(`Error al registrar vacíos iniciales: ${errMov.message}`, "error");
-    }
-
-    this.estado.historial.unshift(creado);
-    this.limpiarFormulario();
-    this.actualizarTablaAuditoria();
-    showToast(`Ajuste inicial #${creado.id} guardado y auditado`, "success");
   },
 
-  async revertirAjuste(ajusteId) {
-    const registro = (this.estado.historial || []).find(r => Number(r.id) === Number(ajusteId));
-    if (!registro || String(registro.estado || "").toUpperCase() === "REVERTIDO") return;
-
-    const clienteNombre = this.obtenerNombreCliente(registro.cliente_id);
-    const motivoRev = prompt(
-      `Motivo de reversión para el ajuste #${registro.id} (${clienteNombre}, ${registro.cantidad_vacios} vacíos):`,
-      "Corrección de stock inicial"
-    );
-    if (motivoRev === null) return;
-
-    const usuario = this.obtenerUsuarioActual();
-    const ahoraISO = new Date().toISOString();
-    const motivoFinal = (motivoRev || "").trim() || "Revertido manualmente";
-
-    const { error: errUpd } = await supabaseClient
-      .from("ajustes_vacios_iniciales")
-      .update({
-        estado: "REVERTIDO",
-        revertido_por_nombre: usuario.nombre,
-        revertido_en: ahoraISO,
-        motivo_reversion: motivoFinal
-      })
-      .eq("id", registro.id);
-
-    if (errUpd) {
-      return showToast(`No se pudo revertir el ajuste: ${errUpd.message}`, "error");
-    }
-
+  async reloadAll() {
     try {
-      await supabaseClient
-        .from("movimientos_casilleros")
-        .delete()
-        .eq("ajuste_inicial_id", registro.id);
-    } catch (_) {}
-
-    registro.estado = "REVERTIDO";
-    registro.revertido_por_nombre = usuario.nombre;
-    registro.revertido_en = ahoraISO;
-    registro.motivo_reversion = motivoFinal;
-
-    this.actualizarTablaAuditoria();
-    showToast(`Ajuste #${registro.id} revertido y auditado`, "success");
+      await DB.loadAll();
+      if (AppState.user) {
+        AppState.user = this.enrichUser(AppState.user);
+        savePersistedUser(AppState.user);
+      }
+      this.syncHeaderAndPerms();
+      const targetMod = safeHasPerm(AppState.currentModule, "ver")
+        ? AppState.currentModule
+        : Object.keys(MODULES).find(m => safeHasPerm(m, "ver")) || "admin";
+      this.navigate(targetMod);
+      showToast("Datos sincronizados con SQL", "success");
+    } catch (err) {
+      showToast(`Error SQL: ${err.message || err}`, "error");
+    }
   }
 };
+
+document.addEventListener("DOMContentLoaded", () => App.init());
+```[cite: 10]
+
+Asegúrate de que en `js/modules/` el archivo tenga exactamente el nombre `ajuste-inventario-vacios.js` (igual que en `index.html`) y que el usuario con el que entras tenga `compras.ver = true`[cite: 8, 9, 10]. Una vez subidos `index.html`, `app.js` y `js/modules/ajuste-inventario-vacios.js`, recarga la página (o haz clic en **Actualizar**) y debería aparecer en el menú[cite: 8, 9, 10].
