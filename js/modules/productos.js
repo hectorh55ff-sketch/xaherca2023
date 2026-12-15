@@ -90,6 +90,24 @@ const ProductosModule = {
     return { vaciosAlmacen, llenosAlmacen, totalAlmacen, enClientes, debidosProveedor, disponible };
   },
 
+  calcularValorVacios(cantidadVacios, costoBs, tasaDia) {
+    const cant = Math.max(0, Number(cantidadVacios || 0));
+    const costo = Math.max(0, Number(costoBs || 0));
+    const tasa = Number(tasaDia || AppState.tasaActual || 1);
+    const totalBs = cant * costo;
+    const totalUsd = tasa > 0 ? totalBs / tasa : 0;
+    return { totalBs, totalUsd };
+  },
+
+  renderMiniTotalVacios(cantidadVacios, costoBs, tasaDia) {
+    const { totalBs, totalUsd } = this.calcularValorVacios(cantidadVacios, costoBs, tasaDia);
+    return `
+      <div style="font-size:0.7rem; line-height:1.25; color:#64748b; margin-top:2px; font-weight:500;">
+        ${fmtBs(totalBs)} · <strong>${fmtUSD(totalUsd)}</strong>
+      </div>
+    `;
+  },
+
   getCategoryPalette(catId) {
     const palettes = [
       { bg: "#f0f9ff", border: "#bae6fd", badgeBg: "#e0f2fe", badgeText: "#0369a1", accent: "#0284c7" },
@@ -986,22 +1004,32 @@ const ProductosModule = {
   },
 
   renderCasilleros(target) {
+    const tasaDia = Number(AppState.tasaActual || 1);
     let totalVaciosAlm = 0;
     let totalLlenosAlm = 0;
     let totalEnAlmacen = 0;
     let totalEnClientes = 0;
     let totalDebidosProv = 0;
     let totalDisponible = 0;
+    let totalVaciosBs = 0;
+    let totalVaciosUsd = 0;
 
     const balances = AppState.tiposCasillero.map(t => {
       const b = this.getCasilleroBalance(t.id);
+      const vaciosDisp = Math.max(0, Number(b.vaciosAlmacen || 0));
+      const costoBs = Number(t.costo_actual_bs || 0);
+      const valVacios = this.calcularValorVacios(vaciosDisp, costoBs, tasaDia);
+
       totalVaciosAlm += b.vaciosAlmacen;
       totalLlenosAlm += b.llenosAlmacen;
       totalEnAlmacen += b.totalAlmacen;
       totalEnClientes += b.enClientes;
       totalDebidosProv += b.debidosProveedor;
       totalDisponible += b.disponible;
-      return { tipo: t, ...b };
+      totalVaciosBs += valVacios.totalBs;
+      totalVaciosUsd += valVacios.totalUsd;
+
+      return { tipo: t, ...b, vaciosDisp, costoBs, ...valVacios };
     });
 
     const cliMap = Object.fromEntries(AppState.clientes.map(c => [c.id, c.razon_social]));
@@ -1014,6 +1042,7 @@ const ProductosModule = {
           <div class="kpi-label">En Almacén (Llenos + Vacíos)</div>
           <div class="kpi-value">${totalEnAlmacen}</div>
           <div class="kpi-sub">Llenos: ${totalLlenosAlm} • Vacíos: ${totalVaciosAlm}</div>
+          <div style="font-size:0.72rem; color:#64748b; margin-top:2px;">Vacíos: ${fmtBs(totalVaciosBs)} · <strong>${fmtUSD(totalVaciosUsd)}</strong></div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Vacíos en Clientes</div>
@@ -1098,6 +1127,7 @@ const ProductosModule = {
       <div class="card">
         <div class="card-header">
           <h3>Existencia por Tipo de Casillero</h3>
+          <span class="muted" style="font-size:0.78rem;">Tasa del día: <strong>${fmtTasa(tasaDia)}</strong></span>
         </div>
         <div class="table-responsive">
           <table>
@@ -1118,17 +1148,46 @@ const ProductosModule = {
               ${balances.map(b => `
                 <tr>
                   <td><strong>${escapeHtml(b.tipo.nombre)}</strong> (${b.tipo.capacidad_unidades} und)</td>
-                  <td>${fmtBs(b.tipo.costo_actual_bs)}</td>
+                  <td>${fmtBs(b.costoBs)}</td>
                   <td>${b.llenosAlmacen}</td>
-                  <td>${b.vaciosAlmacen}</td>
+                  <td>
+                    <div><strong>${b.vaciosAlmacen}</strong></div>
+                    ${this.renderMiniTotalVacios(b.vaciosDisp, b.costoBs, tasaDia)}
+                  </td>
                   <td><strong>${b.totalAlmacen}</strong></td>
                   <td>${b.enClientes}</td>
                   <td>${b.debidosProveedor}</td>
-                  <td><strong>${b.disponible}</strong></td>
+                  <td>
+                    <div><strong>${b.disponible}</strong></div>
+                    ${this.renderMiniTotalVacios(b.vaciosDisp, b.costoBs, tasaDia)}
+                  </td>
                   <td><button class="btn btn-outline btn-sm" onclick="ProductosModule.editCasillero(${b.tipo.id})">Editar</button></td>
                 </tr>
               `).join("")}
             </tbody>
+            <tfoot>
+              <tr style="background:#f8fafc; font-weight:700;">
+                <td>TOTALES</td>
+                <td>-</td>
+                <td>${totalLlenosAlm}</td>
+                <td>
+                  <div>${totalVaciosAlm}</div>
+                  <div style="font-size:0.72rem; line-height:1.25; color:#475569; margin-top:2px; font-weight:600;">
+                    ${fmtBs(totalVaciosBs)} · <strong>${fmtUSD(totalVaciosUsd)}</strong>
+                  </div>
+                </td>
+                <td>${totalEnAlmacen}</td>
+                <td>${totalEnClientes}</td>
+                <td>${totalDebidosProv}</td>
+                <td>
+                  <div>${totalDisponible}</div>
+                  <div style="font-size:0.72rem; line-height:1.25; color:#475569; margin-top:2px; font-weight:600;">
+                    ${fmtBs(totalVaciosBs)} · <strong>${fmtUSD(totalVaciosUsd)}</strong>
+                  </div>
+                </td>
+                <td></td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>
