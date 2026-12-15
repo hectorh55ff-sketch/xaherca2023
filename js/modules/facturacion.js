@@ -15,6 +15,28 @@ const FacturacionModule = {
     return `${year}-${month}-${day}`;
   },
 
+  getFacturaFechaISO(f) {
+    if (!f) return "";
+    const raw = f.fecha_emision || f.fecha_factura || f.created_at || f.fecha_creacion || "";
+    if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}/.test(raw.trim())) {
+      return raw.trim().slice(0, 10);
+    }
+    return this.getLocalDateISO(raw);
+  },
+
+  formatFechaCorta(input) {
+    const iso = this.getFacturaFechaISO({ fecha_emision: input });
+    if (typeof fmtFecha === "function") {
+      const formatted = String(fmtFecha(input || iso) || "").trim();
+      if (formatted && formatted !== "-" && formatted.toLowerCase() !== "invalid date") {
+        return formatted;
+      }
+    }
+    if (!iso) return "-";
+    const [y, m, d] = iso.split("-");
+    return `${d}/${m}/${y}`;
+  },
+
   parseLocalDate(isoStr) {
     const clean = String(isoStr || "").trim().slice(0, 10);
     const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -751,6 +773,128 @@ const FacturacionModule = {
     }
   },
 
+  hasActiveFacturasSearch() {
+    const q = (document.getElementById("flt-fac-buscar")?.value || "").trim();
+    const est = document.getElementById("flt-fac-est")?.value || "";
+    const desde = document.getElementById("flt-fac-desde")?.value || "";
+    const hasta = document.getElementById("flt-fac-hasta")?.value || "";
+    return Boolean(q || est || desde || hasta);
+  },
+
+  updateFacturasCaption() {
+    const capEl = document.getElementById("flt-fac-caption");
+    if (!capEl) return;
+    if (this.hasActiveFacturasSearch()) {
+      capEl.textContent = "Resultados de búsqueda avanzada";
+    } else {
+      capEl.textContent = `Facturas de hoy (${this.formatFechaCorta(this.getLocalDateISO())})`;
+    }
+  },
+
+  getFilteredFacturas() {
+    const q = (document.getElementById("flt-fac-buscar")?.value || "").trim().toLowerCase();
+    const est = (document.getElementById("flt-fac-est")?.value || "").trim().toUpperCase();
+    const desde = document.getElementById("flt-fac-desde")?.value || "";
+    const hasta = document.getElementById("flt-fac-hasta")?.value || "";
+    const hasSearch = Boolean(q || est || desde || hasta);
+    const hoyISO = this.getLocalDateISO();
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [Number(c.id), c]));
+
+    return (AppState.facturas || []).filter(f => {
+      const fDate = this.getFacturaFechaISO(f);
+      const estActual = String(f.estado || "PENDIENTE").trim().toUpperCase();
+
+      if (!hasSearch) {
+        return fDate === hoyISO;
+      }
+
+      if (est && estActual !== est) return false;
+      if (desde && (!fDate || fDate < desde)) return false;
+      if (hasta && (!fDate || fDate > hasta)) return false;
+
+      if (q) {
+        const numFac = String(f.numero_factura || f.id || "").toLowerCase();
+        const cli = cliMap[Number(f.cliente_id)];
+        const cliNom = String(cli?.razon_social || f.cliente_nombre || "").toLowerCase();
+        const cliRif = String(cli?.rif_cedula || "").toLowerCase();
+        if (!numFac.includes(q) && !cliNom.includes(q) && !cliRif.includes(q)) {
+          return false;
+        }
+      }
+
+      return true;
+    });
+  },
+
+  renderFacturasRows(facturasList) {
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [Number(c.id), c]));
+    const isDefaultToday = !this.hasActiveFacturasSearch();
+
+    const ordenadas = [...(facturasList || [])].sort((a, b) => {
+      const da = new Date(a.created_at || a.fecha_creacion || a.fecha_emision || 0).getTime();
+      const db = new Date(b.created_at || b.fecha_creacion || b.fecha_emision || 0).getTime();
+      return db - da || Number(b.id || 0) - Number(a.id || 0);
+    });
+
+    const rowsToShow = isDefaultToday ? ordenadas : ordenadas.slice(0, 50);
+
+    if (!rowsToShow.length) {
+      const msg = isDefaultToday
+        ? "No hay facturas emitidas hoy. Usa el buscador o los filtros para consultar facturas de otros días."
+        : "No hay facturas que coincidan con la búsqueda.";
+      return `<tr><td colspan="9" class="text-center muted">${msg}</td></tr>`;
+    }
+
+    return rowsToShow.map(f => {
+      const cli = cliMap[Number(f.cliente_id)];
+      const estado = String(f.estado || "PENDIENTE").trim().toUpperCase();
+      return `
+        <tr>
+          <td><strong>${escapeHtml(f.numero_factura || f.id)}</strong></td>
+          <td>${escapeHtml(cli ? cli.razon_social : "Cliente #" + f.cliente_id)}</td>
+          <td>${fmtFecha(f.fecha_emision)}</td>
+          <td>${fmtFecha(f.fecha_vencimiento)}</td>
+          <td>${escapeHtml(f.condicion_pago || "-")}</td>
+          <td><strong>${fmtUSD(f.total_usd || 0)}</strong></td>
+          <td>${fmtUSD(f.saldo_pendiente_usd ?? f.total_usd ?? 0)}</td>
+          <td><span class="badge ${estado === "PAGADA" ? "badge-success" : (estado === "ANULADA" ? "badge-danger" : "badge-warning")}">${escapeHtml(estado || "PENDIENTE")}</span></td>
+          <td class="actions-cell">
+            <button type="button" class="btn btn-primary btn-sm" onclick="FacturacionModule.imprimirFactura(${f.id}, false)">🖨️ 2 Copias</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="ClientesModule && ClientesModule.viewFacturaDetalle && ClientesModule.viewFacturaDetalle(${f.id})">Ver</button>
+          </td>
+        </tr>
+      `;
+    }).join("");
+  },
+
+  bindFacturasHistorialEvents() {
+    const refreshRows = () => {
+      this.updateFacturasCaption();
+      const tbody = document.getElementById("tbody-facturas-emitidas");
+      if (!tbody) return;
+      tbody.innerHTML = this.renderFacturasRows(this.getFilteredFacturas());
+    };
+
+    ["flt-fac-buscar", "flt-fac-est", "flt-fac-desde", "flt-fac-hasta"].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("input", refreshRows);
+      el.addEventListener("change", refreshRows);
+    });
+
+    document.getElementById("btn-flt-fac-hoy")?.addEventListener("click", () => {
+      const buscarEl = document.getElementById("flt-fac-buscar");
+      const estEl = document.getElementById("flt-fac-est");
+      const desdeEl = document.getElementById("flt-fac-desde");
+      const hastaEl = document.getElementById("flt-fac-hasta");
+      if (buscarEl) buscarEl.value = "";
+      if (estEl) estEl.value = "";
+      if (desdeEl) desdeEl.value = "";
+      if (hastaEl) hastaEl.value = "";
+      refreshRows();
+    });
+  },
+
   render(container) {
     const tasaActual = Number(AppState.tasaActual || 1);
     const hoyLocal = this.getLocalDateISO();
@@ -763,6 +907,7 @@ const FacturacionModule = {
 
     const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [Number(c.id), c]));
     const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
+    const facturasHoy = this.getFilteredFacturas();
 
     container.innerHTML = `
       <div class="kpi-grid">
@@ -1017,9 +1162,41 @@ const FacturacionModule = {
       </div>
 
       <div class="card">
-        <div class="card-header">
+        <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
           <h3>Facturas Emitidas</h3>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span id="flt-fac-caption" class="muted" style="font-size:0.82rem;">Facturas de hoy (${this.formatFechaCorta(hoyLocal)})</span>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-flt-fac-hoy">Solo hoy</button>
+          </div>
         </div>
+
+        <div class="grid-4" style="margin-bottom:14px;">
+          <div class="form-group">
+            <label for="flt-fac-buscar">Buscar N° Factura o Cliente</label>
+            <input type="text" id="flt-fac-buscar" placeholder="Ej: FAC-000019 o cliente..." />
+          </div>
+
+          <div class="form-group">
+            <label for="flt-fac-est">Estado</label>
+            <select id="flt-fac-est">
+              <option value="">Todos</option>
+              <option value="PENDIENTE">Pendiente</option>
+              <option value="PAGADA">Pagada</option>
+              <option value="ANULADA">Anulada</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="flt-fac-desde">Fecha Desde</label>
+            <input type="date" id="flt-fac-desde" title="Fecha desde" />
+          </div>
+
+          <div class="form-group">
+            <label for="flt-fac-hasta">Fecha Hasta</label>
+            <input type="date" id="flt-fac-hasta" title="Fecha hasta" />
+          </div>
+        </div>
+
         <div class="table-responsive">
           <table>
             <thead>
@@ -1035,26 +1212,8 @@ const FacturacionModule = {
                 <th>Acciones</th>
               </tr>
             </thead>
-            <tbody>
-              ${(AppState.facturas || []).length ? (AppState.facturas || []).map(f => {
-                const cli = cliMap[Number(f.cliente_id)];
-                return `
-                  <tr>
-                    <td><strong>${escapeHtml(f.numero_factura || f.id)}</strong></td>
-                    <td>${escapeHtml(cli ? cli.razon_social : "Cliente #" + f.cliente_id)}</td>
-                    <td>${fmtFecha(f.fecha_emision)}</td>
-                    <td>${fmtFecha(f.fecha_vencimiento)}</td>
-                    <td>${escapeHtml(f.condicion_pago || "-")}</td>
-                    <td><strong>${fmtUSD(f.total_usd || 0)}</strong></td>
-                    <td>${fmtUSD(f.saldo_pendiente_usd ?? f.total_usd ?? 0)}</td>
-                    <td><span class="badge ${f.estado === "PAGADA" ? "badge-success" : (f.estado === "ANULADA" ? "badge-danger" : "badge-warning")}">${escapeHtml(f.estado || "PENDIENTE")}</span></td>
-                    <td class="actions-cell">
-                      <button type="button" class="btn btn-primary btn-sm" onclick="FacturacionModule.imprimirFactura(${f.id}, false)">🖨️ 2 Copias</button>
-                      <button type="button" class="btn btn-outline btn-sm" onclick="ClientesModule && ClientesModule.viewFacturaDetalle && ClientesModule.viewFacturaDetalle(${f.id})">Ver</button>
-                    </td>
-                  </tr>
-                `;
-              }).join("") : `<tr><td colspan="9" class="text-center muted">No hay facturas emitidas aún.</td></tr>`}
+            <tbody id="tbody-facturas-emitidas">
+              ${this.renderFacturasRows(facturasHoy)}
             </tbody>
           </table>
         </div>
@@ -1062,6 +1221,7 @@ const FacturacionModule = {
     `;
 
     this.bindEvents();
+    this.bindFacturasHistorialEvents();
     if (this.selectedPedidoId) {
       const selPedido = document.getElementById("fac-pedido");
       if (selPedido) selPedido.value = String(this.selectedPedidoId);
