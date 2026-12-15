@@ -1328,22 +1328,78 @@ const ComprasModule = {
     const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
     const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [Number(t.id), t.nombre]));
 
-    let detalles = (AppState.comprasDetalle || []).filter(d => Number(d.compra_id) === Number(c.id));
+    const matchCompraId = (row) => {
+      const fk = row?.compra_id ?? row?.factura_compra_id ?? row?.id_compra ?? row?.compraId;
+      return fk !== undefined && fk !== null && Number(fk) === Number(c.id);
+    };
+
+    const fuentesLocales = [
+      AppState.comprasDetalle,
+      AppState.compras_detalle,
+      AppState.detalleCompras,
+      AppState.detalle_compras,
+      AppState.compraItems,
+      AppState.itemsCompra,
+      c.detalles,
+      c.items,
+      c.productos
+    ];
+
+    let detalles = [];
+    for (const src of fuentesLocales) {
+      if (Array.isArray(src) && src.length) {
+        const filtrados = src.filter(matchCompraId);
+        if (filtrados.length) {
+          detalles = filtrados;
+          break;
+        }
+        if (src === c.detalles || src === c.items || src === c.productos) {
+          detalles = src;
+          break;
+        }
+      }
+    }
+
     if (!detalles.length && typeof supabaseClient !== "undefined" && typeof supabaseClient.from === "function") {
-      try {
-        const { data } = await supabaseClient
-          .from("compras_detalle")
-          .select("*")
-          .eq("compra_id", c.id);
-        if (data && data.length) detalles = data;
-      } catch (_) {}
+      const consultas = [
+        { tabla: "compras_detalle", col: "compra_id" },
+        { tabla: "compras_detalle", col: "factura_compra_id" },
+        { tabla: "detalle_compras", col: "compra_id" },
+        { tabla: "compras_items", col: "compra_id" }
+      ];
+
+      for (const q of consultas) {
+        try {
+          const { data, error } = await supabaseClient
+            .from(q.tabla)
+            .select("*")
+            .eq(q.col, c.id);
+          if (!error && Array.isArray(data) && data.length) {
+            detalles = data;
+            if (Array.isArray(AppState.comprasDetalle)) {
+              const idsExistentes = new Set(AppState.comprasDetalle.map(x => Number(x.id)));
+              for (const row of data) {
+                if (!row.id || !idsExistentes.has(Number(row.id))) {
+                  AppState.comprasDetalle.push(row);
+                }
+              }
+            }
+            break;
+          }
+        } catch (_) {}
+      }
     }
 
     const refTag = `COMPRA #${c.numero_documento || c.id}`;
+    const docNum = String(c.numero_documento || "").trim();
     const vaciosCompra = (AppState.movimientosCasilleros || []).filter(m =>
-      m.entidad === "PROVEEDOR" &&
-      m.tipo_movimiento === "DEUDA_COMPRA" &&
-      ((c.id && Number(m.compra_id) === Number(c.id)) || m.referencia === refTag)
+      String(m.entidad || "").toUpperCase() === "PROVEEDOR" &&
+      String(m.tipo_movimiento || "").toUpperCase() === "DEUDA_COMPRA" &&
+      (
+        (c.id && m.compra_id !== undefined && m.compra_id !== null && Number(m.compra_id) === Number(c.id)) ||
+        m.referencia === refTag ||
+        (docNum && String(m.referencia || "").includes(docNum))
+      )
     );
 
     const estado = String(c.estado || "PENDIENTE").toUpperCase();
@@ -1358,17 +1414,28 @@ const ComprasModule = {
 
     const filasDetalle = detalles.length
       ? detalles.map(d => {
-          const p = prodMap[Number(d.producto_id)] || {};
-          const upe = Math.max(1, Number(d.unidades_por_empaque || p.unidades_por_empaque || 1));
-          const cant = Number(d.cantidad ?? (Number(d.unidades_totales || 0) / upe) ?? 0);
-          const undTot = Number(d.unidades_totales ?? Math.round(cant * upe));
-          const costoUnit = Number(d.costo_unitario_usd || 0);
-          const subtotal = cant * costoUnit;
+          const prodId = d.producto_id ?? d.id_producto ?? d.productoId;
+          const p = prodMap[Number(prodId)] || {};
+          const upe = Math.max(1, Number(d.unidades_por_empaque ?? d.upe ?? p.unidades_por_empaque ?? 1));
+          const undTotRaw = d.unidades_totales ?? d.unidades ?? d.cantidad_unidades;
+          const cant = d.cantidad !== undefined && d.cantidad !== null
+            ? Number(d.cantidad)
+            : (undTotRaw !== undefined ? Number(undTotRaw) / upe : 0);
+          const undTot = undTotRaw !== undefined && undTotRaw !== null
+            ? Number(undTotRaw)
+            : Math.round(cant * upe);
+          const costoUnit = Number(d.costo_unitario_usd ?? d.precio_unitario_usd ?? d.costo_usd ?? d.costo ?? 0);
+          const subtotal = d.subtotal_usd !== undefined && d.subtotal_usd !== null
+            ? Number(d.subtotal_usd)
+            : (cant * costoUnit);
+          const nombreProd = d.producto_nombre || d.nombre || p.nombre || `Producto #${prodId || "?"}`;
+          const skuProd = d.sku || p.sku || "";
+          const presProd = d.presentacion || p.presentacion || "unidad";
 
           return `
             <tr>
-              <td><strong>${escapeHtml(p.sku || "")}</strong> ${escapeHtml(p.nombre || `Producto #${d.producto_id}`)}</td>
-              <td>${escapeHtml(p.presentacion || "unidad")} (${upe} und)</td>
+              <td><strong>${escapeHtml(skuProd)}</strong> ${escapeHtml(nombreProd)}</td>
+              <td>${escapeHtml(presProd)} (${upe} und)</td>
               <td>${cant}</td>
               <td><strong>${undTot}</strong> und</td>
               <td>${fmtUSD(costoUnit)}</td>
@@ -1376,7 +1443,7 @@ const ComprasModule = {
             </tr>
           `;
         }).join("")
-      : `<tr><td colspan="6" class="text-center muted">No hay líneas de detalle cargadas para esta compra.</td></tr>`;
+      : `<tr><td colspan="6" class="text-center muted">No hay líneas de detalle registradas en BD para esta compra.</td></tr>`;
 
     const filasVacios = vaciosCompra.length
       ? vaciosCompra.map(v => `
