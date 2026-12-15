@@ -164,7 +164,6 @@ const PedidosModule = {
         .filter(p => {
           const est = String(p.estado || "PENDIENTE").toUpperCase();
           if (est !== "PENDIENTE") return false;
-          // Si estamos editando un pedido existente, no contamos sus propias líneas anteriores
           if (this.editingPedidoId && Number(p.id) === Number(this.editingPedidoId)) return false;
           return true;
         })
@@ -199,6 +198,38 @@ const PedidosModule = {
     return Math.max(0, Number((fisico - comprometido).toFixed(4)));
   },
 
+  formatPresentacionPlural(presRaw = "bto", cantidad = 1) {
+    const base = String(presRaw || "bto").trim() || "bto";
+    const lower = base.toLowerCase();
+    const esPlural = Math.abs(Number(cantidad || 0)) !== 1;
+    if (!esPlural) return base;
+
+    if (lower.endsWith("s")) return base;
+    if (lower === "unidad" || lower === "und") return `${base}es`;
+    if (/(a|e|i|o|u)$/i.test(lower)) return `${base}s`;
+    return `${base}es`;
+  },
+
+  formatStockByPresentation(prod, stockUnd) {
+    const und = Math.max(0, Number(stockUnd || 0));
+    const upe = Math.max(1, Number(prod?.unidades_por_empaque || 1));
+    const presRaw = prod?.presentacion || "bto";
+
+    if (upe <= 1) {
+      const label = this.formatPresentacionPlural(presRaw, und);
+      return `${und} ${label}`;
+    }
+
+    const empCompletos = Math.floor(und / upe);
+    const sueltas = Number((und - (empCompletos * upe)).toFixed(4));
+    const presLabel = this.formatPresentacionPlural(presRaw, empCompletos);
+
+    if (sueltas > 0) {
+      return `${empCompletos} ${presLabel} + ${sueltas} und`;
+    }
+    return `${empCompletos} ${presLabel}`;
+  },
+
   getItemRequiredUnits(item, prod = null) {
     if (!item) return 0;
     const cant = Math.max(0, Number(item.cantidad || 0));
@@ -219,19 +250,15 @@ const PedidosModule = {
   formatStockLimitMessage(prod, stockDispUnd) {
     const sku = prod?.sku || "SKU";
     const nombre = prod?.nombre || "Producto";
-    const upe = Math.max(1, Number(prod?.unidades_por_empaque || 1));
-    const pres = prod?.presentacion || "emp";
     const comprometido = this.getReservedUnitsInPendingOrders(prod?.id);
-    const notaComp = comprometido > 0 ? ` (${comprometido} und comprometidas en preventas pendientes)` : "";
+    const compFormatted = comprometido > 0
+      ? ` (${this.formatStockByPresentation(prod, comprometido)} comprometidos en preventas pendientes)`
+      : "";
 
     if (stockDispUnd <= 0) {
-      return `No se puede tomar preventa de ${sku} (${nombre}): sin stock disponible${notaComp}.`;
+      return `No se puede tomar preventa de ${sku} (${nombre}): sin stock disponible${compFormatted}.`;
     }
-    if (upe > 1) {
-      const empCompletos = Math.floor(stockDispUnd / upe);
-      return `Stock insuficiente para ${sku}: disponible ${stockDispUnd} und (${empCompletos} ${pres} de ${upe} und)${notaComp}.`;
-    }
-    return `Stock insuficiente para ${sku}: solo hay ${stockDispUnd} ${pres} disponibles${notaComp}.`;
+    return `Stock insuficiente para ${sku}: disponible ${this.formatStockByPresentation(prod, stockDispUnd)}${compFormatted}.`;
   },
 
   getFacturaSaldoPendienteUsd(f) {
@@ -815,7 +842,6 @@ const PedidosModule = {
   },
 
   renderProductTile(p, cli) {
-    const upe = Math.max(1, Number(p.unidades_por_empaque || 1));
     const stockUnd = this.getProductStockUnits(p);
     const reservadoUnd = this.getReservedUnitsInPendingOrders(p.id);
     const agotado = stockUnd <= 0;
@@ -824,6 +850,10 @@ const PedidosModule = {
     const skuCode = String(p.sku || "SKU").trim();
     const initials = skuCode.slice(0, 4).toUpperCase();
     const isSelected = Number(this.selectedProdId) === Number(p.id);
+    const stockTexto = this.formatStockByPresentation(p, stockUnd);
+    const tooltipStock = reservadoUnd > 0
+      ? `Físico: ${this.formatStockByPresentation(p, this.getProductPhysicalStockUnits(p))} · Comprometido en preventa: ${this.formatStockByPresentation(p, reservadoUnd)}`
+      : `Disponible: ${stockUnd} und`;
 
     const visualBlock = this.showPhotos
       ? `<div style="height:54px; display:flex; align-items:center; justify-content:center; margin:6px 0; background:#f8fafc; border-radius:6px; overflow:hidden; border:1px solid #f1f5f9;">
@@ -858,7 +888,7 @@ const PedidosModule = {
             <span style="color:#64748b; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(skuCode)}</span>
             ${agotado
               ? `<span style="background:#fee2e2; color:#b91c1c; font-weight:700; padding:1px 6px; border-radius:999px;">Agotado</span>`
-              : `<span style="color:#64748b; white-space:nowrap;" title="${reservadoUnd > 0 ? `Físico: ${this.getProductPhysicalStockUnits(p)} · Comprometido en preventa: ${reservadoUnd}` : ""}">Stock: ${stockUnd} (${upe}/${escapeHtml(presLabel)})</span>`}
+              : `<span style="color:#64748b; white-space:nowrap;" title="${escapeHtml(tooltipStock)}">Stock: ${escapeHtml(stockTexto)}</span>`}
           </div>
 
           ${visualBlock}
@@ -951,6 +981,7 @@ const PedidosModule = {
     const stockUnd = this.getProductStockUnits(p);
     const reservadoUnd = this.getReservedUnitsInPendingOrders(p.id);
     const agotado = stockUnd <= 0;
+    const dispTexto = this.formatStockByPresentation(p, stockUnd);
 
     return `
       <div id="ped-selected-box" style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:10px; padding:10px 12px; margin-bottom:12px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
@@ -958,7 +989,7 @@ const PedidosModule = {
           <div style="font-size:0.66rem; font-weight:700; letter-spacing:0.06em; color:#0369a1; text-transform:uppercase;">PRODUCTO SELECCIONADO</div>
           <div style="font-size:0.85rem; font-weight:700; color:#0f172a; margin-top:2px;">${escapeHtml(p.sku)} — ${escapeHtml(p.nombre)}</div>
           <div style="font-size:0.74rem; color:#475569;">
-            Disp: <strong>${stockUnd} und</strong>${reservadoUnd > 0 ? ` (${reservadoUnd} reserv.)` : ""} · ${escapeHtml(p.presentacion || "emp")} x${upe} · Emp: <strong>${fmtUSD(precioEmp)}</strong>${upe > 1 ? ` · Und: <strong>${fmtUSD(precioUnd)}</strong>` : ""}
+            Disp: <strong>${escapeHtml(dispTexto)}</strong>${reservadoUnd > 0 ? ` (${escapeHtml(this.formatStockByPresentation(p, reservadoUnd))} reserv.)` : ""} · ${escapeHtml(p.presentacion || "emp")} x${upe} · Emp: <strong>${fmtUSD(precioEmp)}</strong>${upe > 1 ? ` · Und: <strong>${fmtUSD(precioUnd)}</strong>` : ""}
           </div>
         </div>
         <button
@@ -1061,6 +1092,7 @@ const PedidosModule = {
               const otrasUnd = this.getDraftTotalUnitsForProd(p.id, idx);
               const dispLinea = Math.max(0, stockUnd - otrasUnd);
               const maxParaModo = modo === "UNIDAD" ? dispLinea : Math.floor(dispLinea / upe);
+              const dispTexto = this.formatStockByPresentation(p, stockUnd);
 
               const tipoControl = upe > 1
                 ? `
@@ -1090,7 +1122,7 @@ const PedidosModule = {
                   <td style="padding:8px 8px; vertical-align:middle;">
                     <div style="font-weight:700; font-size:0.78rem; color:#0f172a; line-height:1.2;">${escapeHtml(p.sku || item.sku || "")}</div>
                     <div style="font-size:0.7rem; color:#64748b; max-width:118px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:1px;">${escapeHtml(p.nombre || item.nombre || "")}</div>
-                    <div style="font-size:0.66rem; color:#0284c7; margin-top:1px;">Disp: ${stockUnd} und</div>
+                    <div style="font-size:0.66rem; color:#0284c7; margin-top:1px;">Disp: ${escapeHtml(dispTexto)}</div>
                   </td>
                   <td style="padding:8px 6px; vertical-align:middle;">${tipoControl}</td>
                   <td style="padding:8px 6px; vertical-align:middle; text-align:center; white-space:nowrap;">
@@ -1506,7 +1538,7 @@ const PedidosModule = {
         item.cantidad = maxPermitido;
         if (typeof showToast === "function") {
           showToast(
-            `Cantidad ajustada a ${maxPermitido} por límite de stock disponible (${stockUnd} und).`,
+            `Cantidad ajustada a ${maxPermitido} por límite de stock disponible (${this.formatStockByPresentation(p, stockUnd)}).`,
             "warning"
           );
         }
@@ -1951,7 +1983,6 @@ const PedidosModule = {
       return showToast("Agrega al menos un producto al pedido", "error");
     }
 
-    // Validación final de existencia disponible (físico - preventas pendientes)
     const unidadesPorProducto = new Map();
     for (const item of this.itemsDraft) {
       const prodId = Number(item.producto_id);
