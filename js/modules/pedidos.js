@@ -7,6 +7,8 @@ const PedidosModule = {
   selectedCategoryId: "",
   recentProdIds: [],
   clienteDropdownOpen: false,
+  _casilleroNombreCache: {},
+  _casilleroFetchPromise: null,
 
   getLocalDateISO(input = new Date()) {
     if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
@@ -26,9 +28,7 @@ const PedidosModule = {
     for (const raw of candidates) {
       if (!raw) continue;
       if (typeof raw === "string") {
-        // Si es un string tipo "YYYY-MM-DD" puro sin hora, no tiene hora real
         if (/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) continue;
-        // Si trae hora explícita en formato HH:MM(:SS)
         const timeMatch = raw.match(/T(\d{2}:\d{2})|\s(\d{2}:\d{2})/);
         if (timeMatch) {
           const d = new Date(raw);
@@ -39,7 +39,7 @@ const PedidosModule = {
               hour12: true
             });
           }
-          return (timeMatch[1] || timeMatch[2]);
+          return timeMatch[1] || timeMatch[2];
         }
       }
       if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
@@ -274,26 +274,40 @@ const PedidosModule = {
   },
 
   buildTipoCasilleroMap() {
-    const tipoMap = {};
+    const tipoMap = { ...this._casilleroNombreCache };
     const candidateSources = [
+      AppState.existenciaPorTipoCasillero,
+      AppState.existenciaTipoCasillero,
+      AppState.existenciasTipoCasillero,
       AppState.tiposCasilleros,
       AppState.casillerosTipos,
       AppState.tipos_casilleros,
+      AppState.tipoCasillero,
       AppState.tiposEnvases,
       AppState.casilleros,
       AppState.catalogos?.tiposCasilleros,
-      AppState.catalogos?.casilleros
+      AppState.catalogos?.existenciaPorTipoCasillero
     ];
 
     for (const src of candidateSources) {
       if (!src) continue;
       if (Array.isArray(src)) {
         src.forEach(item => {
-          if (item && item.id !== undefined && item.id !== null) {
-            const label = item.nombre || item.descripcion || item.tipo || item.codigo || item.sku || "";
-            if (label) {
-              tipoMap[String(item.id)] = String(label).trim();
-            }
+          if (!item) return;
+          const idKey =
+            item.tipo_casillero_id ??
+            item.casillero_tipo_id ??
+            item.id;
+          const label =
+            item.tipo_de_casillero ||
+            item.tipo_casillero ||
+            item.tipo_casillero_nombre ||
+            item.nombre ||
+            item.descripcion ||
+            item.tipo ||
+            "";
+          if (idKey !== undefined && idKey !== null && label) {
+            tipoMap[String(idKey)] = String(label).trim();
           }
         });
       } else if (typeof src === "object") {
@@ -301,14 +315,86 @@ const PedidosModule = {
           if (typeof v === "string" && v.trim()) {
             tipoMap[String(k)] = v.trim();
           } else if (v && typeof v === "object") {
-            const label = v.nombre || v.descripcion || v.tipo || v.codigo || "";
+            const label =
+              v.tipo_de_casillero ||
+              v.tipo_casillero ||
+              v.nombre ||
+              v.descripcion ||
+              v.tipo ||
+              "";
             if (label) tipoMap[String(k)] = String(label).trim();
           }
         });
       }
     }
 
+    (AppState.productos || []).forEach(p => {
+      const tid = p.tipo_casillero_id ?? p.casillero_tipo_id ?? p.tipo_envase_id;
+      const tname =
+        p.tipo_de_casillero ||
+        p.tipo_casillero ||
+        p.tipo_casillero_nombre ||
+        p.nombre_tipo_casillero ||
+        p.casillero_nombre;
+      if (tid !== undefined && tid !== null && tname && !tipoMap[String(tid)]) {
+        tipoMap[String(tid)] = String(tname).trim();
+      }
+    });
+
     return tipoMap;
+  },
+
+  async asegurarNombresCasillerosDesdeDB(cliId) {
+    if (typeof supabaseClient === "undefined" || !supabaseClient) return;
+    const desglose = this.getClienteCasillerosDesglose(cliId);
+    const tieneFaltantes = desglose.some(d => /^Tipo\s+\d+$/i.test(d.tipo));
+    if (!tieneFaltantes) return;
+
+    if (!this._casilleroFetchPromise) {
+      this._casilleroFetchPromise = (async () => {
+        const tablasPosibles = [
+          "tipos_casilleros",
+          "tipo_casillero",
+          "casilleros_tipos",
+          "casilleros",
+          "existencia_por_tipo_de_casillero",
+          "existencia_tipo_casillero",
+          "existencias_tipo_casillero",
+          "catalogo_casilleros"
+        ];
+
+        await Promise.all(
+          tablasPosibles.map(async (tabla) => {
+            try {
+              const { data, error } = await supabaseClient.from(tabla).select("*");
+              if (error || !Array.isArray(data) || !data.length) return;
+              data.forEach(row => {
+                if (!row) return;
+                const idKey = row.id ?? row.tipo_casillero_id ?? row.casillero_tipo_id;
+                const label =
+                  row.nombre ||
+                  row.tipo_de_casillero ||
+                  row.tipo_casillero ||
+                  row.tipo_casillero_nombre ||
+                  row.descripcion ||
+                  "";
+                if (idKey !== undefined && idKey !== null && label) {
+                  this._casilleroNombreCache[String(idKey)] = String(label).trim();
+                }
+              });
+            } catch (_) {}
+          })
+        );
+      })().finally(() => {
+        this._casilleroFetchPromise = null;
+      });
+    }
+
+    await this._casilleroFetchPromise;
+    const currentCliId = document.getElementById("ped-cli")?.value || "";
+    if (String(currentCliId) === String(cliId)) {
+      this.refreshOrderPanelUI();
+    }
   },
 
   resolveTipoCasilleroNombre(mov, prodMap, tipoMap) {
@@ -548,6 +634,7 @@ const PedidosModule = {
       this.recalculateDraftPricesForCliente();
       this.refreshCatalogUI();
       this.refreshOrderPanelUI();
+      this.asegurarNombresCasillerosDesdeDB(exactRif.id);
     }
   },
 
@@ -571,6 +658,7 @@ const PedidosModule = {
     this.recalculateDraftPricesForCliente();
     this.refreshCatalogUI();
     this.refreshOrderPanelUI();
+    this.asegurarNombresCasillerosDesdeDB(cli.id);
   },
 
   renderClienteCard(cliId) {
@@ -1474,6 +1562,7 @@ const PedidosModule = {
 
     this.refreshCatalogUI();
     this.refreshOrderPanelUI();
+    if (pedido.cliente_id) this.asegurarNombresCasillerosDesdeDB(pedido.cliente_id);
   },
 
   extractMissingColumn(errMessage = "") {
