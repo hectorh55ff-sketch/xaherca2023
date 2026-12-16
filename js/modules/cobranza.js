@@ -16,37 +16,35 @@ const CobranzaModule = {
     return cliMap[mov.cliente_id] || `Cliente #${mov.cliente_id || "-"}`;
   },
 
-  esMovimientoCasilleroAnulado(mov, todosMovs = null) {
+  esMovimientoCasilleroAnulado(mov) {
     if (!mov) return true;
-    const modo = String(mov.tipo_movimiento || "").toUpperCase();
-    if (modo === "ANULACION_CANCELACION" || modo.startsWith("ANUL")) return true;
-    if (mov.anulado === true || String(mov.estado || "").toUpperCase() === "ANULADO") return true;
+    const estado = String(mov.estado || "").trim().toUpperCase();
+    const modo = String(mov.tipo_movimiento || "").trim().toUpperCase();
+    return mov.anulado === true || estado === "ANULADA" || estado === "ANULADO" || modo === "ANULADA" || modo === "ANULACION_CANCELACION";
+  },
 
-    const lista = Array.isArray(todosMovs) ? todosMovs : this.getMovimientosCasilleros();
-    const refOrig = String(mov.referencia || "").trim().toUpperCase();
-    const cantOrig = Math.abs(Number(mov.cantidad || 0));
-    const entidadOrig = String(mov.entidad || (mov.proveedor_id ? "PROVEEDOR" : "CLIENTE")).toUpperCase();
-    const tipoCasOrig = Number(mov.tipo_casillero_id || 0);
-    const idOrig = mov.id;
+  async actualizarMovimientoResiliente(movId, payloadInicial) {
+    let row = { ...payloadInicial };
+    for (let i = 0; i < 10; i++) {
+      const { data, error } = await supabaseClient
+        .from("movimientos_casilleros")
+        .update(row)
+        .eq("id", movId)
+        .select();
 
-    return lista.some(otro => {
-      if (!otro || otro === mov) return false;
-      const otroModo = String(otro.tipo_movimiento || "").toUpperCase();
-      if (otroModo !== "ANULACION_CANCELACION") return false;
+      if (!error) return { data, error: null };
 
-      const otroRef = String(otro.referencia || "").trim().toUpperCase();
-      const mismaEntidad = String(otro.entidad || (otro.proveedor_id ? "PROVEEDOR" : "CLIENTE")).toUpperCase() === entidadOrig;
-      const mismoTipo = Number(otro.tipo_casillero_id || 0) === tipoCasOrig;
-      const mismaCant = Math.abs(Number(otro.cantidad || 0)) === cantOrig;
-
-      if (idOrig !== undefined && idOrig !== null && otroRef === `ANUL-${String(idOrig).trim().toUpperCase()}`) {
-        return true;
+      const msg = String(error.message || "");
+      const matchCol = msg.match(/Could not find the '([^']+)' column of 'movimientos_casilleros'/i);
+      if (matchCol && matchCol[1] && Object.prototype.hasOwnProperty.call(row, matchCol[1])) {
+        const { [matchCol[1]]: _omit, ...rest } = row;
+        row = rest;
+        continue;
       }
-      if (refOrig && otroRef === `ANUL-${refOrig}` && mismaEntidad && mismoTipo && mismaCant) {
-        return true;
-      }
-      return false;
-    });
+
+      return { data: null, error };
+    }
+    return { data: null, error: { message: "No se pudo actualizar el movimiento de casilleros" } };
   },
 
   async recalcularSaldosFacturasCliente(clienteId) {
@@ -217,8 +215,8 @@ const CobranzaModule = {
     const mov = movs.find(m => Number(m.id) === idNum);
     if (!mov) return showToast("No se encontró el movimiento de casillero", "error");
 
-    if (this.esMovimientoCasilleroAnulado(mov, movs)) {
-      return showToast("Este movimiento ya fue anulado anteriormente", "warning");
+    if (this.esMovimientoCasilleroAnulado(mov)) {
+      return showToast("Este movimiento ya está anulado", "warning");
     }
 
     const cantAbs = Math.abs(Number(mov.cantidad || 0));
@@ -228,26 +226,27 @@ const CobranzaModule = {
     const modo = String(mov.tipo_movimiento || "").toUpperCase();
     const tipoObj = (AppState.tiposCasillero || []).find(t => Number(t.id) === Number(mov.tipo_casillero_id));
 
-    const ok = confirm(`¿Anular este movimiento de ${cantAbs} casillero(s) (${modo || "CANCELACIÓN"}, Ref: ${mov.referencia || "-"})? Se registrará un ajuste compensatorio.`);
+    const ok = confirm(`¿Anular este movimiento de ${cantAbs} casillero(s) (${modo || "CANCELACIÓN"}, Ref: ${mov.referencia || "-"})?`);
     if (!ok) return;
 
-    const refOrig = mov.referencia ? String(mov.referencia).trim() : "";
-    const { error } = await supabaseClient.from("movimientos_casilleros").insert([{
-      tipo_casillero_id: mov.tipo_casillero_id,
-      entidad,
-      cliente_id: entidad === "CLIENTE" ? mov.cliente_id : null,
-      proveedor_id: entidad === "PROVEEDOR" ? mov.proveedor_id : null,
-      tipo_movimiento: "ANULACION_CANCELACION",
-      cantidad: cantAbs,
-      monto_bs: -Math.abs(Number(mov.monto_bs || 0)),
-      banco: mov.banco || "",
-      referencia: refOrig ? `ANUL-${refOrig}` : `ANUL-${mov.id}`,
-      usuario_nombre: (AppState.user && AppState.user.nombre) || "Sistema"
-    }]);
+    const usuarioNombre = (AppState.user && AppState.user.nombre) || "Sistema";
+    const { error } = await this.actualizarMovimientoResiliente(mov.id, {
+      estado: "ANULADA",
+      anulado: true,
+      cantidad: 0,
+      monto_bs: 0,
+      cantidad_original: Number(mov.cantidad || 0),
+      monto_bs_original: Number(mov.monto_bs || 0),
+      anulado_por: usuarioNombre,
+      fecha_anulacion: new Date().toISOString()
+    });
 
     if (error) return showToast(error.message, "error");
 
+    mov.estado = "ANULADA";
     mov.anulado = true;
+    mov.cantidad = 0;
+    mov.monto_bs = 0;
 
     if (entidad === "CLIENTE" && modo === "DEVOLUCION_FISICA" && tipoObj) {
       const nuevoStock = Math.max(0, Number(tipoObj.stock_almacen_vacios || 0) - cantAbs);
@@ -258,7 +257,7 @@ const CobranzaModule = {
       tipoObj.stock_almacen_vacios = nuevoStock;
     }
 
-    showToast("Movimiento de casilleros anulado y compensado", "success");
+    showToast("Movimiento de casilleros anulado", "success");
     if (typeof App !== "undefined" && typeof App.reloadAll === "function") {
       await App.reloadAll();
     } else {
@@ -274,11 +273,11 @@ const CobranzaModule = {
     const provMap = Object.fromEntries((AppState.proveedores || []).map(p => [p.id, p.nombre]));
     const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [t.id, t]));
 
-    const todosMovsCas = this.getMovimientosCasilleros();
-    const movsCas = todosMovsCas.filter(m => {
-      const tm = String(m.tipo_movimiento || "").toUpperCase();
-      return tm === "DEVOLUCION_FISICA" || tm === "PAGO_BS" || tm === "ANULACION_CANCELACION" || Number(m.cantidad || 0) < 0;
-    });
+    const movsCas = this.getMovimientosCasilleros()
+      .filter(m => {
+        const tm = String(m.tipo_movimiento || "").toUpperCase();
+        return tm === "DEVOLUCION_FISICA" || tm === "PAGO_BS" || Number(m.cantidad || 0) !== 0 || this.esMovimientoCasilleroAnulado(m);
+      });
 
     container.innerHTML = `
       <div class="kpi-grid">
@@ -529,7 +528,7 @@ const CobranzaModule = {
                 <th>Cant.</th>
                 <th>Monto Bs.</th>
                 <th>Ref</th>
-                <th>Acción</th>
+                <th>Estado / Acción</th>
               </tr>
             </thead>
             <tbody>
@@ -537,36 +536,25 @@ const CobranzaModule = {
                 ? movsCas.map(m => {
                     const tipoNom = casMap[m.tipo_casillero_id]?.nombre || `Casillero #${m.tipo_casillero_id || "-"}`;
                     const modo = String(m.tipo_movimiento || "-").toUpperCase();
-                    const esAsientoAnulacion = modo === "ANULACION_CANCELACION" || modo.startsWith("ANUL");
-                    const yaAnulado = this.esMovimientoCasilleroAnulado(m, todosMovsCas);
-                    const esAnulable = Boolean(m.id) && !esAsientoAnulacion && !yaAnulado && Number(m.cantidad || 0) < 0;
-
-                    let estiloFila = "";
-                    let badgeModo = escapeHtml(modo);
-                    let celdaAccion = "-";
-
-                    if (esAsientoAnulacion) {
-                      estiloFila = "background:#fffbeb; color:#78350f;";
-                      badgeModo = `<span style="display:inline-block; padding:2px 7px; border-radius:999px; font-size:0.72rem; font-weight:700; background:#fef3c7; color:#92400e; border:1px solid #fcd34d;">${escapeHtml(modo)}</span>`;
-                      celdaAccion = `<span style="font-size:0.75rem; font-weight:600; color:#92400e;">Ajuste / Reverso</span>`;
-                    } else if (yaAnulado) {
-                      estiloFila = "background:#f8fafc; color:#94a3b8; text-decoration:line-through;";
-                      badgeModo = `<span style="display:inline-block; padding:2px 7px; border-radius:999px; font-size:0.72rem; font-weight:700; background:#e2e8f0; color:#475569; text-decoration:none;">${escapeHtml(modo)} · ANULADO</span>`;
-                      celdaAccion = `<span style="display:inline-block; padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:700; background:#e2e8f0; color:#64748b; border:1px solid #cbd5e1; cursor:not-allowed; user-select:none;" title="Este movimiento ya fue anulado">Anulado</span>`;
-                    } else if (esAnulable) {
-                      celdaAccion = `<button type="button" class="btn btn-danger btn-sm" onclick="CobranzaModule.anularMovimientoCasillero(${m.id})">Anular</button>`;
-                    }
+                    const anulada = this.esMovimientoCasilleroAnulado(m);
+                    const esAnulable = Boolean(m.id) && !anulada;
 
                     return `
-                      <tr style="${estiloFila}">
+                      <tr style="${anulada ? "opacity:0.68; background:#f8fafc;" : ""}">
                         <td>${fmtFecha(m.fecha_movimiento || m.created_at || m.fecha_pago)}</td>
                         <td>${escapeHtml(this.getEntidadNombre(m, cliMap, provMap))}</td>
                         <td>${escapeHtml(tipoNom)}</td>
-                        <td>${badgeModo}</td>
+                        <td>${escapeHtml(modo)}</td>
                         <td><strong>${Number(m.cantidad || 0)}</strong></td>
                         <td>${Number(m.monto_bs || 0) !== 0 ? fmtBs(m.monto_bs) : "-"}</td>
                         <td>${escapeHtml(m.referencia || "-")}</td>
-                        <td style="text-decoration:none;">${celdaAccion}</td>
+                        <td>
+                          ${anulada
+                            ? `<span class="badge badge-danger">ANULADA</span>`
+                            : (esAnulable
+                              ? `<button type="button" class="btn btn-danger btn-sm" onclick="CobranzaModule.anularMovimientoCasillero(${m.id})">Anular</button>`
+                              : "-")}
+                        </td>
                       </tr>
                     `;
                   }).join("")
@@ -671,6 +659,7 @@ const CobranzaModule = {
         tipo_movimiento: modo,
         cantidad: -Math.abs(cant),
         monto_bs: montoBs,
+        estado: "ACTIVA",
         banco: document.getElementById("ccas-banco").value.trim(),
         referencia: document.getElementById("ccas-ref").value.trim(),
         usuario_nombre: AppState.user.nombre
