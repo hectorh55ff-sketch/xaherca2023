@@ -738,13 +738,28 @@ const FacturacionModule = {
     }
 
     const numFac = fac.numero_factura || `FAC-${fid}`;
-    const motivoRaw = prompt(`Motivo para anular la factura ${numFac} (quedará ANULADA y se devolverán los productos al inventario):`, "Error en facturación");
+    const motivoRaw = prompt(
+      `Motivo para anular la factura ${numFac} (quedará ANULADA y se devolverán los productos al inventario):`,
+      "Error en facturación"
+    );
     if (motivoRaw === null) return;
     const motivo = String(motivoRaw || "").trim() || "Anulación administrativa";
 
     const usuarioNombre = (AppState.user && AppState.user.nombre) || "Admin/Gerente";
 
     try {
+      const { error: updErr } = await supabaseClient
+        .from("facturas")
+        .update({
+          estado: "ANULADA",
+          saldo_pendiente_usd: 0
+        })
+        .eq("id", fid);
+
+      if (updErr) {
+        return showToast(`No se pudo anular la factura ${numFac}: ${updErr.message}`, "error");
+      }
+
       const dets = (AppState.facturasDetalle || []).filter(d => Number(d.factura_id) === fid);
       const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
 
@@ -773,9 +788,10 @@ const FacturacionModule = {
             .insert([{
               producto_id: prod.id,
               tipo_movimiento: "DEVOLUCION_ANULACION_FACTURA",
+              referencia: numFac,
               cantidad_unidades: undsDevolver,
               stock_resultante: nuevoStock,
-              referencia: numFac,
+              costo_unitario_usd: Number(d.costo_unitario_usd ?? prod.costo_compra_usd ?? 0),
               usuario_nombre: usuarioNombre
             }]);
         }
@@ -785,40 +801,23 @@ const FacturacionModule = {
           await supabaseClient
             .from("movimientos_casilleros")
             .insert([{
+              tipo_casillero_id: Number(d.tipo_casillero_id),
               entidad: "CLIENTE",
               cliente_id: Number(fac.cliente_id),
-              tipo_casillero_id: Number(d.tipo_casillero_id),
+              factura_id: fid,
               tipo_movimiento: "DEVOLUCION_ANULACION_FACTURA",
               cantidad: cantCas,
               monto_bs: 0,
               referencia: numFac,
               usuario_nombre: usuarioNombre,
-              fecha_movimiento: new Date().toISOString()
+              fecha_movimiento: new Date().toISOString(),
+              origen_ajuste: `ANULACION (${usuarioNombre}): ${motivo}`
             }]);
         }
       }
 
-      const obsAnterior = String(fac.observaciones || "").trim();
-      const nuevaObs = obsAnterior
-        ? `${obsAnterior} | ANULADA (${usuarioNombre}): ${motivo}`
-        : `ANULADA (${usuarioNombre}): ${motivo}`;
-
-      const { error: updErr } = await supabaseClient
-        .from("facturas")
-        .update({
-          estado: "ANULADA",
-          saldo_pendiente_usd: 0,
-          observaciones: nuevaObs
-        })
-        .eq("id", fid);
-
-      if (updErr) {
-        return showToast(`No se pudo anular la factura ${numFac}: ${updErr.message}`, "error");
-      }
-
       fac.estado = "ANULADA";
       fac.saldo_pendiente_usd = 0;
-      fac.observaciones = nuevaObs;
 
       if (typeof DB !== "undefined" && typeof DB.loadAll === "function") {
         await DB.loadAll();
@@ -827,7 +826,7 @@ const FacturacionModule = {
       const container = document.getElementById("module-container");
       if (container) this.render(container);
 
-      showToast(`Factura ${numFac} anulada y productos devueltos al inventario`, "success");
+      showToast(`Factura ${numFac} anulada (${motivo}) y productos devueltos al inventario`, "success");
     } catch (err) {
       showToast(`Error al anular factura: ${err.message || err}`, "error");
     }
@@ -1918,7 +1917,6 @@ const FacturacionModule = {
         );
       }
 
-      const totalBs = totalUsd * tasaCambio;
       const usuarioNombre = (AppState.user && AppState.user.nombre) || "Sistema";
       const vendedorNombre = this.getPedidoVendedorNombre(pedObj, cliObj) !== "Sin asignar"
         ? this.getPedidoVendedorNombre(pedObj, cliObj)
@@ -1943,16 +1941,14 @@ const FacturacionModule = {
         condicion_pago: condicionPago,
         tasa_cambio: tasaCambio,
         total_usd: totalUsd,
-        total_bs: totalBs,
-        saldo_pendiente_usd: totalUsd,
-        observaciones: observaciones || null
+        saldo_pendiente_usd: totalUsd
       });
 
       if (facErr || !facInsertada) {
         return showToast(facErr ? facErr.message : "Error al crear la factura", "error");
       }
 
-      if (observaciones && !facInsertada.observaciones) {
+      if (observaciones) {
         facInsertada.observaciones = observaciones;
       }
 
@@ -1967,6 +1963,7 @@ const FacturacionModule = {
           cantidad: it.cantidad,
           unidades_totales: it.unidades_totales,
           precio_unitario_usd: it.precio_unitario_usd,
+          costo_unitario_usd: Number(it.costo_referencia_usd || 0),
           subtotal_usd: it.subtotal_usd,
           lleva_casillero: it.lleva_casillero,
           tipo_casillero_id: it.tipo_casillero_id,
@@ -1992,18 +1989,20 @@ const FacturacionModule = {
           await supabaseClient.from("kardex_productos").insert([{
             producto_id: prod.id,
             tipo_movimiento: "SALIDA_FACTURA",
+            referencia: numeroFactura,
             cantidad_unidades: -Number(it.unidades_totales || 0),
             stock_resultante: nuevoStock,
-            referencia: numeroFactura,
+            costo_unitario_usd: Number(it.costo_referencia_usd ?? prod.costo_compra_usd ?? 0),
             usuario_nombre: usuarioNombre
           }]);
         }
 
         if (it.lleva_casillero && Number(it.cantidad_casilleros || 0) > 0 && it.tipo_casillero_id) {
           await supabaseClient.from("movimientos_casilleros").insert([{
+            tipo_casillero_id: it.tipo_casillero_id,
             entidad: "CLIENTE",
             cliente_id: clienteId,
-            tipo_casillero_id: it.tipo_casillero_id,
+            factura_id: facturaId,
             tipo_movimiento: "PRESTAMO_FACTURA",
             cantidad: Number(it.cantidad_casilleros),
             monto_bs: 0,
