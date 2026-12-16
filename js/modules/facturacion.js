@@ -2275,39 +2275,9 @@ const FacturacionModule = {
 
     printArea.innerHTML = `
       <style id="fac-print-style-op3">
-        #print-area {
-          position: fixed;
-          inset: 0;
-          z-index: 9999;
-          width: 100%;
-          max-width: 100%;
-          background: #ffffff;
-          color: #000000;
-          overflow-y: auto;
-          padding: 12px 16px;
-        }
         #print-area,
         #print-area * {
           box-sizing: border-box;
-        }
-        #print-area .print-toolbar {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          gap: 10px;
-          width: 100%;
-          background: #0f172a;
-          color: #ffffff;
-          padding: 8px 12px;
-          border-radius: 6px;
-          margin-bottom: 10px;
-        }
-        #print-area .print-factura-wrapper {
-          width: 100%;
-          max-width: 100%;
-          margin: 0;
-          background: #ffffff;
-          color: #000000;
         }
         #print-area .fac-copia-paginada,
         #print-area .fac-copia-paginada * {
@@ -2317,30 +2287,26 @@ const FacturacionModule = {
           color: #0f172a;
         }
         #print-area .fac-copia-paginada {
-          display: block;
-          width: 100%;
-          max-width: 100%;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          min-height: 112mm;
           padding: 3px 0;
-          background: #ffffff;
           height: auto;
-          min-height: 0;
           max-height: none;
           overflow: visible;
         }
         #print-area .fac-top-bloque {
           width: 100%;
-          background: #ffffff;
         }
         #print-area .fac-print-header {
           display: flex;
           justify-content: space-between;
           align-items: flex-start;
           gap: 6px;
-          width: 100%;
           border-bottom: 1.2px solid #0f172a;
           padding-bottom: 2px;
           margin-bottom: 3px;
-          background: #ffffff;
         }
         #print-area .fac-print-membrete h2 {
           margin: 0 0 1px 0;
@@ -2366,7 +2332,6 @@ const FacturacionModule = {
           margin-bottom: 1px;
         }
         #print-area .fac-print-cliente {
-          width: 100%;
           background: #f8fafc;
           border: 1px solid #cbd5e1;
           border-radius: 2px;
@@ -2378,14 +2343,12 @@ const FacturacionModule = {
           width: 100%;
           border-collapse: collapse;
           font-size: 6.8px;
-          margin-bottom: 4px;
-          background: #ffffff;
+          margin-bottom: 6px;
         }
         #print-area .fac-print-table thead {
           display: table-header-group;
         }
         #print-area .fac-print-table tr {
-          background: #ffffff;
           break-inside: avoid;
           page-break-inside: avoid;
         }
@@ -2395,7 +2358,6 @@ const FacturacionModule = {
           padding: 1.5px 3px;
           vertical-align: middle;
           font-size: 6.8px;
-          background: #ffffff;
         }
         #print-area .fac-print-table th {
           background: #f1f5f9;
@@ -2418,10 +2380,8 @@ const FacturacionModule = {
           justify-content: space-between;
           align-items: flex-end;
           gap: 6px;
-          width: 100%;
-          margin-top: 4px;
+          margin-top: auto;
           padding-top: 4px;
-          background: #ffffff;
           break-inside: avoid;
           page-break-inside: avoid;
           font-size: 6.8px;
@@ -2433,7 +2393,6 @@ const FacturacionModule = {
           margin-top: 2px;
           padding: 1.5px 4px;
           border: 1px dashed #64748b;
-          background: #ffffff;
           border-radius: 2px;
           font-size: 6.5px;
         }
@@ -2475,12 +2434,10 @@ const FacturacionModule = {
           white-space: nowrap;
         }
         #print-area .corte-linea-paginada {
-          width: 100%;
           text-align: center;
           font-size: 6.5px;
           color: #475569;
-          background: #ffffff;
-          margin: 6px 0;
+          margin: 4px 0;
           padding: 1px 0;
           border-top: 1px dashed #94a3b8;
           border-bottom: 1px dashed #94a3b8;
@@ -2490,34 +2447,16 @@ const FacturacionModule = {
           overflow: hidden;
         }
         @media print {
-          body > *:not(#print-area) {
-            display: none !important;
-          }
-          #print-area {
-            position: static !important;
-            inset: auto !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            background: #ffffff !important;
-            padding: 0 !important;
-            overflow: visible !important;
-          }
           #print-area .no-print {
             display: none !important;
           }
           #print-area .fac-copia-paginada {
-            display: block !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            min-height: 0 !important;
-            background: #ffffff !important;
+            min-height: 115mm !important;
           }
           #print-area .fac-copia-paginada,
           #print-area .fac-copia-paginada * {
             font-size: 6.8px !important;
             line-height: 1.15 !important;
-            background: #ffffff !important;
-            color: #0f172a !important;
           }
           #print-area .fac-print-membrete h2 {
             font-size: 8.2px !important;
