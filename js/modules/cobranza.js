@@ -1,10 +1,245 @@
 const CobranzaModule = {
+  getMovimientosCasilleros() {
+    const raw =
+      AppState.movimientosCasilleros ||
+      AppState.movimientos_casilleros ||
+      AppState.cancelacionesCasilleros ||
+      [];
+    return Array.isArray(raw) ? raw : [];
+  },
+
+  getEntidadNombre(mov, cliMap, provMap) {
+    const entidad = String(mov.entidad || (mov.proveedor_id ? "PROVEEDOR" : "CLIENTE")).toUpperCase();
+    if (entidad === "PROVEEDOR") {
+      return provMap[mov.proveedor_id] || `Proveedor #${mov.proveedor_id || "-"}`;
+    }
+    return cliMap[mov.cliente_id] || `Cliente #${mov.cliente_id || "-"}`;
+  },
+
+  async recalcularSaldosFacturasCliente(clienteId) {
+    const cid = Number(clienteId);
+    let cobranzasCli = (AppState.cobranzas || []).filter(c => Number(c.cliente_id) === cid);
+
+    if (!cobranzasCli.length) {
+      const { data } = await supabaseClient
+        .from("cobranzas_clientes")
+        .select("*")
+        .eq("cliente_id", cid);
+      cobranzasCli = data || [];
+    }
+
+    const totalCobrado = Number(
+      cobranzasCli.reduce((acc, c) => acc + Number(c.monto_usd || 0), 0).toFixed(2)
+    );
+
+    const facturasCli = (AppState.facturas || [])
+      .filter(f => Number(f.cliente_id) === cid && String(f.estado || "").toUpperCase() !== "ANULADA")
+      .sort((a, b) => String(a.fecha_emision || "").localeCompare(String(b.fecha_emision || "")) || Number(a.id) - Number(b.id));
+
+    let restanteAbono = totalCobrado;
+
+    for (const fac of facturasCli) {
+      const totalFac = Number(fac.total_usd || 0);
+      const abono = Math.min(totalFac, Math.max(0, restanteAbono));
+      const nuevoSaldo = Number(Math.max(0, totalFac - abono).toFixed(2));
+      restanteAbono = Number(Math.max(0, restanteAbono - abono).toFixed(2));
+      const nuevoEstado = nuevoSaldo <= 0.01 ? "PAGADA" : "PENDIENTE";
+
+      const saldoPrev = Number(fac.saldo_pendiente_usd ?? totalFac);
+      const estadoPrev = String(fac.estado || "PENDIENTE").toUpperCase();
+
+      if (Math.abs(saldoPrev - nuevoSaldo) > 0.001 || estadoPrev !== nuevoEstado) {
+        await supabaseClient
+          .from("facturas")
+          .update({
+            saldo_pendiente_usd: nuevoSaldo,
+            estado: nuevoEstado
+          })
+          .eq("id", fac.id);
+
+        fac.saldo_pendiente_usd = nuevoSaldo;
+        fac.estado = nuevoEstado;
+      }
+    }
+  },
+
+  async recalcularSaldosComprasProveedor(proveedorId) {
+    const pid = Number(proveedorId);
+    let pagosProv = (AppState.pagosProveedores || []).filter(p => Number(p.proveedor_id) === pid);
+
+    if (!pagosProv.length) {
+      const { data } = await supabaseClient
+        .from("pagos_proveedores")
+        .select("*")
+        .eq("proveedor_id", pid);
+      pagosProv = data || [];
+    }
+
+    const totalPagado = Number(
+      pagosProv.reduce((acc, p) => acc + Number(p.monto_usd || 0), 0).toFixed(2)
+    );
+
+    const comprasProv = (AppState.compras || [])
+      .filter(c => Number(c.proveedor_id) === pid && String(c.estado || "").toUpperCase() !== "ANULADA")
+      .sort((a, b) => String(a.fecha_emision || "").localeCompare(String(b.fecha_emision || "")) || Number(a.id) - Number(b.id));
+
+    let restanteAbono = totalPagado;
+
+    for (const comp of comprasProv) {
+      const totalComp = Number(comp.total_usd || 0);
+      const abono = Math.min(totalComp, Math.max(0, restanteAbono));
+      const nuevoSaldo = Number(Math.max(0, totalComp - abono).toFixed(2));
+      restanteAbono = Number(Math.max(0, restanteAbono - abono).toFixed(2));
+      const nuevoEstado = nuevoSaldo <= 0.01 ? "PAGADA" : "PENDIENTE";
+
+      const saldoPrev = Number(comp.saldo_pendiente_usd ?? totalComp);
+      const estadoPrev = String(comp.estado || "PENDIENTE").toUpperCase();
+
+      if (Math.abs(saldoPrev - nuevoSaldo) > 0.001 || estadoPrev !== nuevoEstado) {
+        await supabaseClient
+          .from("compras")
+          .update({
+            saldo_pendiente_usd: nuevoSaldo,
+            estado: nuevoEstado
+          })
+          .eq("id", comp.id);
+
+        comp.saldo_pendiente_usd = nuevoSaldo;
+        comp.estado = nuevoEstado;
+      }
+    }
+  },
+
+  async anularCobranzaCliente(cobranzaId) {
+    if (typeof hasPerm === "function" && !hasPerm("cobranza", "registrar")) {
+      return showToast("Sin permiso para anular cobranzas", "error");
+    }
+
+    const idNum = parseInt(cobranzaId, 10);
+    const cob = (AppState.cobranzas || []).find(c => Number(c.id) === idNum);
+    if (!cob) return showToast("No se encontró la cobranza", "error");
+
+    const cliNombre = (AppState.clientes || []).find(c => Number(c.id) === Number(cob.cliente_id))?.razon_social || "Cliente";
+    const ok = confirm(`¿Anular la cobranza de ${fmtUSD(cob.monto_usd)} a ${cliNombre} (Ref: ${cob.referencia || "-"})? Se recalculará el saldo de sus facturas.`);
+    if (!ok) return;
+
+    const { error } = await supabaseClient
+      .from("cobranzas_clientes")
+      .delete()
+      .eq("id", cob.id);
+
+    if (error) return showToast(error.message, "error");
+
+    AppState.cobranzas = (AppState.cobranzas || []).filter(c => Number(c.id) !== Number(cob.id));
+    await this.recalcularSaldosFacturasCliente(cob.cliente_id);
+
+    showToast("Cobranza anulada y saldos de facturas actualizados", "success");
+    if (typeof App !== "undefined" && typeof App.reloadAll === "function") {
+      await App.reloadAll();
+    } else {
+      const container = document.getElementById("module-container");
+      if (container) this.render(container);
+    }
+  },
+
+  async anularPagoProveedor(pagoId) {
+    if (typeof hasPerm === "function" && !hasPerm("cobranza", "registrar")) {
+      return showToast("Sin permiso para anular pagos", "error");
+    }
+
+    const idNum = parseInt(pagoId, 10);
+    const pago = (AppState.pagosProveedores || []).find(p => Number(p.id) === idNum);
+    if (!pago) return showToast("No se encontró el pago a proveedor", "error");
+
+    const provNombre = (AppState.proveedores || []).find(p => Number(p.id) === Number(pago.proveedor_id))?.nombre || "Proveedor";
+    const ok = confirm(`¿Anular el pago de ${fmtUSD(pago.monto_usd)} a ${provNombre} (Ref: ${pago.referencia || "-"})? Se recalculará el saldo de sus compras.`);
+    if (!ok) return;
+
+    const { error } = await supabaseClient
+      .from("pagos_proveedores")
+      .delete()
+      .eq("id", pago.id);
+
+    if (error) return showToast(error.message, "error");
+
+    AppState.pagosProveedores = (AppState.pagosProveedores || []).filter(p => Number(p.id) !== Number(pago.id));
+    await this.recalcularSaldosComprasProveedor(pago.proveedor_id);
+
+    showToast("Pago a proveedor anulado y saldos de CxP actualizados", "success");
+    if (typeof App !== "undefined" && typeof App.reloadAll === "function") {
+      await App.reloadAll();
+    } else {
+      const container = document.getElementById("module-container");
+      if (container) this.render(container);
+    }
+  },
+
+  async anularMovimientoCasillero(movId) {
+    if (typeof hasPerm === "function" && !hasPerm("cobranza", "registrar")) {
+      return showToast("Sin permiso para anular movimientos de casilleros", "error");
+    }
+
+    const idNum = parseInt(movId, 10);
+    const movs = this.getMovimientosCasilleros();
+    const mov = movs.find(m => Number(m.id) === idNum);
+    if (!mov) return showToast("No se encontró el movimiento de casillero", "error");
+
+    const cantAbs = Math.abs(Number(mov.cantidad || 0));
+    if (!cantAbs) return showToast("Cantidad inválida en el movimiento", "error");
+
+    const entidad = String(mov.entidad || (mov.proveedor_id ? "PROVEEDOR" : "CLIENTE")).toUpperCase();
+    const modo = String(mov.tipo_movimiento || "").toUpperCase();
+    const tipoObj = (AppState.tiposCasillero || []).find(t => Number(t.id) === Number(mov.tipo_casillero_id));
+
+    const ok = confirm(`¿Anular este movimiento de ${cantAbs} casillero(s) (${modo || "CANCELACIÓN"}, Ref: ${mov.referencia || "-"})? Se registrará un ajuste compensatorio.`);
+    if (!ok) return;
+
+    const refOrig = mov.referencia ? String(mov.referencia).trim() : "";
+    const { error } = await supabaseClient.from("movimientos_casilleros").insert([{
+      tipo_casillero_id: mov.tipo_casillero_id,
+      entidad,
+      cliente_id: entidad === "CLIENTE" ? mov.cliente_id : null,
+      proveedor_id: entidad === "PROVEEDOR" ? mov.proveedor_id : null,
+      tipo_movimiento: "ANULACION_CANCELACION",
+      cantidad: cantAbs,
+      monto_bs: -Math.abs(Number(mov.monto_bs || 0)),
+      banco: mov.banco || "",
+      referencia: refOrig ? `ANUL-${refOrig}` : `ANUL-${mov.id}`,
+      usuario_nombre: (AppState.user && AppState.user.nombre) || "Sistema"
+    }]);
+
+    if (error) return showToast(error.message, "error");
+
+    if (entidad === "CLIENTE" && modo === "DEVOLUCION_FISICA" && tipoObj) {
+      const nuevoStock = Math.max(0, Number(tipoObj.stock_almacen_vacios || 0) - cantAbs);
+      await supabaseClient
+        .from("tipos_casillero")
+        .update({ stock_almacen_vacios: nuevoStock })
+        .eq("id", tipoObj.id);
+      tipoObj.stock_almacen_vacios = nuevoStock;
+    }
+
+    showToast("Movimiento de casilleros anulado y compensado", "success");
+    if (typeof App !== "undefined" && typeof App.reloadAll === "function") {
+      await App.reloadAll();
+    } else {
+      const container = document.getElementById("module-container");
+      if (container) this.render(container);
+    }
+  },
+
   render(container) {
-    const totalCobradoUsd = AppState.cobranzas.reduce((a, b) => a + Number(b.monto_usd || 0), 0);
-    const totalPagadoProvUsd = AppState.pagosProveedores.reduce((a, b) => a + Number(b.monto_usd || 0), 0);
-    const cliMap = Object.fromEntries(AppState.clientes.map(c => [c.id, c.razon_social]));
-    const provMap = Object.fromEntries(AppState.proveedores.map(p => [p.id, p.nombre]));
-    const casMap = Object.fromEntries(AppState.tiposCasillero.map(t => [t.id, t]));
+    const totalCobradoUsd = (AppState.cobranzas || []).reduce((a, b) => a + Number(b.monto_usd || 0), 0);
+    const totalPagadoProvUsd = (AppState.pagosProveedores || []).reduce((a, b) => a + Number(b.monto_usd || 0), 0);
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [c.id, c.razon_social]));
+    const provMap = Object.fromEntries((AppState.proveedores || []).map(p => [p.id, p.nombre]));
+    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [t.id, t]));
+
+    const movsCas = this.getMovimientosCasilleros()
+      .filter(m => {
+        const tm = String(m.tipo_movimiento || "").toUpperCase();
+        return tm === "DEVOLUCION_FISICA" || tm === "PAGO_BS" || tm === "ANULACION_CANCELACION" || Number(m.cantidad || 0) < 0;
+      });
 
     container.innerHTML = `
       <div class="kpi-grid">
@@ -35,7 +270,7 @@ const CobranzaModule = {
                 <label>Cliente</label>
                 <select id="cob-cli" required>
                   <option value="">-- Seleccione --</option>
-                  ${AppState.clientes.map(c => `<option value="${c.id}">${escapeHtml(c.razon_social)}</option>`).join("")}
+                  ${(AppState.clientes || []).map(c => `<option value="${c.id}">${escapeHtml(c.razon_social)}</option>`).join("")}
                 </select>
               </div>
               <div class="form-group">
@@ -90,7 +325,7 @@ const CobranzaModule = {
                 <label>Cliente</label>
                 <select id="ccas-cli">
                   <option value="">-- Seleccione --</option>
-                  ${AppState.clientes.map(c => `<option value="${c.id}">${escapeHtml(c.razon_social)}</option>`).join("")}
+                  ${(AppState.clientes || []).map(c => `<option value="${c.id}">${escapeHtml(c.razon_social)}</option>`).join("")}
                 </select>
               </div>
             </div>
@@ -98,7 +333,7 @@ const CobranzaModule = {
               <div class="form-group">
                 <label>Tipo de Casillero</label>
                 <select id="ccas-tipo">
-                  ${AppState.tiposCasillero.map(t => `<option value="${t.id}">${escapeHtml(t.nombre)} (${fmtBs(t.costo_actual_bs)})</option>`).join("")}
+                  ${(AppState.tiposCasillero || []).map(t => `<option value="${t.id}">${escapeHtml(t.nombre)} (${fmtBs(t.costo_actual_bs)})</option>`).join("")}
                 </select>
               </div>
               <div class="form-group">
@@ -137,7 +372,7 @@ const CobranzaModule = {
               <label>Proveedor</label>
               <select id="pprov-prov" required>
                 <option value="">-- Seleccione --</option>
-                ${AppState.proveedores.map(p => `<option value="${p.id}">${escapeHtml(p.nombre)}</option>`).join("")}
+                ${(AppState.proveedores || []).map(p => `<option value="${p.id}">${escapeHtml(p.nombre)}</option>`).join("")}
               </select>
             </div>
             <div class="form-group">
@@ -172,17 +407,33 @@ const CobranzaModule = {
           <div class="card-header"><h3>Historial de Cobranzas</h3></div>
           <div class="table-responsive">
             <table>
-              <thead><tr><th>Fecha</th><th>Cliente</th><th>Monto</th><th>Equiv. $</th><th>Ref</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Cliente</th>
+                  <th>Monto</th>
+                  <th>Equiv. $</th>
+                  <th>Ref</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
               <tbody>
-                ${AppState.cobranzas.map(c => `
-                  <tr>
-                    <td>${fmtFecha(c.fecha_pago)}</td>
-                    <td>${escapeHtml(cliMap[c.cliente_id] || "-")}</td>
-                    <td>${c.moneda === "USD" ? fmtUSD(c.monto_original) : fmtBs(c.monto_original)}</td>
-                    <td><strong>${fmtUSD(c.monto_usd)}</strong></td>
-                    <td>${escapeHtml(c.referencia || "-")}</td>
-                  </tr>
-                `).join("")}
+                ${(AppState.cobranzas || []).length
+                  ? (AppState.cobranzas || []).map(c => `
+                      <tr>
+                        <td>${fmtFecha(c.fecha_pago)}</td>
+                        <td>${escapeHtml(cliMap[c.cliente_id] || "-")}</td>
+                        <td>${c.moneda === "USD" ? fmtUSD(c.monto_original) : fmtBs(c.monto_original)}</td>
+                        <td><strong>${fmtUSD(c.monto_usd)}</strong></td>
+                        <td>${escapeHtml(c.referencia || "-")}</td>
+                        <td>
+                          ${c.id
+                            ? `<button type="button" class="btn btn-danger btn-sm" onclick="CobranzaModule.anularCobranzaCliente(${c.id})">Anular</button>`
+                            : "-"}
+                        </td>
+                      </tr>
+                    `).join("")
+                  : `<tr><td colspan="6" class="text-center muted">Sin cobranzas registradas</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -192,20 +443,82 @@ const CobranzaModule = {
           <div class="card-header"><h3>Historial de Pagos a Proveedores</h3></div>
           <div class="table-responsive">
             <table>
-              <thead><tr><th>Fecha</th><th>Proveedor</th><th>Monto</th><th>Equiv. $</th><th>Ref</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Proveedor</th>
+                  <th>Monto</th>
+                  <th>Equiv. $</th>
+                  <th>Ref</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
               <tbody>
-                ${AppState.pagosProveedores.map(p => `
-                  <tr>
-                    <td>${fmtFecha(p.fecha_pago)}</td>
-                    <td>${escapeHtml(provMap[p.proveedor_id] || "-")}</td>
-                    <td>${p.moneda === "USD" ? fmtUSD(p.monto_original) : fmtBs(p.monto_original)}</td>
-                    <td><strong>${fmtUSD(p.monto_usd)}</strong></td>
-                    <td>${escapeHtml(p.referencia || "-")}</td>
-                  </tr>
-                `).join("")}
+                ${(AppState.pagosProveedores || []).length
+                  ? (AppState.pagosProveedores || []).map(p => `
+                      <tr>
+                        <td>${fmtFecha(p.fecha_pago)}</td>
+                        <td>${escapeHtml(provMap[p.proveedor_id] || "-")}</td>
+                        <td>${p.moneda === "USD" ? fmtUSD(p.monto_original) : fmtBs(p.monto_original)}</td>
+                        <td><strong>${fmtUSD(p.monto_usd)}</strong></td>
+                        <td>${escapeHtml(p.referencia || "-")}</td>
+                        <td>
+                          ${p.id
+                            ? `<button type="button" class="btn btn-danger btn-sm" onclick="CobranzaModule.anularPagoProveedor(${p.id})">Anular</button>`
+                            : "-"}
+                        </td>
+                      </tr>
+                    `).join("")
+                  : `<tr><td colspan="6" class="text-center muted">Sin pagos a proveedores registrados</td></tr>`}
               </tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      <!-- HISTORIAL DE CANCELACIONES / PAGOS DE CASILLEROS -->
+      <div class="card">
+        <div class="card-header"><h3>Historial de Cancelaciones y Pagos de Casilleros</h3></div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Entidad</th>
+                <th>Tipo Casillero</th>
+                <th>Modalidad</th>
+                <th>Cant.</th>
+                <th>Monto Bs.</th>
+                <th>Ref</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${movsCas.length
+                ? movsCas.map(m => {
+                    const tipoNom = casMap[m.tipo_casillero_id]?.nombre || `Casillero #${m.tipo_casillero_id || "-"}`;
+                    const modo = String(m.tipo_movimiento || "-");
+                    const esAnulable = Boolean(m.id) && modo !== "ANULACION_CANCELACION" && Number(m.cantidad || 0) < 0;
+                    return `
+                      <tr>
+                        <td>${fmtFecha(m.fecha_movimiento || m.created_at || m.fecha_pago)}</td>
+                        <td>${escapeHtml(this.getEntidadNombre(m, cliMap, provMap))}</td>
+                        <td>${escapeHtml(tipoNom)}</td>
+                        <td>${escapeHtml(modo)}</td>
+                        <td><strong>${Number(m.cantidad || 0)}</strong></td>
+                        <td>${Number(m.monto_bs || 0) !== 0 ? fmtBs(m.monto_bs) : "-"}</td>
+                        <td>${escapeHtml(m.referencia || "-")}</td>
+                        <td>
+                          ${esAnulable
+                            ? `<button type="button" class="btn btn-danger btn-sm" onclick="CobranzaModule.anularMovimientoCasillero(${m.id})">Anular</button>`
+                            : "-"}
+                        </td>
+                      </tr>
+                    `;
+                  }).join("")
+                : `<tr><td colspan="8" class="text-center muted">Sin cancelaciones de casilleros registradas</td></tr>`}
+            </tbody>
+          </table>
         </div>
       </div>
     `;
@@ -254,11 +567,10 @@ const CobranzaModule = {
 
       if (error) return showToast(error.message, "error");
 
-      // Abonar a facturas pendientes del cliente más antiguas
       let restante = montoUsd;
-      const pendientes = AppState.facturas
-        .filter(f => f.cliente_id === cliId && Number(f.saldo_pendiente_usd || 0) > 0)
-        .sort((a, b) => a.fecha_emision.localeCompare(b.fecha_emision));
+      const pendientes = (AppState.facturas || [])
+        .filter(f => Number(f.cliente_id) === cliId && Number(f.saldo_pendiente_usd || 0) > 0)
+        .sort((a, b) => String(a.fecha_emision || "").localeCompare(String(b.fecha_emision || "")));
 
       for (const fac of pendientes) {
         if (restante <= 0) break;
@@ -279,8 +591,8 @@ const CobranzaModule = {
     document.getElementById("ccas-entidad").addEventListener("change", (e) => {
       const esCli = e.target.value === "CLIENTE";
       document.getElementById("ccas-entidad-wrap").innerHTML = esCli
-        ? `<label>Cliente</label><select id="ccas-cli">${AppState.clientes.map(c => `<option value="${c.id}">${escapeHtml(c.razon_social)}</option>`).join("")}</select>`
-        : `<label>Proveedor</label><select id="ccas-prov">${AppState.proveedores.map(p => `<option value="${p.id}">${escapeHtml(p.nombre)}</option>`).join("")}</select>`;
+        ? `<label>Cliente</label><select id="ccas-cli">${(AppState.clientes || []).map(c => `<option value="${c.id}">${escapeHtml(c.razon_social)}</option>`).join("")}</select>`
+        : `<label>Proveedor</label><select id="ccas-prov">${(AppState.proveedores || []).map(p => `<option value="${p.id}">${escapeHtml(p.nombre)}</option>`).join("")}</select>`;
     });
 
     document.getElementById("form-cancel-cas").addEventListener("submit", async (e) => {
@@ -312,7 +624,6 @@ const CobranzaModule = {
 
       if (error) return showToast(error.message, "error");
 
-      // Si hubo devolución física de cliente, sumar vacíos al almacén
       if (entidad === "CLIENTE" && modo === "DEVOLUCION_FISICA" && tipoObj) {
         await supabaseClient.from("tipos_casillero").update({
           stock_almacen_vacios: Number(tipoObj.stock_almacen_vacios || 0) + cant
@@ -349,9 +660,9 @@ const CobranzaModule = {
       if (error) return showToast(error.message, "error");
 
       let restante = montoUsd;
-      const comprasPend = AppState.compras
-        .filter(c => c.proveedor_id === provId && Number(c.saldo_pendiente_usd || 0) > 0)
-        .sort((a, b) => a.fecha_emision.localeCompare(b.fecha_emision));
+      const comprasPend = (AppState.compras || [])
+        .filter(c => Number(c.proveedor_id) === provId && Number(c.saldo_pendiente_usd || 0) > 0)
+        .sort((a, b) => String(a.fecha_emision || "").localeCompare(String(b.fecha_emision || "")));
 
       for (const comp of comprasPend) {
         if (restante <= 0) break;
