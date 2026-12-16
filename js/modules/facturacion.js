@@ -1,5 +1,7 @@
 const FacturacionModule = {
   selectedPedidoId: null,
+  reemplazandoFacturaId: null,
+  reemplazandoNumeroFactura: "",
   items: [],
   prodDropdownOpen: false,
 
@@ -547,25 +549,25 @@ const FacturacionModule = {
     );
   },
 
-  getSaldoActualCliente(clienteId) {
+  getSaldoActualCliente(clienteId, excluirFacturaId = null) {
     const cid = Number(clienteId);
-    const cli = (AppState.clientes || []).find(c => Number(c.id) === cid);
-    if (cli && cli.saldo_pendiente_usd !== undefined && cli.saldo_pendiente_usd !== null && cli.saldo_pendiente_usd !== "") {
-      return Number(cli.saldo_pendiente_usd || 0);
-    }
+    const exclId = excluirFacturaId ? Number(excluirFacturaId) : null;
     return (AppState.facturas || [])
-      .filter(f => Number(f.cliente_id) === cid && String(f.estado || "").trim().toUpperCase() !== "ANULADA")
+      .filter(f => {
+        if (exclId && Number(f.id) === exclId) return false;
+        return Number(f.cliente_id) === cid && String(f.estado || "").trim().toUpperCase() !== "ANULADA";
+      })
       .reduce((acc, f) => acc + Number(f.saldo_pendiente_usd ?? f.total_usd ?? 0), 0);
   },
 
-  validarLimiteCredito(clienteId, totalFacturaUsd) {
+  validarLimiteCredito(clienteId, totalFacturaUsd, excluirFacturaId = null) {
     const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(clienteId));
     if (!cli) return { ok: true };
 
     const limiteUsd = this.getLimiteCreditoCliente(cli);
     if (limiteUsd <= 0) return { ok: true };
 
-    const saldoActualUsd = this.getSaldoActualCliente(clienteId);
+    const saldoActualUsd = this.getSaldoActualCliente(clienteId, excluirFacturaId);
     const disponibleUsd = Math.max(0, limiteUsd - saldoActualUsd);
     const nuevoSaldoUsd = saldoActualUsd + Number(totalFacturaUsd || 0);
 
@@ -713,6 +715,103 @@ const FacturacionModule = {
     return { error: { message: "No se pudo insertar el detalle de la factura" } };
   },
 
+  // Anula una factura y devuelve productos, kárdex y casilleros sin pedir prompt si se pasa motivoDirecto
+  async ejecutarAnulacionInterna(facturaId, motivoDirecto = null) {
+    const fid = parseInt(facturaId, 10);
+    if (!fid) return { ok: false, message: "ID de factura inválido" };
+
+    const fac = (AppState.facturas || []).find(f => Number(f.id) === fid);
+    if (!fac) return { ok: false, message: "No se encontró la factura" };
+
+    const estadoActual = String(fac.estado || "").trim().toUpperCase();
+    if (estadoActual === "ANULADA") {
+      return { ok: true, yaEstabaAnulada: true, numFac: fac.numero_factura || `FAC-${fid}` };
+    }
+
+    const totalUsd = Number(fac.total_usd || 0);
+    const saldoUsd = Number(fac.saldo_pendiente_usd ?? totalUsd);
+    if (estadoActual === "PAGADA" || (totalUsd > 0 && saldoUsd < totalUsd - 0.009)) {
+      return { ok: false, message: "No se puede anular una factura que ya tiene cobros o pagos aplicados" };
+    }
+
+    const numFac = fac.numero_factura || `FAC-${fid}`;
+    const motivo = String(motivoDirecto || "Anulación por corrección/edición de factura").trim();
+    const usuarioNombre = (AppState.user && AppState.user.nombre) || "Admin/Gerente";
+
+    const { error: updErr } = await supabaseClient
+      .from("facturas")
+      .update({
+        estado: "ANULADA",
+        saldo_pendiente_usd: 0
+      })
+      .eq("id", fid);
+
+    if (updErr) {
+      return { ok: false, message: `No se pudo anular la factura ${numFac}: ${updErr.message}` };
+    }
+
+    const dets = (AppState.facturasDetalle || []).filter(d => Number(d.factura_id) === fid);
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
+
+    for (const d of dets) {
+      if (!d.producto_id) continue;
+      const prod = prodMap[Number(d.producto_id)];
+      const factor = Math.max(1, Number(prod?.unidades_por_empaque || 1));
+      const undsDevolver = Number(
+        d.unidades_totales ??
+        (d.venta_por_unidad ? Number(d.cantidad || 0) : Number(d.cantidad || 0) * factor)
+      );
+
+      if (undsDevolver > 0 && prod) {
+        const stockActual = Number(prod.stock_unidades || 0);
+        const nuevoStock = stockActual + undsDevolver;
+
+        await supabaseClient
+          .from("productos")
+          .update({ stock_unidades: nuevoStock })
+          .eq("id", prod.id);
+
+        prod.stock_unidades = nuevoStock;
+
+        await supabaseClient
+          .from("kardex_productos")
+          .insert([{
+            producto_id: prod.id,
+            tipo_movimiento: "DEVOLUCION_ANULACION_FACTURA",
+            referencia: numFac,
+            cantidad_unidades: undsDevolver,
+            stock_resultante: nuevoStock,
+            costo_unitario_usd: Number(d.costo_unitario_usd ?? prod.costo_compra_usd ?? 0),
+            usuario_nombre: usuarioNombre
+          }]);
+      }
+
+      const cantCas = Number(d.cantidad_casilleros || 0);
+      if (cantCas > 0 && d.tipo_casillero_id && fac.cliente_id) {
+        await supabaseClient
+          .from("movimientos_casilleros")
+          .insert([{
+            tipo_casillero_id: Number(d.tipo_casillero_id),
+            entidad: "CLIENTE",
+            cliente_id: Number(fac.cliente_id),
+            factura_id: fid,
+            tipo_movimiento: "DEVOLUCION_ANULACION_FACTURA",
+            cantidad: cantCas,
+            monto_bs: 0,
+            referencia: numFac,
+            usuario_nombre: usuarioNombre,
+            fecha_movimiento: new Date().toISOString(),
+            origen_ajuste: `ANULACION (${usuarioNombre}): ${motivo}`
+          }]);
+      }
+    }
+
+    fac.estado = "ANULADA";
+    fac.saldo_pendiente_usd = 0;
+
+    return { ok: true, numFac, motivo };
+  },
+
   async anularFactura(facturaId) {
     if (!this.puedeAnularFactura()) {
       return showToast("Solo usuarios con rol Admin o Gerente pueden anular facturas", "error");
@@ -745,79 +844,11 @@ const FacturacionModule = {
     if (motivoRaw === null) return;
     const motivo = String(motivoRaw || "").trim() || "Anulación administrativa";
 
-    const usuarioNombre = (AppState.user && AppState.user.nombre) || "Admin/Gerente";
-
     try {
-      const { error: updErr } = await supabaseClient
-        .from("facturas")
-        .update({
-          estado: "ANULADA",
-          saldo_pendiente_usd: 0
-        })
-        .eq("id", fid);
-
-      if (updErr) {
-        return showToast(`No se pudo anular la factura ${numFac}: ${updErr.message}`, "error");
+      const res = await this.ejecutarAnulacionInterna(fid, motivo);
+      if (!res.ok) {
+        return showToast(res.message, "error");
       }
-
-      const dets = (AppState.facturasDetalle || []).filter(d => Number(d.factura_id) === fid);
-      const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
-
-      for (const d of dets) {
-        if (!d.producto_id) continue;
-        const prod = prodMap[Number(d.producto_id)];
-        const factor = Math.max(1, Number(prod?.unidades_por_empaque || 1));
-        const undsDevolver = Number(
-          d.unidades_totales ??
-          (d.venta_por_unidad ? Number(d.cantidad || 0) : Number(d.cantidad || 0) * factor)
-        );
-
-        if (undsDevolver > 0 && prod) {
-          const stockActual = Number(prod.stock_unidades || 0);
-          const nuevoStock = stockActual + undsDevolver;
-
-          await supabaseClient
-            .from("productos")
-            .update({ stock_unidades: nuevoStock })
-            .eq("id", prod.id);
-
-          prod.stock_unidades = nuevoStock;
-
-          await supabaseClient
-            .from("kardex_productos")
-            .insert([{
-              producto_id: prod.id,
-              tipo_movimiento: "DEVOLUCION_ANULACION_FACTURA",
-              referencia: numFac,
-              cantidad_unidades: undsDevolver,
-              stock_resultante: nuevoStock,
-              costo_unitario_usd: Number(d.costo_unitario_usd ?? prod.costo_compra_usd ?? 0),
-              usuario_nombre: usuarioNombre
-            }]);
-        }
-
-        const cantCas = Number(d.cantidad_casilleros || 0);
-        if (cantCas > 0 && d.tipo_casillero_id && fac.cliente_id) {
-          await supabaseClient
-            .from("movimientos_casilleros")
-            .insert([{
-              tipo_casillero_id: Number(d.tipo_casillero_id),
-              entidad: "CLIENTE",
-              cliente_id: Number(fac.cliente_id),
-              factura_id: fid,
-              tipo_movimiento: "DEVOLUCION_ANULACION_FACTURA",
-              cantidad: cantCas,
-              monto_bs: 0,
-              referencia: numFac,
-              usuario_nombre: usuarioNombre,
-              fecha_movimiento: new Date().toISOString(),
-              origen_ajuste: `ANULACION (${usuarioNombre}): ${motivo}`
-            }]);
-        }
-      }
-
-      fac.estado = "ANULADA";
-      fac.saldo_pendiente_usd = 0;
 
       if (typeof DB !== "undefined" && typeof DB.loadAll === "function") {
         await DB.loadAll();
@@ -838,10 +869,18 @@ const FacturacionModule = {
     const fac = (AppState.facturas || []).find(f => Number(f.id) === fid);
     if (!fac) return;
 
+    const estadoActual = String(fac.estado || "").trim().toUpperCase();
+    if (estadoActual === "ANULADA") {
+      return showToast("No se puede copiar una factura ya anulada", "warning");
+    }
+
     const dets = (AppState.facturasDetalle || []).filter(d => Number(d.factura_id) === fid);
     const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
 
-    this.selectedPedidoId = null;
+    this.selectedPedidoId = fac.pedido_id ? Number(fac.pedido_id) : null;
+    this.reemplazandoFacturaId = fid;
+    this.reemplazandoNumeroFactura = fac.numero_factura || `FAC-${fid}`;
+
     this.items = dets.map(d => {
       const p = prodMap[Number(d.producto_id)] || {};
       const ventaPorUnidad = Boolean(d.venta_por_unidad);
@@ -873,10 +912,35 @@ const FacturacionModule = {
     if (condSel && fac.condicion_pago) condSel.value = String(fac.condicion_pago).trim().toUpperCase();
 
     const obsInp = document.getElementById("fac-obs");
-    if (obsInp) obsInp.value = `Corrección de ${fac.numero_factura || "factura"}`;
+    if (obsInp) obsInp.value = `Corrección de ${this.reemplazandoNumeroFactura}`;
 
+    this.actualizarBannerReemplazo();
     this.refreshTotalsAndTable();
+    showToast(
+      `Editando desde ${this.reemplazandoNumeroFactura}: al guardar se anulará ${this.reemplazandoNumeroFactura} y se devolverán sus productos al inventario.`,
+      "info"
+    );
     document.getElementById("form-facturacion")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  },
+
+  actualizarBannerReemplazo() {
+    const bannerEl = document.getElementById("fac-reemplazo-alerta");
+    if (!bannerEl) return;
+
+    if (this.reemplazandoFacturaId) {
+      bannerEl.style.display = "block";
+      bannerEl.className = "alert-box alert-warn";
+      bannerEl.innerHTML = `✏️ <strong>Modo corrección de factura:</strong> Al procesar esta factura se anulará <strong>${escapeHtml(this.reemplazandoNumeroFactura || `FAC-${this.reemplazandoFacturaId}`)}</strong>, retornando sus productos al inventario antes de aplicar los nuevos descuentos. <button type="button" class="btn btn-outline btn-sm" style="margin-left:8px;" onclick="FacturacionModule.cancelarModoReemplazo()">Cancelar reemplazo</button>`;
+    } else {
+      bannerEl.style.display = "none";
+      bannerEl.innerHTML = "";
+    }
+  },
+
+  cancelarModoReemplazo() {
+    this.reemplazandoFacturaId = null;
+    this.reemplazandoNumeroFactura = "";
+    this.actualizarBannerReemplazo();
   },
 
   getPrecioProducto(prod, cliente, ventaPorUnidad = false) {
@@ -952,7 +1016,7 @@ const FacturacionModule = {
   },
 
   recalcularPreciosSegunCliente() {
-    if (this.selectedPedidoId) return;
+    if (this.selectedPedidoId || this.reemplazandoFacturaId) return;
     const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(document.getElementById("fac-cliente")?.value));
     const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
     let huboCambio = false;
@@ -1121,7 +1185,7 @@ const FacturacionModule = {
             <button type="button" class="btn btn-outline btn-sm" onclick="ClientesModule && ClientesModule.viewFacturaDetalle && ClientesModule.viewFacturaDetalle(${f.id})">Ver</button>
             ${esAnulable
               ? `
-                <button type="button" class="btn btn-outline btn-sm" title="Cargar ítems al formulario para refacturar" onclick="FacturacionModule.cargarItemsDeFacturaEnFormulario(${f.id})">✏️ Copiar</button>
+                <button type="button" class="btn btn-outline btn-sm" title="Cargar ítems al formulario para corregir y reemplazar factura" onclick="FacturacionModule.cargarItemsDeFacturaEnFormulario(${f.id})">✏️ Copiar</button>
                 <button type="button" class="btn btn-danger btn-sm" onclick="FacturacionModule.anularFactura(${f.id})">Anular</button>
               `
               : ""}
@@ -1263,6 +1327,8 @@ const FacturacionModule = {
           <h3>Procesar Nueva Factura</h3>
           ${esAdminPrecio ? `<span class="badge badge-info">✏️ Ajuste manual de precios disponible (Admin)</span>` : ""}
         </div>
+
+        <div id="fac-reemplazo-alerta" class="alert-box alert-warn" style="display:none;"></div>
 
         <form id="form-facturacion">
           <div class="grid-4">
@@ -1486,7 +1552,8 @@ const FacturacionModule = {
 
     this.bindEvents();
     this.bindFacturasHistorialEvents();
-    if (this.selectedPedidoId) {
+    this.actualizarBannerReemplazo();
+    if (this.selectedPedidoId && !this.reemplazandoFacturaId) {
       const selPedido = document.getElementById("fac-pedido");
       if (selPedido) selPedido.value = String(this.selectedPedidoId);
       this.cargarDesdePedido(this.selectedPedidoId);
@@ -1496,6 +1563,9 @@ const FacturacionModule = {
   },
 
   seleccionarPedido(pedidoId) {
+    this.reemplazandoFacturaId = null;
+    this.reemplazandoNumeroFactura = "";
+    this.actualizarBannerReemplazo();
     this.selectedPedidoId = pedidoId ? parseInt(pedidoId, 10) : null;
     const selPedido = document.getElementById("fac-pedido");
     if (selPedido) selPedido.value = this.selectedPedidoId ? String(this.selectedPedidoId) : "";
@@ -1525,10 +1595,10 @@ const FacturacionModule = {
       return;
     }
 
-    const saldoActualUsd = this.getSaldoActualCliente(clienteId);
+    const saldoActualUsd = this.getSaldoActualCliente(clienteId, this.reemplazandoFacturaId);
     const disponibleUsd = Math.max(0, limiteUsd - saldoActualUsd);
     const totalUsd = this.getTotalUsd();
-    const check = this.validarLimiteCredito(clienteId, totalUsd);
+    const check = this.validarLimiteCredito(clienteId, totalUsd, this.reemplazandoFacturaId);
 
     alertaEl.style.display = "block";
     if (!check.ok) {
@@ -1766,12 +1836,15 @@ const FacturacionModule = {
     };
 
     selPedido?.addEventListener("change", (e) => {
+      this.reemplazandoFacturaId = null;
+      this.reemplazandoNumeroFactura = "";
+      this.actualizarBannerReemplazo();
       this.cargarDesdePedido(e.target.value);
     });
 
     selCliente?.addEventListener("change", () => {
       const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(selCliente?.value));
-      if (!this.selectedPedidoId && selCond && cli) {
+      if (!this.selectedPedidoId && !this.reemplazandoFacturaId && selCond && cli) {
         selCond.value = this.getDiasCreditoCliente(cli, null) > 0 ? "CREDITO" : "CONTADO";
       }
       syncVencimiento();
@@ -1872,6 +1945,8 @@ const FacturacionModule = {
     document.getElementById("btn-limpiar-fac")?.addEventListener("click", () => {
       const hoy = this.getLocalDateISO();
       this.selectedPedidoId = null;
+      this.reemplazandoFacturaId = null;
+      this.reemplazandoNumeroFactura = "";
       this.items = [];
       document.getElementById("form-facturacion").reset();
       document.getElementById("fac-numero").value = this.getNextNumeroFactura();
@@ -1879,6 +1954,7 @@ const FacturacionModule = {
       document.getElementById("fac-fecha").value = hoy;
       document.getElementById("fac-vence").value = hoy;
       this.setProductoSeleccionado("");
+      this.actualizarBannerReemplazo();
       this.refreshTotalsAndTable();
     });
 
@@ -1908,7 +1984,7 @@ const FacturacionModule = {
       if (!this.items.length) return showToast("Agregue al menos un producto a la factura", "error");
 
       const totalUsd = this.getTotalUsd();
-      const limiteCheck = this.validarLimiteCredito(clienteId, totalUsd);
+      const limiteCheck = this.validarLimiteCredito(clienteId, totalUsd, this.reemplazandoFacturaId);
       if (!limiteCheck.ok) {
         this.updateLimiteAlerta();
         return showToast(
@@ -1928,6 +2004,17 @@ const FacturacionModule = {
         const notaEsp = `Precio especial aplicado (${usuarioNombre}): ` +
           itemsEspeciales.map(it => `${it.sku || it.nombre} ${fmtUSD(it.precio_unitario_usd)}`).join(", ");
         observaciones = observaciones ? `${observaciones} | ${notaEsp}` : notaEsp;
+      }
+
+      // Si estamos corrigiendo una factura copiada, primero anulamos la original y retornamos sus productos al inventario
+      if (this.reemplazandoFacturaId) {
+        const resAnul = await this.ejecutarAnulacionInterna(
+          this.reemplazandoFacturaId,
+          `Reemplazada por ${numeroFactura}`
+        );
+        if (!resAnul.ok) {
+          return showToast(resAnul.message || "No se pudo anular la factura original antes de emitir la nueva", "error");
+        }
       }
 
       const { data: facInsertada, error: facErr } = await this.insertarFacturaResiliente({
@@ -2020,7 +2107,10 @@ const FacturacionModule = {
           .eq("id", this.selectedPedidoId);
       }
 
+      const numReemplazada = this.reemplazandoNumeroFactura;
       this.selectedPedidoId = null;
+      this.reemplazandoFacturaId = null;
+      this.reemplazandoNumeroFactura = "";
       this.items = [];
 
       if (typeof DB !== "undefined" && typeof DB.loadAll === "function") {
@@ -2040,7 +2130,10 @@ const FacturacionModule = {
       const container = document.getElementById("module-container");
       if (container) this.render(container);
 
-      showToast(`Factura ${numeroFactura} registrada. Preparando 2 copias en 1 hoja carta...`, "success");
+      const msgExito = numReemplazada
+        ? `Factura ${numeroFactura} emitida y ${numReemplazada} anulada con devolución de inventario.`
+        : `Factura ${numeroFactura} registrada. Preparando 2 copias en 1 hoja carta...`;
+      showToast(msgExito, "success");
       this.imprimirFactura(facturaId, true);
     });
   },
