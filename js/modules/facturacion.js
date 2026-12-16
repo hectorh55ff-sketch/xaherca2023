@@ -2210,38 +2210,40 @@ const FacturacionModule = {
 
     const renderCopia = (etiquetaCopia, extraClass = "") => `
       <section class="fac-copia-paginada ${extraClass}">
-        <div class="fac-print-header">
-          <div class="fac-print-membrete">
-            <h2>${escapeHtml(emp.nombre || "EMPRESA")}</h2>
-            <p><strong>RIF:</strong> ${escapeHtml(emp.rif || "-")}${emp.direccion ? ` · ${escapeHtml(emp.direccion)}` : ""}</p>
-            ${contactoPartes.length ? `<p>${escapeHtml(contactoPartes.join(" · "))}</p>` : ""}
+        <div class="fac-top-bloque">
+          <div class="fac-print-header">
+            <div class="fac-print-membrete">
+              <h2>${escapeHtml(emp.nombre || "EMPRESA")}</h2>
+              <p><strong>RIF:</strong> ${escapeHtml(emp.rif || "-")}${emp.direccion ? ` · ${escapeHtml(emp.direccion)}` : ""}</p>
+              ${contactoPartes.length ? `<p>${escapeHtml(contactoPartes.join(" · "))}</p>` : ""}
+            </div>
+            <div class="fac-print-meta">
+              <div class="fac-copia-tag">${escapeHtml(etiquetaCopia)}</div>
+              <div><strong>FACT:</strong> ${escapeHtml(fac.numero_factura || fac.id)} · <strong>COND:</strong> ${escapeHtml(fac.condicion_pago || "-")}</div>
+              <div><strong>EMISIÓN:</strong> ${fmtFecha(fac.fecha_emision)} · <strong>VENCE:</strong> ${escapeHtml(this.getVencimientoDisplay(fac, cli))}</div>
+            </div>
           </div>
-          <div class="fac-print-meta">
-            <div class="fac-copia-tag">${escapeHtml(etiquetaCopia)}</div>
-            <div><strong>FACT:</strong> ${escapeHtml(fac.numero_factura || fac.id)} · <strong>COND:</strong> ${escapeHtml(fac.condicion_pago || "-")}</div>
-            <div><strong>EMISIÓN:</strong> ${fmtFecha(fac.fecha_emision)} · <strong>VENCE:</strong> ${escapeHtml(this.getVencimientoDisplay(fac, cli))}</div>
+
+          <div class="fac-print-cliente">
+            <div><strong>Cliente:</strong> ${escapeHtml(cli.razon_social || "-")} <strong>(RIF/CI:</strong> ${escapeHtml(cli.rif_cedula || "-")}<strong>)</strong></div>
+            <div><strong>Dir.:</strong> ${escapeHtml(cli.direccion || "-")} · <strong>Ruta:</strong> ${escapeHtml(cli.zona_ruta || "-")} · <strong>Tel:</strong> ${escapeHtml(cli.telefonos || "-")}</div>
           </div>
-        </div>
 
-        <div class="fac-print-cliente">
-          <div><strong>Cliente:</strong> ${escapeHtml(cli.razon_social || "-")} <strong>(RIF/CI:</strong> ${escapeHtml(cli.rif_cedula || "-")}<strong>)</strong></div>
-          <div><strong>Dir.:</strong> ${escapeHtml(cli.direccion || "-")} · <strong>Ruta:</strong> ${escapeHtml(cli.zona_ruta || "-")} · <strong>Tel:</strong> ${escapeHtml(cli.telefonos || "-")}</div>
+          <table class="fac-print-table">
+            <thead>
+              <tr>
+                <th>Producto / SKU</th>
+                <th>Mod.</th>
+                <th class="text-right">Cant.</th>
+                <th class="text-right">Und.</th>
+                <th class="text-right">P. Unit $</th>
+                <th class="text-right">Subtotal $</th>
+                <th>Casill.</th>
+              </tr>
+            </thead>
+            <tbody>${filasHtml}</tbody>
+          </table>
         </div>
-
-        <table class="fac-print-table">
-          <thead>
-            <tr>
-              <th>Producto / SKU</th>
-              <th>Mod.</th>
-              <th class="text-right">Cant.</th>
-              <th class="text-right">Und.</th>
-              <th class="text-right">P. Unit $</th>
-              <th class="text-right">Subtotal $</th>
-              <th>Casill.</th>
-            </tr>
-          </thead>
-          <tbody>${filasHtml}</tbody>
-        </table>
 
         <div class="fac-print-footer">
           <div class="fac-print-notas">
@@ -2285,10 +2287,17 @@ const FacturacionModule = {
           color: #0f172a;
         }
         #print-area .fac-copia-paginada {
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+          min-height: 112mm;
           padding: 3px 0;
           height: auto;
           max-height: none;
           overflow: visible;
+        }
+        #print-area .fac-top-bloque {
+          width: 100%;
         }
         #print-area .fac-print-header {
           display: flex;
@@ -2334,7 +2343,7 @@ const FacturacionModule = {
           width: 100%;
           border-collapse: collapse;
           font-size: 6.8px;
-          margin-bottom: 4px;
+          margin-bottom: 6px;
         }
         #print-area .fac-print-table thead {
           display: table-header-group;
@@ -2369,8 +2378,10 @@ const FacturacionModule = {
         #print-area .fac-print-footer {
           display: flex;
           justify-content: space-between;
-          align-items: flex-start;
+          align-items: flex-end;
           gap: 6px;
+          margin-top: auto;
+          padding-top: 4px;
           break-inside: avoid;
           page-break-inside: avoid;
           font-size: 6.8px;
@@ -2438,6 +2449,9 @@ const FacturacionModule = {
         @media print {
           #print-area .no-print {
             display: none !important;
+          }
+          #print-area .fac-copia-paginada {
+            min-height: 115mm !important;
           }
           #print-area .fac-copia-paginada,
           #print-area .fac-copia-paginada * {
