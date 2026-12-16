@@ -20,31 +20,517 @@ const CobranzaModule = {
     if (!mov) return true;
     const estado = String(mov.estado || "").trim().toUpperCase();
     const modo = String(mov.tipo_movimiento || "").trim().toUpperCase();
-    return mov.anulado === true || estado === "ANULADA" || estado === "ANULADO" || modo === "ANULADA" || modo === "ANULACION_CANCELACION";
+    return (
+      mov.anulado === true ||
+      estado === "ANULADA" ||
+      estado === "ANULADO" ||
+      modo === "ANULADA" ||
+      modo === "ANULACION_CANCELACION"
+    );
   },
 
-  async actualizarMovimientoResiliente(movId, payloadInicial) {
-    let row = { ...payloadInicial };
-    for (let i = 0; i < 10; i++) {
-      const { data, error } = await supabaseClient
-        .from("movimientos_casilleros")
-        .update(row)
-        .eq("id", movId)
-        .select();
-
-      if (!error) return { data, error: null };
-
-      const msg = String(error.message || "");
-      const matchCol = msg.match(/Could not find the '([^']+)' column of 'movimientos_casilleros'/i);
-      if (matchCol && matchCol[1] && Object.prototype.hasOwnProperty.call(row, matchCol[1])) {
-        const { [matchCol[1]]: _omit, ...rest } = row;
-        row = rest;
-        continue;
-      }
-
-      return { data: null, error };
+  toDateISO(raw) {
+    if (!raw) return "";
+    if (typeof raw === "string") {
+      const m = raw.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+      if (m) return m[1];
     }
-    return { data: null, error: { message: "No se pudo actualizar el movimiento de casilleros" } };
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return "";
+    const y = d.getFullYear();
+    const mo = String(d.getMonth() + 1).padStart(2, "0");
+    const da = String(d.getDate()).padStart(2, "0");
+    return `${y}-${mo}-${da}`;
+  },
+
+  getTimestamp(raw) {
+    if (!raw) return 0;
+    if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) {
+      const [y, m, d] = raw.trim().split("-").map(Number);
+      return new Date(y, m - 1, d, 12, 0, 0).getTime();
+    }
+    const t = new Date(raw).getTime();
+    return Number.isNaN(t) ? 0 : t;
+  },
+
+  getFiltrosSeccion(prefix) {
+    const texto = String(document.getElementById(`${prefix}-buscar`)?.value || "").trim().toLowerCase();
+    const desde = String(document.getElementById(`${prefix}-desde`)?.value || "").trim();
+    const hasta = String(document.getElementById(`${prefix}-hasta`)?.value || "").trim();
+    const activo = Boolean(texto || desde || hasta);
+    return { texto, desde, hasta, activo };
+  },
+
+  cumpleFiltroFechaYTexto(fechaISO, camposTexto, filtros) {
+    if (filtros.desde && (!fechaISO || fechaISO < filtros.desde)) return false;
+    if (filtros.hasta && (!fechaISO || fechaISO > filtros.hasta)) return false;
+    if (filtros.texto) {
+      const combinado = (camposTexto || []).map(x => String(x || "").toLowerCase()).join(" ");
+      if (!combinado.includes(filtros.texto)) return false;
+    }
+    return true;
+  },
+
+  getCobranzasFiltradas() {
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [c.id, c.razon_social]));
+    const filtros = this.getFiltrosSeccion("flt-cob");
+
+    const ordenadas = [...(AppState.cobranzas || [])].sort((a, b) => {
+      const tb = this.getTimestamp(b.created_at || b.fecha_pago);
+      const ta = this.getTimestamp(a.created_at || a.fecha_pago);
+      return tb - ta || Number(b.id || 0) - Number(a.id || 0);
+    });
+
+    const filtradas = ordenadas.filter(c => {
+      const fISO = this.toDateISO(c.fecha_pago || c.created_at);
+      const cliNom = cliMap[c.cliente_id] || "";
+      return this.cumpleFiltroFechaYTexto(fISO, [cliNom, c.referencia, c.banco, c.moneda], filtros);
+    });
+
+    return {
+      rows: filtros.activo ? filtradas : filtradas.slice(0, 10),
+      totalCoincidencias: filtradas.length,
+      filtros
+    };
+  },
+
+  getPagosProvFiltrados() {
+    const provMap = Object.fromEntries((AppState.proveedores || []).map(p => [p.id, p.nombre]));
+    const filtros = this.getFiltrosSeccion("flt-pprov");
+
+    const ordenadas = [...(AppState.pagosProveedores || [])].sort((a, b) => {
+      const tb = this.getTimestamp(b.created_at || b.fecha_pago);
+      const ta = this.getTimestamp(a.created_at || a.fecha_pago);
+      return tb - ta || Number(b.id || 0) - Number(a.id || 0);
+    });
+
+    const filtradas = ordenadas.filter(p => {
+      const fISO = this.toDateISO(p.fecha_pago || p.created_at);
+      const provNom = provMap[p.proveedor_id] || "";
+      return this.cumpleFiltroFechaYTexto(fISO, [provNom, p.referencia, p.banco, p.moneda], filtros);
+    });
+
+    return {
+      rows: filtros.activo ? filtradas : filtradas.slice(0, 10),
+      totalCoincidencias: filtradas.length,
+      filtros
+    };
+  },
+
+  getCasillerosFiltrados() {
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [c.id, c.razon_social]));
+    const provMap = Object.fromEntries((AppState.proveedores || []).map(p => [p.id, p.nombre]));
+    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [t.id, t]));
+    const filtros = this.getFiltrosSeccion("flt-cas");
+
+    const base = this.getMovimientosCasilleros().filter(m => {
+      const tm = String(m.tipo_movimiento || "").toUpperCase();
+      return tm === "DEVOLUCION_FISICA" || tm === "PAGO_BS" || Number(m.cantidad || 0) !== 0 || this.esMovimientoCasilleroAnulado(m);
+    });
+
+    const ordenadas = [...base].sort((a, b) => {
+      const tb = this.getTimestamp(b.fecha_movimiento || b.created_at || b.fecha_pago);
+      const ta = this.getTimestamp(a.fecha_movimiento || a.created_at || a.fecha_pago);
+      return tb - ta || Number(b.id || 0) - Number(a.id || 0);
+    });
+
+    const filtradas = ordenadas.filter(m => {
+      const fISO = this.toDateISO(m.fecha_movimiento || m.created_at || m.fecha_pago);
+      const entidadNom = this.getEntidadNombre(m, cliMap, provMap);
+      const tipoNom = casMap[m.tipo_casillero_id]?.nombre || "";
+      return this.cumpleFiltroFechaYTexto(
+        fISO,
+        [entidadNom, tipoNom, m.tipo_movimiento, m.referencia, m.banco],
+        filtros
+      );
+    });
+
+    return {
+      rows: filtros.activo ? filtradas : filtradas.slice(0, 10),
+      totalCoincidencias: filtradas.length,
+      filtros
+    };
+  },
+
+  renderCobranzasRows(data) {
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [c.id, c.razon_social]));
+    if (!data.rows.length) {
+      const msg = data.filtros.activo
+        ? "No hay cobranzas que coincidan con el filtro."
+        : "Sin cobranzas registradas";
+      return `<tr><td colspan="6" class="text-center muted">${msg}</td></tr>`;
+    }
+
+    return data.rows.map(c => `
+      <tr>
+        <td>${fmtFecha(c.fecha_pago)}</td>
+        <td>${escapeHtml(cliMap[c.cliente_id] || "-")}</td>
+        <td>${c.moneda === "USD" ? fmtUSD(c.monto_original) : fmtBs(c.monto_original)}</td>
+        <td><strong>${fmtUSD(c.monto_usd)}</strong></td>
+        <td>${escapeHtml(c.referencia || "-")}</td>
+        <td>
+          ${c.id
+            ? `<button type="button" class="btn btn-danger btn-sm" onclick="CobranzaModule.anularCobranzaCliente(${c.id})">Anular</button>`
+            : "-"}
+        </td>
+      </tr>
+    `).join("");
+  },
+
+  renderPagosProvRows(data) {
+    const provMap = Object.fromEntries((AppState.proveedores || []).map(p => [p.id, p.nombre]));
+    if (!data.rows.length) {
+      const msg = data.filtros.activo
+        ? "No hay pagos a proveedores que coincidan con el filtro."
+        : "Sin pagos a proveedores registrados";
+      return `<tr><td colspan="6" class="text-center muted">${msg}</td></tr>`;
+    }
+
+    return data.rows.map(p => `
+      <tr>
+        <td>${fmtFecha(p.fecha_pago)}</td>
+        <td>${escapeHtml(provMap[p.proveedor_id] || "-")}</td>
+        <td>${p.moneda === "USD" ? fmtUSD(p.monto_original) : fmtBs(p.monto_original)}</td>
+        <td><strong>${fmtUSD(p.monto_usd)}</strong></td>
+        <td>${escapeHtml(p.referencia || "-")}</td>
+        <td>
+          ${p.id
+            ? `<button type="button" class="btn btn-danger btn-sm" onclick="CobranzaModule.anularPagoProveedor(${p.id})">Anular</button>`
+            : "-"}
+        </td>
+      </tr>
+    `).join("");
+  },
+
+  renderCasillerosRows(data) {
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [c.id, c.razon_social]));
+    const provMap = Object.fromEntries((AppState.proveedores || []).map(p => [p.id, p.nombre]));
+    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [t.id, t]));
+
+    if (!data.rows.length) {
+      const msg = data.filtros.activo
+        ? "No hay movimientos de casilleros que coincidan con el filtro."
+        : "Sin cancelaciones de casilleros registradas";
+      return `<tr><td colspan="8" class="text-center muted">${msg}</td></tr>`;
+    }
+
+    return data.rows.map(m => {
+      const tipoNom = casMap[m.tipo_casillero_id]?.nombre || `Casillero #${m.tipo_casillero_id || "-"}`;
+      const modo = String(m.tipo_movimiento || "-").toUpperCase();
+      const anulada = this.esMovimientoCasilleroAnulado(m);
+      const esAnulable = Boolean(m.id) && !anulada;
+
+      return `
+        <tr style="${anulada ? "opacity:0.68; background:#f8fafc;" : ""}">
+          <td>${fmtFecha(m.fecha_movimiento || m.created_at || m.fecha_pago)}</td>
+          <td>${escapeHtml(this.getEntidadNombre(m, cliMap, provMap))}</td>
+          <td>${escapeHtml(tipoNom)}</td>
+          <td>${escapeHtml(modo)}</td>
+          <td><strong>${Number(m.cantidad || 0)}</strong></td>
+          <td>${Number(m.monto_bs || 0) !== 0 ? fmtBs(m.monto_bs) : "-"}</td>
+          <td>${escapeHtml(m.referencia || "-")}</td>
+          <td>
+            ${anulada
+              ? `<span class="badge badge-danger">ANULADA</span>`
+              : (esAnulable
+                ? `<button type="button" class="btn btn-danger btn-sm" onclick="CobranzaModule.anularMovimientoCasillero(${m.id})">Anular</button>`
+                : "-")}
+          </td>
+        </tr>
+      `;
+    }).join("");
+  },
+
+  refrescarHistoriales() {
+    const cobData = this.getCobranzasFiltradas();
+    const provData = this.getPagosProvFiltrados();
+    const casData = this.getCasillerosFiltrados();
+
+    const tbodyCob = document.getElementById("tbody-hist-cobranzas");
+    const capCob = document.getElementById("cap-flt-cob");
+    if (tbodyCob) tbodyCob.innerHTML = this.renderCobranzasRows(cobData);
+    if (capCob) {
+      capCob.textContent = cobData.filtros.activo
+        ? `Mostrando ${cobData.rows.length} de ${cobData.totalCoincidencias} resultado(s)`
+        : `Últimos ${cobData.rows.length} movimientos`;
+    }
+
+    const tbodyProv = document.getElementById("tbody-hist-pagos-prov");
+    const capProv = document.getElementById("cap-flt-pprov");
+    if (tbodyProv) tbodyProv.innerHTML = this.renderPagosProvRows(provData);
+    if (capProv) {
+      capProv.textContent = provData.filtros.activo
+        ? `Mostrando ${provData.rows.length} de ${provData.totalCoincidencias} resultado(s)`
+        : `Últimos ${provData.rows.length} movimientos`;
+    }
+
+    const tbodyCas = document.getElementById("tbody-hist-casilleros");
+    const capCas = document.getElementById("cap-flt-cas");
+    if (tbodyCas) tbodyCas.innerHTML = this.renderCasillerosRows(casData);
+    if (capCas) {
+      capCas.textContent = casData.filtros.activo
+        ? `Mostrando ${casData.rows.length} de ${casData.totalCoincidencias} resultado(s)`
+        : `Últimos ${casData.rows.length} movimientos`;
+    }
+  },
+
+  limpiarFiltroSeccion(prefix) {
+    const b = document.getElementById(`${prefix}-buscar`);
+    const d = document.getElementById(`${prefix}-desde`);
+    const h = document.getElementById(`${prefix}-hasta`);
+    if (b) b.value = "";
+    if (d) d.value = "";
+    if (h) h.value = "";
+    this.refrescarHistoriales();
+  },
+
+  exportarHistorialPDF(tipo) {
+    const emp = AppState.empresa || {};
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [c.id, c.razon_social]));
+    const provMap = Object.fromEntries((AppState.proveedores || []).map(p => [p.id, p.nombre]));
+    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [t.id, t]));
+
+    let titulo = "";
+    let prefix = "";
+    let headersHtml = "";
+    let rowsHtml = "";
+    let resumenHtml = "";
+
+    if (tipo === "cobranzas") {
+      titulo = "Reporte de Historial de Cobranzas a Clientes";
+      prefix = "flt-cob";
+      const data = this.getCobranzasFiltradas();
+      const totalUsd = data.rows.reduce((a, b) => a + Number(b.monto_usd || 0), 0);
+
+      headersHtml = `
+        <tr>
+          <th>Fecha</th>
+          <th>Cliente</th>
+          <th>Monto</th>
+          <th class="text-right">Equiv. $</th>
+          <th>Banco</th>
+          <th>Referencia</th>
+        </tr>
+      `;
+      rowsHtml = data.rows.length
+        ? data.rows.map(c => `
+            <tr>
+              <td>${fmtFecha(c.fecha_pago)}</td>
+              <td>${escapeHtml(cliMap[c.cliente_id] || "-")}</td>
+              <td>${c.moneda === "USD" ? fmtUSD(c.monto_original) : fmtBs(c.monto_original)}</td>
+              <td class="text-right"><strong>${fmtUSD(c.monto_usd)}</strong></td>
+              <td>${escapeHtml(c.banco || "-")}</td>
+              <td>${escapeHtml(c.referencia || "-")}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="6" class="text-center">Sin registros para exportar</td></tr>`;
+
+      resumenHtml = `<div><strong>Registros:</strong> ${data.rows.length} · <strong>Total Cobrado ($):</strong> ${fmtUSD(totalUsd)}</div>`;
+    } else if (tipo === "pagos_prov") {
+      titulo = "Reporte de Historial de Pagos a Proveedores";
+      prefix = "flt-pprov";
+      const data = this.getPagosProvFiltrados();
+      const totalUsd = data.rows.reduce((a, b) => a + Number(b.monto_usd || 0), 0);
+
+      headersHtml = `
+        <tr>
+          <th>Fecha</th>
+          <th>Proveedor</th>
+          <th>Monto</th>
+          <th class="text-right">Equiv. $</th>
+          <th>Banco</th>
+          <th>Referencia</th>
+        </tr>
+      `;
+      rowsHtml = data.rows.length
+        ? data.rows.map(p => `
+            <tr>
+              <td>${fmtFecha(p.fecha_pago)}</td>
+              <td>${escapeHtml(provMap[p.proveedor_id] || "-")}</td>
+              <td>${p.moneda === "USD" ? fmtUSD(p.monto_original) : fmtBs(p.monto_original)}</td>
+              <td class="text-right"><strong>${fmtUSD(p.monto_usd)}</strong></td>
+              <td>${escapeHtml(p.banco || "-")}</td>
+              <td>${escapeHtml(p.referencia || "-")}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="6" class="text-center">Sin registros para exportar</td></tr>`;
+
+      resumenHtml = `<div><strong>Registros:</strong> ${data.rows.length} · <strong>Total Pagado ($):</strong> ${fmtUSD(totalUsd)}</div>`;
+    } else {
+      titulo = "Reporte de Historial de Cancelaciones y Pagos de Casilleros";
+      prefix = "flt-cas";
+      const data = this.getCasillerosFiltrados();
+      const activos = data.rows.filter(m => !this.esMovimientoCasilleroAnulado(m));
+      const totalCant = activos.reduce((a, b) => a + Number(b.cantidad || 0), 0);
+      const totalBs = activos.reduce((a, b) => a + Number(b.monto_bs || 0), 0);
+
+      headersHtml = `
+        <tr>
+          <th>Fecha</th>
+          <th>Entidad</th>
+          <th>Tipo Casillero</th>
+          <th>Modalidad</th>
+          <th class="text-right">Cant.</th>
+          <th class="text-right">Monto Bs.</th>
+          <th>Ref</th>
+          <th>Estado</th>
+        </tr>
+      `;
+      rowsHtml = data.rows.length
+        ? data.rows.map(m => {
+            const tipoNom = casMap[m.tipo_casillero_id]?.nombre || `Casillero #${m.tipo_casillero_id || "-"}`;
+            const modo = String(m.tipo_movimiento || "-").toUpperCase();
+            const anulada = this.esMovimientoCasilleroAnulado(m);
+            return `
+              <tr style="${anulada ? "opacity:0.65;" : ""}">
+                <td>${fmtFecha(m.fecha_movimiento || m.created_at || m.fecha_pago)}</td>
+                <td>${escapeHtml(this.getEntidadNombre(m, cliMap, provMap))}</td>
+                <td>${escapeHtml(tipoNom)}</td>
+                <td>${escapeHtml(modo)}</td>
+                <td class="text-right"><strong>${Number(m.cantidad || 0)}</strong></td>
+                <td class="text-right">${Number(m.monto_bs || 0) !== 0 ? fmtBs(m.monto_bs) : "-"}</td>
+                <td>${escapeHtml(m.referencia || "-")}</td>
+                <td>${anulada ? "ANULADA" : "ACTIVA"}</td>
+              </tr>
+            `;
+          }).join("")
+        : `<tr><td colspan="8" class="text-center">Sin registros para exportar</td></tr>`;
+
+      resumenHtml = `<div><strong>Registros:</strong> ${data.rows.length} · <strong>Cant. Neta (Activos):</strong> ${totalCant} · <strong>Monto Bs. (Activos):</strong> ${fmtBs(totalBs)}</div>`;
+    }
+
+    const f = this.getFiltrosSeccion(prefix);
+    const filtroDesc = [
+      f.texto ? `Búsqueda: "${f.texto}"` : "",
+      f.desde ? `Desde: ${fmtFecha(f.desde)}` : "",
+      f.hasta ? `Hasta: ${fmtFecha(f.hasta)}` : "",
+      !f.activo ? "Últimos 10 movimientos" : ""
+    ].filter(Boolean).join(" · ");
+
+    let printArea = document.getElementById("print-area");
+    if (!printArea) {
+      printArea = document.createElement("div");
+      printArea.id = "print-area";
+      document.body.appendChild(printArea);
+    }
+
+    printArea.innerHTML = `
+      <style id="cob-rep-pdf-style">
+        #print-area .cob-pdf-box {
+          font-family: Arial, Helvetica, sans-serif;
+          color: #0f172a;
+          padding: 10px;
+        }
+        #print-area .cob-pdf-head {
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          border-bottom: 2px solid #0f172a;
+          padding-bottom: 6px;
+          margin-bottom: 10px;
+          gap: 12px;
+        }
+        #print-area .cob-pdf-head h2 {
+          margin: 0 0 2px 0;
+          font-size: 14px;
+        }
+        #print-area .cob-pdf-head p {
+          margin: 0;
+          font-size: 10px;
+          color: #475569;
+        }
+        #print-area .cob-pdf-meta {
+          text-align: right;
+          font-size: 10px;
+        }
+        #print-area .cob-pdf-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 10px;
+          margin-bottom: 10px;
+        }
+        #print-area .cob-pdf-table th,
+        #print-area .cob-pdf-table td {
+          border: 1px solid #cbd5e1;
+          padding: 4px 6px;
+        }
+        #print-area .cob-pdf-table th {
+          background: #f1f5f9;
+          font-weight: 700;
+          text-align: left;
+        }
+        #print-area .cob-pdf-table th.text-right,
+        #print-area .cob-pdf-table td.text-right {
+          text-align: right;
+        }
+        #print-area .cob-pdf-resumen {
+          font-size: 11px;
+          padding: 6px 8px;
+          background: #f8fafc;
+          border: 1px solid #cbd5e1;
+          border-radius: 4px;
+        }
+        @media print {
+          #print-area .no-print {
+            display: none !important;
+          }
+        }
+      </style>
+      <div class="no-print print-toolbar">
+        <strong>${escapeHtml(titulo)} — Selecciona "Guardar como PDF" en la ventana de impresión</strong>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn btn-success btn-sm" onclick="window.print()">📄 Guardar / Imprimir PDF</button>
+          <button type="button" class="btn btn-outline btn-sm" style="color:#fff; border-color:#94a3b8;" onclick="document.getElementById('print-area').remove()">Cerrar</button>
+        </div>
+      </div>
+      <div class="cob-pdf-box">
+        <div class="cob-pdf-head">
+          <div>
+            <h2>${escapeHtml(emp.nombre || "EMPRESA")}</h2>
+            <p><strong>RIF:</strong> ${escapeHtml(emp.rif || "-")} · <strong>${escapeHtml(titulo)}</strong></p>
+            <p><strong>Filtro:</strong> ${escapeHtml(filtroDesc)}</p>
+          </div>
+          <div class="cob-pdf-meta">
+            <div><strong>Emitido:</strong> ${escapeHtml(new Date().toLocaleString("es-VE"))}</div>
+            <div><strong>Usuario:</strong> ${escapeHtml((AppState.user && AppState.user.nombre) || "Sistema")}</div>
+          </div>
+        </div>
+        <table class="cob-pdf-table">
+          <thead>${headersHtml}</thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+        <div class="cob-pdf-resumen">${resumenHtml}</div>
+      </div>
+    `;
+
+    setTimeout(() => {
+      window.print();
+    }, 150);
+  },
+
+  renderFiltroToolbar(prefix, placeholderBuscar, tipoPdf) {
+    return `
+      <div style="background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:12px;">
+        <div class="grid-4" style="gap:8px; align-items:end;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label style="font-size:0.74rem;">Buscar</label>
+            <input type="text" id="${prefix}-buscar" placeholder="${escapeHtml(placeholderBuscar)}" />
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label style="font-size:0.74rem;">Desde</label>
+            <input type="date" id="${prefix}-desde" />
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label style="font-size:0.74rem;">Hasta</label>
+            <input type="date" id="${prefix}-hasta" />
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="CobranzaModule.exportarHistorialPDF('${tipoPdf}')">📄 PDF</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="CobranzaModule.limpiarFiltroSeccion('${prefix}')">Limpiar</button>
+          </div>
+        </div>
+      </div>
+    `;
   },
 
   async recalcularSaldosFacturasCliente(clienteId) {
@@ -205,6 +691,30 @@ const CobranzaModule = {
     }
   },
 
+  async actualizarMovimientoResiliente(movId, payloadInicial) {
+    let row = { ...payloadInicial };
+    for (let i = 0; i < 10; i++) {
+      const { data, error } = await supabaseClient
+        .from("movimientos_casilleros")
+        .update(row)
+        .eq("id", movId)
+        .select();
+
+      if (!error) return { data, error: null };
+
+      const msg = String(error.message || "");
+      const matchCol = msg.match(/Could not find the '([^']+)' column of 'movimientos_casilleros'/i);
+      if (matchCol && matchCol[1] && Object.prototype.hasOwnProperty.call(row, matchCol[1])) {
+        const { [matchCol[1]]: _omit, ...rest } = row;
+        row = rest;
+        continue;
+      }
+
+      return { data: null, error };
+    }
+    return { data: null, error: { message: "No se pudo actualizar el movimiento de casilleros" } };
+  },
+
   async anularMovimientoCasillero(movId) {
     if (typeof hasPerm === "function" && !hasPerm("cobranza", "registrar")) {
       return showToast("Sin permiso para anular movimientos de casilleros", "error");
@@ -269,15 +779,11 @@ const CobranzaModule = {
   render(container) {
     const totalCobradoUsd = (AppState.cobranzas || []).reduce((a, b) => a + Number(b.monto_usd || 0), 0);
     const totalPagadoProvUsd = (AppState.pagosProveedores || []).reduce((a, b) => a + Number(b.monto_usd || 0), 0);
-    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [c.id, c.razon_social]));
-    const provMap = Object.fromEntries((AppState.proveedores || []).map(p => [p.id, p.nombre]));
     const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [t.id, t]));
 
-    const movsCas = this.getMovimientosCasilleros()
-      .filter(m => {
-        const tm = String(m.tipo_movimiento || "").toUpperCase();
-        return tm === "DEVOLUCION_FISICA" || tm === "PAGO_BS" || Number(m.cantidad || 0) !== 0 || this.esMovimientoCasilleroAnulado(m);
-      });
+    const cobData = this.getCobranzasFiltradas();
+    const provData = this.getPagosProvFiltrados();
+    const casData = this.getCasillerosFiltrados();
 
     container.innerHTML = `
       <div class="kpi-grid">
@@ -442,7 +948,11 @@ const CobranzaModule = {
       <!-- HISTORIAL COBRANZAS Y PAGOS -->
       <div class="grid-2">
         <div class="card">
-          <div class="card-header"><h3>Historial de Cobranzas</h3></div>
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h3>Historial de Cobranzas</h3>
+            <span id="cap-flt-cob" class="muted" style="font-size:0.78rem;">Últimos ${cobData.rows.length} movimientos</span>
+          </div>
+          ${this.renderFiltroToolbar("flt-cob", "Cliente o referencia...", "cobranzas")}
           <div class="table-responsive">
             <table>
               <thead>
@@ -455,30 +965,19 @@ const CobranzaModule = {
                   <th>Acción</th>
                 </tr>
               </thead>
-              <tbody>
-                ${(AppState.cobranzas || []).length
-                  ? (AppState.cobranzas || []).map(c => `
-                      <tr>
-                        <td>${fmtFecha(c.fecha_pago)}</td>
-                        <td>${escapeHtml(cliMap[c.cliente_id] || "-")}</td>
-                        <td>${c.moneda === "USD" ? fmtUSD(c.monto_original) : fmtBs(c.monto_original)}</td>
-                        <td><strong>${fmtUSD(c.monto_usd)}</strong></td>
-                        <td>${escapeHtml(c.referencia || "-")}</td>
-                        <td>
-                          ${c.id
-                            ? `<button type="button" class="btn btn-danger btn-sm" onclick="CobranzaModule.anularCobranzaCliente(${c.id})">Anular</button>`
-                            : "-"}
-                        </td>
-                      </tr>
-                    `).join("")
-                  : `<tr><td colspan="6" class="text-center muted">Sin cobranzas registradas</td></tr>`}
+              <tbody id="tbody-hist-cobranzas">
+                ${this.renderCobranzasRows(cobData)}
               </tbody>
             </table>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-header"><h3>Historial de Pagos a Proveedores</h3></div>
+          <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h3>Historial de Pagos a Proveedores</h3>
+            <span id="cap-flt-pprov" class="muted" style="font-size:0.78rem;">Últimos ${provData.rows.length} movimientos</span>
+          </div>
+          ${this.renderFiltroToolbar("flt-pprov", "Proveedor o referencia...", "pagos_prov")}
           <div class="table-responsive">
             <table>
               <thead>
@@ -491,23 +990,8 @@ const CobranzaModule = {
                   <th>Acción</th>
                 </tr>
               </thead>
-              <tbody>
-                ${(AppState.pagosProveedores || []).length
-                  ? (AppState.pagosProveedores || []).map(p => `
-                      <tr>
-                        <td>${fmtFecha(p.fecha_pago)}</td>
-                        <td>${escapeHtml(provMap[p.proveedor_id] || "-")}</td>
-                        <td>${p.moneda === "USD" ? fmtUSD(p.monto_original) : fmtBs(p.monto_original)}</td>
-                        <td><strong>${fmtUSD(p.monto_usd)}</strong></td>
-                        <td>${escapeHtml(p.referencia || "-")}</td>
-                        <td>
-                          ${p.id
-                            ? `<button type="button" class="btn btn-danger btn-sm" onclick="CobranzaModule.anularPagoProveedor(${p.id})">Anular</button>`
-                            : "-"}
-                        </td>
-                      </tr>
-                    `).join("")
-                  : `<tr><td colspan="6" class="text-center muted">Sin pagos a proveedores registrados</td></tr>`}
+              <tbody id="tbody-hist-pagos-prov">
+                ${this.renderPagosProvRows(provData)}
               </tbody>
             </table>
           </div>
@@ -516,7 +1000,11 @@ const CobranzaModule = {
 
       <!-- HISTORIAL DE CANCELACIONES / PAGOS DE CASILLEROS -->
       <div class="card">
-        <div class="card-header"><h3>Historial de Cancelaciones y Pagos de Casilleros</h3></div>
+        <div class="card-header" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3>Historial de Cancelaciones y Pagos de Casilleros</h3>
+          <span id="cap-flt-cas" class="muted" style="font-size:0.78rem;">Últimos ${casData.rows.length} movimientos</span>
+        </div>
+        ${this.renderFiltroToolbar("flt-cas", "Cliente, proveedor, casillero o referencia...", "casilleros")}
         <div class="table-responsive">
           <table>
             <thead>
@@ -531,34 +1019,8 @@ const CobranzaModule = {
                 <th>Estado / Acción</th>
               </tr>
             </thead>
-            <tbody>
-              ${movsCas.length
-                ? movsCas.map(m => {
-                    const tipoNom = casMap[m.tipo_casillero_id]?.nombre || `Casillero #${m.tipo_casillero_id || "-"}`;
-                    const modo = String(m.tipo_movimiento || "-").toUpperCase();
-                    const anulada = this.esMovimientoCasilleroAnulado(m);
-                    const esAnulable = Boolean(m.id) && !anulada;
-
-                    return `
-                      <tr style="${anulada ? "opacity:0.68; background:#f8fafc;" : ""}">
-                        <td>${fmtFecha(m.fecha_movimiento || m.created_at || m.fecha_pago)}</td>
-                        <td>${escapeHtml(this.getEntidadNombre(m, cliMap, provMap))}</td>
-                        <td>${escapeHtml(tipoNom)}</td>
-                        <td>${escapeHtml(modo)}</td>
-                        <td><strong>${Number(m.cantidad || 0)}</strong></td>
-                        <td>${Number(m.monto_bs || 0) !== 0 ? fmtBs(m.monto_bs) : "-"}</td>
-                        <td>${escapeHtml(m.referencia || "-")}</td>
-                        <td>
-                          ${anulada
-                            ? `<span class="badge badge-danger">ANULADA</span>`
-                            : (esAnulable
-                              ? `<button type="button" class="btn btn-danger btn-sm" onclick="CobranzaModule.anularMovimientoCasillero(${m.id})">Anular</button>`
-                              : "-")}
-                        </td>
-                      </tr>
-                    `;
-                  }).join("")
-                : `<tr><td colspan="8" class="text-center muted">Sin cancelaciones de casilleros registradas</td></tr>`}
+            <tbody id="tbody-hist-casilleros">
+              ${this.renderCasillerosRows(casData)}
             </tbody>
           </table>
         </div>
@@ -569,6 +1031,15 @@ const CobranzaModule = {
   },
 
   bindEvents(casMap) {
+    ["flt-cob", "flt-pprov", "flt-cas"].forEach(prefix => {
+      ["buscar", "desde", "hasta"].forEach(campo => {
+        const el = document.getElementById(`${prefix}-${campo}`);
+        if (!el) return;
+        el.addEventListener("input", () => this.refrescarHistoriales());
+        el.addEventListener("change", () => this.refrescarHistoriales());
+      });
+    });
+
     const updateEquiv = () => {
       const fecha = document.getElementById("cob-fecha").value;
       const tasa = DB.getTasaPorFecha(fecha);
