@@ -2279,52 +2279,44 @@ const FacturacionModule = {
           position: fixed;
           inset: 0;
           z-index: 9999;
-          background: rgba(15, 23, 42, 0.72);
+          background: #ffffff;
+          color: #000000;
           overflow-y: auto;
-          padding: 16px;
+          padding: 12px;
         }
         #print-area,
         #print-area * {
           box-sizing: border-box;
         }
         #print-area .print-toolbar {
-          position: sticky;
-          top: 0;
-          z-index: 20;
           display: flex;
           justify-content: space-between;
           align-items: center;
           gap: 10px;
           background: #0f172a;
           color: #ffffff;
-          padding: 10px 14px;
-          border-radius: 8px;
-          margin: 0 auto 12px auto;
-          max-width: 860px;
-          box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+          padding: 8px 12px;
+          border-radius: 6px;
+          margin-bottom: 10px;
         }
         #print-area .print-factura-wrapper {
-          max-width: 860px;
-          margin: 0 auto;
           background: #ffffff;
-          color: #0f172a;
-          padding: 14px 16px;
-          border-radius: 8px;
-          box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+          color: #000000;
         }
         #print-area .fac-copia-paginada,
         #print-area .fac-copia-paginada * {
           font-family: Arial, Helvetica, sans-serif;
-          font-size: 9px;
-          line-height: 1.25;
+          font-size: 7px;
+          line-height: 1.18;
           color: #0f172a;
         }
         #print-area .fac-copia-paginada {
           display: flex;
           flex-direction: column;
           justify-content: space-between;
+          min-height: 112mm;
+          padding: 3px 0;
           background: #ffffff;
-          padding: 8px 6px;
           height: auto;
           max-height: none;
           overflow: visible;
@@ -2337,53 +2329,48 @@ const FacturacionModule = {
           display: flex;
           justify-content: space-between;
           align-items: flex-start;
-          gap: 10px;
-          border-bottom: 1.5px solid #0f172a;
-          padding-bottom: 4px;
-          margin-bottom: 6px;
+          gap: 6px;
+          border-bottom: 1.2px solid #0f172a;
+          padding-bottom: 2px;
+          margin-bottom: 3px;
           background: #ffffff;
         }
         #print-area .fac-print-membrete h2 {
-          margin: 0 0 2px 0;
-          font-size: 11px;
+          margin: 0 0 1px 0;
+          font-size: 8.5px;
           font-weight: 700;
-          color: #000000;
         }
         #print-area .fac-print-membrete p {
           margin: 0;
-          font-size: 8px;
-          color: #1e293b;
+          font-size: 6.5px;
+          color: #334155;
         }
         #print-area .fac-print-meta {
           text-align: right;
-          font-size: 8px;
-          color: #0f172a;
+          font-size: 6.5px;
         }
         #print-area .fac-copia-tag {
           display: inline-block;
-          font-size: 8px;
+          font-size: 6.5px;
           font-weight: 700;
           border: 1px solid #0f172a;
-          background: #f1f5f9;
-          color: #000000;
-          border-radius: 3px;
-          padding: 1px 5px;
-          margin-bottom: 2px;
+          border-radius: 2px;
+          padding: 0.5px 3px;
+          margin-bottom: 1px;
         }
         #print-area .fac-print-cliente {
           background: #f8fafc;
-          border: 1px solid #94a3b8;
-          border-radius: 3px;
-          padding: 4px 7px;
-          margin-bottom: 6px;
-          font-size: 8.5px;
-          color: #0f172a;
+          border: 1px solid #cbd5e1;
+          border-radius: 2px;
+          padding: 2px 5px;
+          margin-bottom: 3px;
+          font-size: 6.8px;
         }
         #print-area .fac-print-table {
           width: 100%;
           border-collapse: collapse;
-          font-size: 8.5px;
-          margin-bottom: 8px;
+          font-size: 6.8px;
+          margin-bottom: 6px;
           background: #ffffff;
         }
         #print-area .fac-print-table thead {
@@ -2396,17 +2383,16 @@ const FacturacionModule = {
         }
         #print-area .fac-print-table th,
         #print-area .fac-print-table td {
-          border: 1px solid #64748b;
-          padding: 3px 5px;
+          border: 1px solid #cbd5e1;
+          padding: 1.5px 3px;
           vertical-align: middle;
-          font-size: 8.5px;
-          color: #0f172a;
+          font-size: 6.8px;
+          background: #ffffff;
         }
         #print-area .fac-print-table th {
-          background: #e2e8f0;
-          color: #000000;
+          background: #f1f5f9;
           font-weight: 700;
-          font-size: 8.5px;
+          font-size: 6.8px;
           white-space: nowrap;
         }
         #print-area .fac-print-table td.nowrap {
@@ -2416,82 +2402,78 @@ const FacturacionModule = {
           word-break: break-word;
         }
         #print-area .fac-print-table td.col-cas {
-          font-size: 8px;
-          line-height: 1.2;
+          font-size: 6.4px;
+          line-height: 1.12;
         }
         #print-area .fac-print-footer {
           display: flex;
           justify-content: space-between;
           align-items: flex-end;
-          gap: 10px;
-          margin-top: 4px;
-          padding-top: 6px;
+          gap: 6px;
+          margin-top: auto;
+          padding-top: 4px;
           background: #ffffff;
           break-inside: avoid;
           page-break-inside: avoid;
-          font-size: 8.5px;
+          font-size: 6.8px;
         }
         #print-area .fac-print-notas {
           flex: 1;
-          color: #0f172a;
         }
         #print-area .fac-casilleros-box {
-          margin-top: 4px;
-          padding: 3px 6px;
-          border: 1px dashed #475569;
-          background: #f8fafc;
-          border-radius: 3px;
-          font-size: 8px;
-          color: #0f172a;
+          margin-top: 2px;
+          padding: 1.5px 4px;
+          border: 1px dashed #64748b;
+          background: #ffffff;
+          border-radius: 2px;
+          font-size: 6.5px;
         }
         #print-area .fac-obs-line {
-          margin-top: 3px;
-          font-size: 8px;
-          color: #1e293b;
+          margin-top: 2px;
+          font-size: 6.5px;
+          color: #334155;
         }
         #print-area .fac-print-firmas {
           display: flex;
           justify-content: space-between;
-          gap: 10px;
-          margin-top: 6px;
-          font-size: 8px;
-          color: #0f172a;
+          gap: 6px;
+          margin-top: 3px;
+          font-size: 6.5px;
         }
         #print-area .fac-print-totales {
-          min-width: 145px;
-          border: 1.5px solid #0f172a;
-          border-radius: 3px;
-          padding: 5px 8px;
+          min-width: 108px;
+          border: 1px solid #0f172a;
+          border-radius: 2px;
+          padding: 2px 5px;
           background: #f8fafc;
-          font-size: 8.5px;
-          color: #000000;
+          font-size: 6.8px;
         }
         #print-area .fac-print-totales .tot-row {
           display: flex;
           justify-content: space-between;
-          gap: 8px;
+          gap: 5px;
           white-space: nowrap;
         }
         #print-area .fac-print-totales .tot-final {
           display: flex;
           justify-content: space-between;
-          gap: 8px;
-          margin-top: 3px;
-          padding-top: 3px;
+          gap: 5px;
+          margin-top: 1.5px;
+          padding-top: 1.5px;
           border-top: 1px solid #0f172a;
-          font-size: 9.5px;
+          font-size: 7.5px;
           font-weight: 800;
           white-space: nowrap;
         }
         #print-area .corte-linea-paginada {
           text-align: center;
-          font-size: 8px;
-          color: #334155;
+          font-size: 6.5px;
+          color: #475569;
           background: #ffffff;
-          margin: 8px 0;
-          padding: 2px 0;
-          border-top: 1px dashed #64748b;
-          border-bottom: 1px dashed #64748b;
+          margin: 4px 0;
+          padding: 1px 0;
+          border-top: 1px dashed #94a3b8;
+          border-bottom: 1px dashed #94a3b8;
           break-inside: avoid;
           page-break-inside: avoid;
           white-space: nowrap;
@@ -2511,38 +2493,45 @@ const FacturacionModule = {
           #print-area .no-print {
             display: none !important;
           }
-          #print-area .print-factura-wrapper {
-            max-width: none !important;
-            padding: 0 !important;
-            box-shadow: none !important;
-            border-radius: 0 !important;
+          #print-area .fac-copia-paginada {
+            min-height: 115mm !important;
             background: #ffffff !important;
           }
           #print-area .fac-copia-paginada,
           #print-area .fac-copia-paginada * {
+            font-size: 6.8px !important;
+            line-height: 1.15 !important;
             background: #ffffff !important;
-            color: #000000 !important;
-            font-size: 8.2px !important;
-            line-height: 1.2 !important;
-          }
-          #print-area .fac-print-table th {
-            background: #e2e8f0 !important;
+            color: #0f172a !important;
           }
           #print-area .fac-print-membrete h2 {
-            font-size: 10px !important;
+            font-size: 8.2px !important;
+          }
+          #print-area .fac-print-membrete p,
+          #print-area .fac-print-meta,
+          #print-area .fac-copia-tag,
+          #print-area .fac-casilleros-box,
+          #print-area .fac-obs-line,
+          #print-area .fac-print-firmas,
+          #print-area .fac-print-table td.col-cas {
+            font-size: 6.2px !important;
           }
           #print-area .fac-print-totales .tot-final {
-            font-size: 9px !important;
+            font-size: 7.4px !important;
           }
           #print-area .fac-print-table th,
           #print-area .fac-print-table td {
-            padding: 2px 4px !important;
+            padding: 1.2px 2.5px !important;
           }
           #print-area .fac-copia-paginada,
           #print-area .print-factura-wrapper {
             height: auto !important;
             max-height: none !important;
             overflow: visible !important;
+          }
+          #print-area .copia-segunda-pagina {
+            break-before: page !important;
+            page-break-before: always !important;
           }
         }
       </style>
