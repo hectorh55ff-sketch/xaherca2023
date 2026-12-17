@@ -1216,7 +1216,3 @@ const CobranzaModule = {
     });
   }
 };
-```[cite: 11, 13]
-
-### Un detalle adicional para revisar en tu cálculo de saldos de casilleros
-Fíjate que en `cobranza (2).js` la cancelación/devolución se guarda con `cantidad: -Math.abs(cant)`[cite: 13], mientras que en otras partes del sistema (como en `facturacion.js` cuando se presta casillero o anula factura) conviene verificar cómo suman los saldos en tu módulo de casilleros para que un signo negativo no reste cuando debería sumar o viceversa. Si quieres, revisamos enseguida cómo se calcula el saldo de vacíos y casilleros en ese módulo.
