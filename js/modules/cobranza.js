@@ -1,4 +1,7 @@
 const CobranzaModule = {
+  cobCliDropdownOpen: false,
+  ccasEntDropdownOpen: false,
+
   getMovimientosCasilleros() {
     const raw =
       AppState.movimientosCasilleros ||
@@ -27,6 +30,299 @@ const CobranzaModule = {
       modo === "ANULADA" ||
       modo === "ANULACION_CANCELACION"
     );
+  },
+
+  getClientesActivos() {
+    return (AppState.clientes || []).filter(c => c && c.activo !== false);
+  },
+
+  getProveedoresActivos() {
+    return (AppState.proveedores || []).filter(p => p && p.activo !== false);
+  },
+
+  getOpcionesEntidadCombo(entidad = "CLIENTE") {
+    const esProv = String(entidad || "CLIENTE").toUpperCase() === "PROVEEDOR";
+    if (esProv) {
+      return this.getProveedoresActivos().map(p => ({
+        id: p.id,
+        nombre: p.nombre || `Proveedor #${p.id}`,
+        sub: p.rif || p.rif_cedula || ""
+      }));
+    }
+    return this.getClientesActivos().map(c => ({
+      id: c.id,
+      nombre: c.razon_social || c.nombre || `Cliente #${c.id}`,
+      sub: c.rif_cedula || c.rif || ""
+    }));
+  },
+
+  formatOpcionLabel(item) {
+    if (!item) return "";
+    return item.sub ? `${item.nombre} (${item.sub})` : item.nombre;
+  },
+
+  filtrarOpcionesCombo(entidad, rawQuery = "") {
+    const q = String(rawQuery || "").trim().toLowerCase();
+    const lista = this.getOpcionesEntidadCombo(entidad);
+    if (!q) return lista;
+    return lista.filter(x =>
+      String(x.nombre || "").toLowerCase().includes(q) ||
+      String(x.sub || "").toLowerCase().includes(q)
+    );
+  },
+
+  renderComboListaHtml(entidad, rawQuery, selectedId, onSelectFnName) {
+    const matches = this.filtrarOpcionesCombo(entidad, rawQuery);
+    if (!matches.length) {
+      return `
+        <div style="padding:9px 12px; font-size:0.8rem; color:#64748b;">
+          No hay coincidencias.
+        </div>
+      `;
+    }
+
+    return matches.slice(0, 50).map(item => {
+      const isSel = selectedId && String(item.id) === String(selectedId);
+      return `
+        <button
+          type="button"
+          onmousedown="event.preventDefault(); ${onSelectFnName}(${item.id});"
+          style="
+            width:100%;
+            text-align:left;
+            border:none;
+            border-bottom:1px solid #f1f5f9;
+            background:${isSel ? "#eff6ff" : "#ffffff"};
+            padding:8px 12px;
+            cursor:pointer;
+            display:flex;
+            justify-content:space-between;
+            align-items:center;
+            gap:10px;
+          "
+        >
+          <span style="font-size:0.82rem; font-weight:${isSel ? "700" : "600"}; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+            ${escapeHtml(item.nombre)}
+          </span>
+          ${item.sub ? `<span style="font-size:0.72rem; color:#64748b; white-space:nowrap;">${escapeHtml(item.sub)}</span>` : ""}
+        </button>
+      `;
+    }).join("");
+  },
+
+  toggleCobCliDropdown(forceOpen = null) {
+    const listEl = document.getElementById("cob-cli-dropdown");
+    const inpEl = document.getElementById("cob-cli-input");
+    const selEl = document.getElementById("cob-cli");
+    if (!listEl) return;
+
+    this.cobCliDropdownOpen = forceOpen !== null ? Boolean(forceOpen) : !this.cobCliDropdownOpen;
+    if (this.cobCliDropdownOpen) {
+      const actual = selEl && selEl.value
+        ? this.getOpcionesEntidadCombo("CLIENTE").find(x => Number(x.id) === Number(selEl.value))
+        : null;
+      const queryToUse = actual && inpEl && inpEl.value === this.formatOpcionLabel(actual)
+        ? ""
+        : (inpEl ? inpEl.value : "");
+      listEl.innerHTML = this.renderComboListaHtml(
+        "CLIENTE",
+        queryToUse,
+        selEl?.value || "",
+        "CobranzaModule.seleccionarCobCli"
+      );
+      listEl.style.display = "block";
+    } else {
+      listEl.style.display = "none";
+    }
+  },
+
+  onCobCliTyping(rawQuery = "") {
+    const selEl = document.getElementById("cob-cli");
+    const listEl = document.getElementById("cob-cli-dropdown");
+    const q = String(rawQuery || "").trim();
+
+    if (!q && selEl) {
+      selEl.value = "";
+    } else if (selEl && selEl.value) {
+      const actual = this.getOpcionesEntidadCombo("CLIENTE").find(x => Number(x.id) === Number(selEl.value));
+      if (actual && q.toLowerCase() !== this.formatOpcionLabel(actual).toLowerCase()) {
+        selEl.value = "";
+      }
+    }
+
+    if (listEl) {
+      listEl.innerHTML = this.renderComboListaHtml(
+        "CLIENTE",
+        q,
+        selEl?.value || "",
+        "CobranzaModule.seleccionarCobCli"
+      );
+      listEl.style.display = "block";
+      this.cobCliDropdownOpen = true;
+    }
+  },
+
+  seleccionarCobCli(id) {
+    const item = this.getOpcionesEntidadCombo("CLIENTE").find(x => Number(x.id) === Number(id));
+    const selEl = document.getElementById("cob-cli");
+    const inpEl = document.getElementById("cob-cli-input");
+    const listEl = document.getElementById("cob-cli-dropdown");
+    if (!item || !selEl) return;
+
+    selEl.value = String(item.id);
+    if (inpEl) inpEl.value = this.formatOpcionLabel(item);
+    this.cobCliDropdownOpen = false;
+    if (listEl) listEl.style.display = "none";
+  },
+
+  getCcasEntidadActual() {
+    return document.getElementById("ccas-entidad")?.value || "CLIENTE";
+  },
+
+  getCcasHiddenInput() {
+    const esProv = this.getCcasEntidadActual() === "PROVEEDOR";
+    return document.getElementById(esProv ? "ccas-prov" : "ccas-cli");
+  },
+
+  toggleCcasEntDropdown(forceOpen = null) {
+    const listEl = document.getElementById("ccas-entidad-dropdown");
+    const inpEl = document.getElementById("ccas-entidad-input");
+    const selEl = this.getCcasHiddenInput();
+    const entidad = this.getCcasEntidadActual();
+    if (!listEl) return;
+
+    this.ccasEntDropdownOpen = forceOpen !== null ? Boolean(forceOpen) : !this.ccasEntDropdownOpen;
+    if (this.ccasEntDropdownOpen) {
+      const actual = selEl && selEl.value
+        ? this.getOpcionesEntidadCombo(entidad).find(x => Number(x.id) === Number(selEl.value))
+        : null;
+      const queryToUse = actual && inpEl && inpEl.value === this.formatOpcionLabel(actual)
+        ? ""
+        : (inpEl ? inpEl.value : "");
+      listEl.innerHTML = this.renderComboListaHtml(
+        entidad,
+        queryToUse,
+        selEl?.value || "",
+        "CobranzaModule.seleccionarCcasEnt"
+      );
+      listEl.style.display = "block";
+    } else {
+      listEl.style.display = "none";
+    }
+  },
+
+  onCcasEntTyping(rawQuery = "") {
+    const selEl = this.getCcasHiddenInput();
+    const listEl = document.getElementById("ccas-entidad-dropdown");
+    const entidad = this.getCcasEntidadActual();
+    const q = String(rawQuery || "").trim();
+
+    if (!q && selEl) {
+      selEl.value = "";
+    } else if (selEl && selEl.value) {
+      const actual = this.getOpcionesEntidadCombo(entidad).find(x => Number(x.id) === Number(selEl.value));
+      if (actual && q.toLowerCase() !== this.formatOpcionLabel(actual).toLowerCase()) {
+        selEl.value = "";
+      }
+    }
+
+    if (listEl) {
+      listEl.innerHTML = this.renderComboListaHtml(
+        entidad,
+        q,
+        selEl?.value || "",
+        "CobranzaModule.seleccionarCcasEnt"
+      );
+      listEl.style.display = "block";
+      this.ccasEntDropdownOpen = true;
+    }
+  },
+
+  seleccionarCcasEnt(id) {
+    const entidad = this.getCcasEntidadActual();
+    const item = this.getOpcionesEntidadCombo(entidad).find(x => Number(x.id) === Number(id));
+    const selEl = this.getCcasHiddenInput();
+    const inpEl = document.getElementById("ccas-entidad-input");
+    const listEl = document.getElementById("ccas-entidad-dropdown");
+    if (!item || !selEl) return;
+
+    selEl.value = String(item.id);
+    if (inpEl) inpEl.value = this.formatOpcionLabel(item);
+    this.ccasEntDropdownOpen = false;
+    if (listEl) listEl.style.display = "none";
+  },
+
+  renderCcasEntidadFieldHtml(entidad = "CLIENTE") {
+    const esProv = String(entidad || "CLIENTE").toUpperCase() === "PROVEEDOR";
+    const etiqueta = esProv ? "Proveedor" : "Cliente";
+    const hiddenId = esProv ? "ccas-prov" : "ccas-cli";
+    const placeholder = esProv ? "Buscar proveedor por nombre o RIF..." : "Buscar cliente por nombre o RIF...";
+
+    return `
+      <label for="ccas-entidad-input">${etiqueta}</label>
+      <input type="hidden" id="${hiddenId}" value="" />
+      <div style="position:relative; display:flex; align-items:center;">
+        <input
+          type="text"
+          id="ccas-entidad-input"
+          placeholder="${escapeHtml(placeholder)}"
+          autocomplete="off"
+          style="width:100%; padding-right:30px;"
+        />
+        <button
+          type="button"
+          id="btn-ccas-ent-toggle"
+          aria-label="Desplegar ${etiqueta.toLowerCase()}"
+          style="position:absolute; right:6px; border:none; background:transparent; color:#64748b; font-size:0.85rem; font-weight:700; cursor:pointer; padding:2px 6px;"
+        >▾</button>
+      </div>
+      <div
+        id="ccas-entidad-dropdown"
+        style="
+          display:none;
+          position:absolute;
+          left:0;
+          right:0;
+          top:100%;
+          margin-top:3px;
+          background:#ffffff;
+          border:1px solid #cbd5e1;
+          border-radius:8px;
+          box-shadow:0 12px 28px rgba(15,23,42,0.16);
+          max-height:220px;
+          overflow-y:auto;
+          z-index:60;
+        "
+      ></div>
+    `;
+  },
+
+  bindCcasEntidadInputEvents() {
+    const inpEl = document.getElementById("ccas-entidad-input");
+    const btnEl = document.getElementById("btn-ccas-ent-toggle");
+    const listEl = document.getElementById("ccas-entidad-dropdown");
+
+    inpEl?.addEventListener("focus", () => this.toggleCcasEntDropdown(true));
+    inpEl?.addEventListener("input", () => this.onCcasEntTyping(inpEl.value));
+    inpEl?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const matches = this.filtrarOpcionesCombo(this.getCcasEntidadActual(), inpEl.value);
+        if (matches.length === 1) {
+          e.preventDefault();
+          this.seleccionarCcasEnt(matches[0].id);
+        }
+      } else if (e.key === "Escape") {
+        this.toggleCcasEntDropdown(false);
+      }
+    });
+
+    btnEl?.addEventListener("click", () => {
+      this.toggleCcasEntDropdown();
+      if (this.ccasEntDropdownOpen) inpEl?.focus();
+    });
+
+    if (listEl) listEl.style.display = "none";
+    this.ccasEntDropdownOpen = false;
   },
 
   toDateISO(raw) {
@@ -803,6 +1099,9 @@ const CobranzaModule = {
     const totalPagadoProvUsd = (AppState.pagosProveedores || []).reduce((a, b) => a + Number(b.monto_usd || 0), 0);
     const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [t.id, t]));
 
+    this.cobCliDropdownOpen = false;
+    this.ccasEntDropdownOpen = false;
+
     const cobData = this.getCobranzasFiltradas();
     const provData = this.getPagosProvFiltrados();
     const casData = this.getCasillerosFiltrados();
@@ -832,12 +1131,42 @@ const CobranzaModule = {
           <div class="card-header"><h3>Reportar Cobranza de Cliente</h3></div>
           <form id="form-cobranza">
             <div class="grid-2">
-              <div class="form-group">
-                <label>Cliente</label>
-                <select id="cob-cli" required>
-                  <option value="">-- Seleccione --</option>
-                  ${(AppState.clientes || []).map(c => `<option value="${c.id}">${escapeHtml(c.razon_social)}</option>`).join("")}
-                </select>
+              <div class="form-group" style="position:relative;">
+                <label for="cob-cli-input">Cliente</label>
+                <input type="hidden" id="cob-cli" value="" />
+                <div style="position:relative; display:flex; align-items:center;">
+                  <input
+                    type="text"
+                    id="cob-cli-input"
+                    placeholder="Buscar cliente por nombre o RIF..."
+                    autocomplete="off"
+                    style="width:100%; padding-right:30px;"
+                  />
+                  <button
+                    type="button"
+                    id="btn-cob-cli-toggle"
+                    aria-label="Desplegar clientes"
+                    style="position:absolute; right:6px; border:none; background:transparent; color:#64748b; font-size:0.85rem; font-weight:700; cursor:pointer; padding:2px 6px;"
+                  >▾</button>
+                </div>
+                <div
+                  id="cob-cli-dropdown"
+                  style="
+                    display:none;
+                    position:absolute;
+                    left:0;
+                    right:0;
+                    top:100%;
+                    margin-top:3px;
+                    background:#ffffff;
+                    border:1px solid #cbd5e1;
+                    border-radius:8px;
+                    box-shadow:0 12px 28px rgba(15,23,42,0.16);
+                    max-height:220px;
+                    overflow-y:auto;
+                    z-index:60;
+                  "
+                ></div>
               </div>
               <div class="form-group">
                 <label>Fecha del Pago</label>
@@ -887,12 +1216,8 @@ const CobranzaModule = {
                   <option value="PROVEEDOR">Proveedor</option>
                 </select>
               </div>
-              <div class="form-group" id="ccas-entidad-wrap">
-                <label>Cliente</label>
-                <select id="ccas-cli">
-                  <option value="">-- Seleccione --</option>
-                  ${(AppState.clientes || []).map(c => `<option value="${c.id}">${escapeHtml(c.razon_social)}</option>`).join("")}
-                </select>
+              <div class="form-group" id="ccas-entidad-wrap" style="position:relative;">
+                ${this.renderCcasEntidadFieldHtml("CLIENTE")}
               </div>
             </div>
             <div class="grid-3">
@@ -1053,6 +1378,56 @@ const CobranzaModule = {
   },
 
   bindEvents(casMap) {
+    const cobCliInp = document.getElementById("cob-cli-input");
+    const cobCliToggle = document.getElementById("btn-cob-cli-toggle");
+    const cobCliList = document.getElementById("cob-cli-dropdown");
+
+    cobCliInp?.addEventListener("focus", () => this.toggleCobCliDropdown(true));
+    cobCliInp?.addEventListener("input", () => this.onCobCliTyping(cobCliInp.value));
+    cobCliInp?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const matches = this.filtrarOpcionesCombo("CLIENTE", cobCliInp.value);
+        if (matches.length === 1) {
+          e.preventDefault();
+          this.seleccionarCobCli(matches[0].id);
+        }
+      } else if (e.key === "Escape") {
+        this.toggleCobCliDropdown(false);
+      }
+    });
+    cobCliToggle?.addEventListener("click", () => {
+      this.toggleCobCliDropdown();
+      if (this.cobCliDropdownOpen) cobCliInp?.focus();
+    });
+
+    this.bindCcasEntidadInputEvents();
+
+    document.addEventListener("click", (e) => {
+      const ccasList = document.getElementById("ccas-entidad-dropdown");
+      const ccasInp = document.getElementById("ccas-entidad-input");
+      const ccasBtn = document.getElementById("btn-ccas-ent-toggle");
+
+      if (cobCliList && cobCliInp) {
+        const insideCob =
+          cobCliList.contains(e.target) ||
+          cobCliInp.contains(e.target) ||
+          (cobCliToggle && cobCliToggle.contains(e.target));
+        if (!insideCob && this.cobCliDropdownOpen) {
+          this.toggleCobCliDropdown(false);
+        }
+      }
+
+      if (ccasList && ccasInp) {
+        const insideCcas =
+          ccasList.contains(e.target) ||
+          ccasInp.contains(e.target) ||
+          (ccasBtn && ccasBtn.contains(e.target));
+        if (!insideCcas && this.ccasEntDropdownOpen) {
+          this.toggleCcasEntDropdown(false);
+        }
+      }
+    });
+
     ["flt-cob", "flt-pprov", "flt-cas"].forEach(prefix => {
       ["buscar", "desde", "hasta"].forEach(campo => {
         const el = document.getElementById(`${prefix}-${campo}`);
@@ -1081,7 +1456,16 @@ const CobranzaModule = {
       e.preventDefault();
       if (!hasPerm("cobranza", "registrar")) return showToast("Sin permiso para cobranza", "error");
 
-      const cliId = parseInt(document.getElementById("cob-cli").value, 10);
+      let cliId = parseInt(document.getElementById("cob-cli").value, 10);
+      if (!cliId && cobCliInp && cobCliInp.value.trim()) {
+        const matches = this.filtrarOpcionesCombo("CLIENTE", cobCliInp.value.trim());
+        if (matches.length === 1) {
+          this.seleccionarCobCli(matches[0].id);
+          cliId = matches[0].id;
+        }
+      }
+      if (!cliId) return showToast("Seleccione un cliente válido", "error");
+
       const fecha = document.getElementById("cob-fecha").value;
       const moneda = document.getElementById("cob-moneda").value;
       const montoOrig = parseFloat(document.getElementById("cob-monto").value) || 0;
@@ -1124,10 +1508,10 @@ const CobranzaModule = {
     });
 
     document.getElementById("ccas-entidad").addEventListener("change", (e) => {
-      const esCli = e.target.value === "CLIENTE";
-      document.getElementById("ccas-entidad-wrap").innerHTML = esCli
-        ? `<label>Cliente</label><select id="ccas-cli">${(AppState.clientes || []).map(c => `<option value="${c.id}">${escapeHtml(c.razon_social)}</option>`).join("")}</select>`
-        : `<label>Proveedor</label><select id="ccas-prov">${(AppState.proveedores || []).map(p => `<option value="${p.id}">${escapeHtml(p.nombre)}</option>`).join("")}</select>`;
+      const wrap = document.getElementById("ccas-entidad-wrap");
+      if (!wrap) return;
+      wrap.innerHTML = this.renderCcasEntidadFieldHtml(e.target.value);
+      this.bindCcasEntidadInputEvents();
     });
 
     document.getElementById("form-cancel-cas").addEventListener("submit", async (e) => {
@@ -1141,8 +1525,24 @@ const CobranzaModule = {
       const tipoObj = casMap[tipoId];
       const montoBs = modo === "PAGO_BS" ? Number((cant * Number((tipoObj && tipoObj.costo_actual_bs) || 0)).toFixed(2)) : 0;
 
-      const cliId = entidad === "CLIENTE" ? parseInt(document.getElementById("ccas-cli").value, 10) : null;
-      const provId = entidad === "PROVEEDOR" ? parseInt(document.getElementById("ccas-prov").value, 10) : null;
+      const ccasInp = document.getElementById("ccas-entidad-input");
+      let hiddenEnt = this.getCcasHiddenInput();
+      let entId = hiddenEnt ? parseInt(hiddenEnt.value, 10) : NaN;
+
+      if ((!entId || Number.isNaN(entId)) && ccasInp && ccasInp.value.trim()) {
+        const matches = this.filtrarOpcionesCombo(entidad, ccasInp.value.trim());
+        if (matches.length === 1) {
+          this.seleccionarCcasEnt(matches[0].id);
+          hiddenEnt = this.getCcasHiddenInput();
+          entId = hiddenEnt ? parseInt(hiddenEnt.value, 10) : NaN;
+        }
+      }
+
+      const cliId = entidad === "CLIENTE" ? (Number.isNaN(entId) ? null : entId) : null;
+      const provId = entidad === "PROVEEDOR" ? (Number.isNaN(entId) ? null : entId) : null;
+
+      if (entidad === "CLIENTE" && !cliId) return showToast("Seleccione un cliente válido", "error");
+      if (entidad === "PROVEEDOR" && !provId) return showToast("Seleccione un proveedor válido", "error");
 
       const { error } = await this.insertarMovimientoCasilleroResiliente({
         tipo_casillero_id: tipoId,
@@ -1216,3 +1616,8 @@ const CobranzaModule = {
     });
   }
 };
+```[cite: 11, 12, 13]
+
+### Cómo verificar que funciona
+1. Abre **Cobranzas** y haz clic en el campo **Cliente** de *Reportar Cobranza de Cliente*: debe desplegarse la lista filtrable al escribir nombre o RIF, y al hacer clic en una opción o presionar `Enter` (si queda 1 coincidencia) rellena el campo y guarda el ID en `#cob-cli`[cite: 13].
+2. Haz lo mismo en **Cancelar Casilleros** (`#ccas-entidad-input`) tanto con `Entidad = Cliente` como con `Entidad = Proveedor`, y prueba registrar una **Devolución Física** sin que aparezca el error de `estado`[cite: 11, 13].
