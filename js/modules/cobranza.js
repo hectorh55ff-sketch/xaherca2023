@@ -1626,4 +1626,3 @@ const CobranzaModule = {
     });
   }
 };
-```[cite: 9, 11]
