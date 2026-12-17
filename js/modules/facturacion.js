@@ -4,6 +4,7 @@ const FacturacionModule = {
   reemplazandoNumeroFactura: "",
   items: [],
   prodDropdownOpen: false,
+  cliDropdownOpen: false,
 
   getLocalDateISO(input = new Date()) {
     if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
@@ -142,6 +143,197 @@ const FacturacionModule = {
     return true;
   },
 
+  getActiveClientes() {
+    return (AppState.clientes || []).filter(c => c && c.activo !== false);
+  },
+
+  getFilteredClientes(rawQuery = "") {
+    const q = String(rawQuery || "").trim().toLowerCase();
+    const clientes = this.getActiveClientes();
+    if (!q) return clientes;
+
+    return clientes.filter(c => {
+      const razon = String(c.razon_social || "").toLowerCase();
+      const rif = String(c.rif_cedula || "").toLowerCase();
+      const zona = String(c.zona_ruta || "").toLowerCase();
+      return razon.includes(q) || rif.includes(q) || zona.includes(q);
+    });
+  },
+
+  formatClienteDisplayLabel(c) {
+    if (!c) return "";
+    const razon = String(c.razon_social || "Cliente").trim();
+    const rif = String(c.rif_cedula || "").trim();
+    return rif ? `${razon} (${rif})` : razon;
+  },
+
+  renderClienteDropdownListHtml(rawQuery = "") {
+    const matches = this.getFilteredClientes(rawQuery);
+    const selectedId = document.getElementById("fac-cliente")?.value || "";
+
+    if (!matches.length) {
+      return `
+        <div style="padding:10px 12px; font-size:0.8rem; color:#64748b;">
+          No se encontraron clientes con ese nombre o RIF.
+        </div>
+      `;
+    }
+
+    return matches.slice(0, 60).map(c => {
+      const rif = c.rif_cedula || "S/RIF";
+      const isSelected = selectedId && String(c.id) === String(selectedId);
+
+      return `
+        <button
+          type="button"
+          onmousedown="event.preventDefault(); FacturacionModule.seleccionarClienteDesdeCombo(${c.id});"
+          style="
+            width:100%;
+            text-align:left;
+            border:none;
+            border-bottom:1px solid #f1f5f9;
+            background:${isSelected ? "#eff6ff" : "#ffffff"};
+            padding:8px 12px;
+            cursor:pointer;
+            display:flex;
+            justify-content:space-between;
+            align-items:center;
+            gap:10px;
+          "
+        >
+          <span style="font-size:0.82rem; font-weight:${isSelected ? "700" : "600"}; color:#0f172a; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+            ${escapeHtml(c.razon_social || "Cliente")}
+          </span>
+          <span style="font-size:0.73rem; font-weight:600; color:#475569; white-space:nowrap;">
+            ${escapeHtml(rif)}
+          </span>
+        </button>
+      `;
+    }).join("");
+  },
+
+  limpiarYDesplegarClientes() {
+    const hiddenSel = document.getElementById("fac-cliente");
+    const inpEl = document.getElementById("fac-cliente-input");
+    const listEl = document.getElementById("fac-cliente-dropdown");
+
+    if (hiddenSel) hiddenSel.value = "";
+    if (inpEl) {
+      inpEl.value = "";
+      inpEl.focus();
+    }
+
+    this.cliDropdownOpen = true;
+    if (listEl) {
+      listEl.innerHTML = this.renderClienteDropdownListHtml("");
+      listEl.style.display = "block";
+    }
+
+    if (!this.selectedPedidoId && !this.reemplazandoFacturaId) {
+      const selCond = document.getElementById("fac-condicion");
+      if (selCond) selCond.value = "CONTADO";
+      const inpFecha = document.getElementById("fac-fecha");
+      const inpVence = document.getElementById("fac-vence");
+      if (inpVence && inpFecha) {
+        inpVence.value = this.calcularFechaVencimientoFactura(inpFecha.value, "CONTADO", null, null);
+      }
+    }
+    this.recalcularPreciosSegunCliente();
+    this.updateLimiteAlerta();
+  },
+
+  toggleClienteDropdown(forceOpen = null) {
+    const listEl = document.getElementById("fac-cliente-dropdown");
+    const inpEl = document.getElementById("fac-cliente-input");
+    if (!listEl) return;
+
+    this.cliDropdownOpen = forceOpen !== null ? Boolean(forceOpen) : !this.cliDropdownOpen;
+    if (this.cliDropdownOpen) {
+      const currentVal = inpEl ? inpEl.value : "";
+      const hiddenSel = document.getElementById("fac-cliente");
+      const actual = hiddenSel && hiddenSel.value
+        ? this.getActiveClientes().find(c => Number(c.id) === Number(hiddenSel.value))
+        : null;
+      const queryToUse = actual && currentVal === this.formatClienteDisplayLabel(actual) ? "" : currentVal;
+
+      listEl.innerHTML = this.renderClienteDropdownListHtml(queryToUse);
+      listEl.style.display = "block";
+    } else {
+      listEl.style.display = "none";
+    }
+  },
+
+  onClienteInputTyping(rawQuery = "") {
+    const hiddenSel = document.getElementById("fac-cliente");
+    const listEl = document.getElementById("fac-cliente-dropdown");
+    const q = String(rawQuery || "").trim();
+
+    if (!q && hiddenSel) {
+      hiddenSel.value = "";
+    } else if (hiddenSel && hiddenSel.value) {
+      const actual = this.getActiveClientes().find(c => Number(c.id) === Number(hiddenSel.value));
+      const labelActual = actual ? this.formatClienteDisplayLabel(actual) : "";
+      if (q.toLowerCase() !== labelActual.toLowerCase()) {
+        hiddenSel.value = "";
+      }
+    }
+
+    if (listEl) {
+      listEl.innerHTML = this.renderClienteDropdownListHtml(q);
+      listEl.style.display = "block";
+      this.cliDropdownOpen = true;
+    }
+
+    this.updateLimiteAlerta();
+  },
+
+  seleccionarClienteDesdeCombo(clienteId) {
+    const c = this.getActiveClientes().find(x => Number(x.id) === Number(clienteId));
+    const hiddenSel = document.getElementById("fac-cliente");
+    const inpEl = document.getElementById("fac-cliente-input");
+    const listEl = document.getElementById("fac-cliente-dropdown");
+
+    if (!c || !hiddenSel) return;
+
+    hiddenSel.value = String(c.id);
+    if (inpEl) {
+      inpEl.value = this.formatClienteDisplayLabel(c);
+    }
+
+    this.cliDropdownOpen = false;
+    if (listEl) listEl.style.display = "none";
+
+    hiddenSel.dispatchEvent(new Event("change"));
+  },
+
+  setClienteSeleccionado(clienteId = "") {
+    const hiddenSel = document.getElementById("fac-cliente");
+    const inpEl = document.getElementById("fac-cliente-input");
+    const listEl = document.getElementById("fac-cliente-dropdown");
+
+    this.cliDropdownOpen = false;
+    if (listEl) listEl.style.display = "none";
+
+    if (!clienteId) {
+      if (hiddenSel) hiddenSel.value = "";
+      if (inpEl) inpEl.value = "";
+      this.updateLimiteAlerta();
+      return;
+    }
+
+    const c = this.getActiveClientes().find(x => Number(x.id) === Number(clienteId));
+    if (!c) {
+      if (hiddenSel) hiddenSel.value = "";
+      if (inpEl) inpEl.value = "";
+      this.updateLimiteAlerta();
+      return;
+    }
+
+    if (hiddenSel) hiddenSel.value = String(c.id);
+    if (inpEl) inpEl.value = this.formatClienteDisplayLabel(c);
+    this.updateLimiteAlerta();
+  },
+
   getActiveProductos() {
     return (AppState.productos || []).filter(p => p.activo !== false);
   },
@@ -211,6 +403,24 @@ const FacturacionModule = {
         </button>
       `;
     }).join("");
+  },
+
+  limpiarYDesplegarProductos() {
+    const hiddenSel = document.getElementById("fac-prod-sel");
+    const inpEl = document.getElementById("fac-prod-input");
+    const listEl = document.getElementById("fac-prod-dropdown");
+
+    if (hiddenSel) hiddenSel.value = "";
+    if (inpEl) {
+      inpEl.value = "";
+      inpEl.focus();
+    }
+
+    this.prodDropdownOpen = true;
+    if (listEl) {
+      listEl.innerHTML = this.renderProductoDropdownListHtml("");
+      listEl.style.display = "block";
+    }
   },
 
   toggleProductoDropdown(forceOpen = null) {
@@ -904,8 +1114,7 @@ const FacturacionModule = {
       };
     });
 
-    const cliSel = document.getElementById("fac-cliente");
-    if (cliSel && fac.cliente_id) cliSel.value = String(fac.cliente_id);
+    if (fac.cliente_id) this.setClienteSeleccionado(fac.cliente_id);
 
     const condSel = document.getElementById("fac-condicion");
     if (condSel && fac.condicion_pago) condSel.value = String(fac.condicion_pago).trim().toUpperCase();
@@ -1231,6 +1440,7 @@ const FacturacionModule = {
     const saldoPorCobrarUsd = facturasActivas.reduce((acc, f) => acc + Number(f.saldo_pendiente_usd ?? f.total_usd ?? 0), 0);
     const esAdminPrecio = this.puedeEditarPrecioFactura();
     this.prodDropdownOpen = false;
+    this.cliDropdownOpen = false;
 
     const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [Number(c.id), c]));
     const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
@@ -1345,14 +1555,43 @@ const FacturacionModule = {
               </select>
             </div>
 
-            <div class="form-group">
-              <label for="fac-cliente">Cliente</label>
-              <select id="fac-cliente" required>
-                <option value="">Seleccione un cliente...</option>
-                ${(AppState.clientes || []).map(c => `
-                  <option value="${c.id}">${escapeHtml(c.razon_social)} (${escapeHtml(c.rif_cedula || "")})</option>
-                `).join("")}
-              </select>
+            <div class="form-group" style="position:relative;">
+              <label for="fac-cliente-input">Cliente</label>
+              <input type="hidden" id="fac-cliente" value="" required />
+              <div style="position:relative; display:flex; align-items:center;">
+                <input
+                  type="text"
+                  id="fac-cliente-input"
+                  placeholder="Escriba nombre o RIF del cliente..."
+                  autocomplete="off"
+                  style="width:100%; padding-right:30px;"
+                />
+                <button
+                  type="button"
+                  id="btn-fac-cliente-toggle"
+                  title="Limpiar y buscar otro cliente"
+                  aria-label="Limpiar y desplegar clientes"
+                  style="position:absolute; right:6px; border:none; background:transparent; color:#64748b; font-size:0.85rem; font-weight:700; cursor:pointer; padding:2px 6px;"
+                >▾</button>
+              </div>
+              <div
+                id="fac-cliente-dropdown"
+                style="
+                  display:none;
+                  position:absolute;
+                  left:0;
+                  right:0;
+                  top:100%;
+                  margin-top:3px;
+                  background:#ffffff;
+                  border:1px solid #cbd5e1;
+                  border-radius:8px;
+                  box-shadow:0 12px 28px rgba(15,23,42,0.16);
+                  max-height:240px;
+                  overflow-y:auto;
+                  z-index:65;
+                "
+              ></div>
             </div>
 
             <div class="form-group">
@@ -1403,7 +1642,8 @@ const FacturacionModule = {
                 <button
                   type="button"
                   id="btn-fac-prod-toggle"
-                  aria-label="Desplegar productos"
+                  title="Limpiar y buscar otro producto"
+                  aria-label="Limpiar y desplegar productos"
                   style="position:absolute; right:6px; border:none; background:transparent; color:#64748b; font-size:0.85rem; font-weight:700; cursor:pointer; padding:2px 6px;"
                 >▾</button>
               </div>
@@ -1718,8 +1958,7 @@ const FacturacionModule = {
     if (!ped) return;
 
     const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(ped.cliente_id)) || null;
-    const cliSelect = document.getElementById("fac-cliente");
-    if (cliSelect && ped.cliente_id) cliSelect.value = String(ped.cliente_id);
+    if (ped.cliente_id) this.setClienteSeleccionado(ped.cliente_id);
 
     const condSelect = document.getElementById("fac-condicion");
     const condValor = ped.condicion_pago
@@ -1812,6 +2051,9 @@ const FacturacionModule = {
   bindEvents() {
     const selPedido = document.getElementById("fac-pedido");
     const selCliente = document.getElementById("fac-cliente");
+    const cliInp = document.getElementById("fac-cliente-input");
+    const cliToggle = document.getElementById("btn-fac-cliente-toggle");
+    const cliDropdown = document.getElementById("fac-cliente-dropdown");
     const inpTasa = document.getElementById("fac-tasa");
     const inpFecha = document.getElementById("fac-fecha");
     const inpVence = document.getElementById("fac-vence");
@@ -1839,6 +2081,30 @@ const FacturacionModule = {
       this.reemplazandoNumeroFactura = "";
       this.actualizarBannerReemplazo();
       this.cargarDesdePedido(e.target.value);
+    });
+
+    cliInp?.addEventListener("focus", () => {
+      this.toggleClienteDropdown(true);
+    });
+
+    cliInp?.addEventListener("input", () => {
+      this.onClienteInputTyping(cliInp.value);
+    });
+
+    cliInp?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        const matches = this.getFilteredClientes(cliInp.value);
+        if (matches.length === 1) {
+          e.preventDefault();
+          this.seleccionarClienteDesdeCombo(matches[0].id);
+        }
+      } else if (e.key === "Escape") {
+        this.toggleClienteDropdown(false);
+      }
+    });
+
+    cliToggle?.addEventListener("click", () => {
+      this.limpiarYDesplegarClientes();
     });
 
     selCliente?.addEventListener("change", () => {
@@ -1876,18 +2142,28 @@ const FacturacionModule = {
     });
 
     prodToggle?.addEventListener("click", () => {
-      this.toggleProductoDropdown();
-      if (this.prodDropdownOpen) prodInp?.focus();
+      this.limpiarYDesplegarProductos();
     });
 
     document.addEventListener("click", (e) => {
-      if (!prodDropdown || !prodInp) return;
-      const clickedInside =
-        prodDropdown.contains(e.target) ||
-        prodInp.contains(e.target) ||
-        (prodToggle && prodToggle.contains(e.target));
-      if (!clickedInside && this.prodDropdownOpen) {
-        this.toggleProductoDropdown(false);
+      if (cliDropdown && cliInp) {
+        const clickedInsideCli =
+          cliDropdown.contains(e.target) ||
+          cliInp.contains(e.target) ||
+          (cliToggle && cliToggle.contains(e.target));
+        if (!clickedInsideCli && this.cliDropdownOpen) {
+          this.toggleClienteDropdown(false);
+        }
+      }
+
+      if (prodDropdown && prodInp) {
+        const clickedInsideProd =
+          prodDropdown.contains(e.target) ||
+          prodInp.contains(e.target) ||
+          (prodToggle && prodToggle.contains(e.target));
+        if (!clickedInsideProd && this.prodDropdownOpen) {
+          this.toggleProductoDropdown(false);
+        }
       }
     });
 
@@ -1952,6 +2228,7 @@ const FacturacionModule = {
       document.getElementById("fac-tasa").value = Number(AppState.tasaActual || 1);
       document.getElementById("fac-fecha").value = hoy;
       document.getElementById("fac-vence").value = hoy;
+      this.setClienteSeleccionado("");
       this.setProductoSeleccionado("");
       this.actualizarBannerReemplazo();
       this.refreshTotalsAndTable();
