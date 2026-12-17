@@ -585,6 +585,72 @@ const FacturacionModule = {
     return { ok: true, limiteUsd, saldoActualUsd, disponibleUsd, nuevoSaldoUsd };
   },
 
+  getResumenCasillerosFactura(fac, dets = []) {
+    const cid = Number(fac.cliente_id);
+    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [Number(t.id), t.nombre]));
+    const movs = (AppState.movimientosCasilleros || []).filter(m => {
+      const esCliente = !m.entidad || String(m.entidad).toUpperCase() === "CLIENTE";
+      return esCliente && Number(m.cliente_id) === cid;
+    });
+
+    const porTipo = {};
+    const ensureTipo = (tipoId) => {
+      const key = tipoId ? Number(tipoId) : 0;
+      if (!porTipo[key]) {
+        porTipo[key] = {
+          tipoId: key,
+          nombre: key ? (casMap[key] || `Casillero #${key}`) : "Casillero",
+          saldoTotal: 0,
+          enEstaFactura: 0
+        };
+      }
+      return porTipo[key];
+    };
+
+    const refFac = String(fac.numero_factura || "").trim();
+
+    for (const m of movs) {
+      const entry = ensureTipo(m.tipo_casillero_id);
+      const tipoMov = String(m.tipo_movimiento || "").trim().toUpperCase();
+      let cant = Number(m.cantidad || 0);
+
+      if (tipoMov.includes("DEVOL") || tipoMov.includes("RETORNO") || tipoMov.includes("ENTRADA") || tipoMov.includes("PAGO")) {
+        cant = -Math.abs(cant);
+      } else if (tipoMov.includes("PREST") || tipoMov.includes("ENTREGA") || tipoMov.includes("CARGO") || tipoMov.includes("FACTURA") || tipoMov.includes("SALIDA")) {
+        cant = Math.abs(cant);
+      }
+
+      entry.saldoTotal += cant;
+      if (refFac && String(m.referencia || "").trim() === refFac && cant > 0) {
+        entry.enEstaFactura += cant;
+      }
+    }
+
+    const tieneMovEstaFactura = Object.values(porTipo).some(x => x.enEstaFactura > 0);
+    for (const d of dets) {
+      const cantCas = Number(d.cantidad_casilleros || 0);
+      if (cantCas > 0) {
+        const entry = ensureTipo(d.tipo_casillero_id);
+        entry.enEstaFactura += cantCas;
+        if (!tieneMovEstaFactura) {
+          entry.saldoTotal += cantCas;
+        }
+      }
+    }
+
+    const lista = Object.values(porTipo).filter(x => x.saldoTotal !== 0 || x.enEstaFactura > 0);
+    const totalConDespacho = lista.reduce((acc, x) => acc + x.saldoTotal, 0);
+    const totalDespacho = lista.reduce((acc, x) => acc + x.enEstaFactura, 0);
+    const saldoAnterior = totalConDespacho - totalDespacho;
+
+    return {
+      lista,
+      totalConDespacho,
+      totalDespacho,
+      saldoAnterior
+    };
+  },
+
   async insertarFacturaResiliente(basePayload) {
     const estados = ["PENDIENTE", "EMITIDA"];
     let lastError = null;
@@ -2086,16 +2152,40 @@ const FacturacionModule = {
         return;
       }
 
-      const script = document.createElement("script");
-      script.src = "factura-print.js";
-      script.async = true;
-      script.dataset.modulo = "factura-print";
-      script.onload = () => {
-        if (typeof FacturaPrint !== "undefined") resolve(FacturaPrint);
-        else reject(new Error("factura-print.js cargó pero no definió FacturaPrint"));
+      const candidatos = [
+        "./js/modules/factura-print.js",
+        "js/modules/factura-print.js",
+        "./factura-print.js",
+        "factura-print.js"
+      ];
+
+      const intentarCargar = (idx) => {
+        if (idx >= candidatos.length) {
+          return reject(new Error("No se pudo cargar js/modules/factura-print.js"));
+        }
+
+        const script = document.createElement("script");
+        script.src = candidatos[idx];
+        script.async = true;
+        script.dataset.modulo = "factura-print";
+
+        script.onload = () => {
+          if (typeof FacturaPrint !== "undefined" && typeof FacturaPrint.imprimir === "function") {
+            resolve(FacturaPrint);
+          } else {
+            reject(new Error("factura-print.js cargó pero no definió FacturaPrint"));
+          }
+        };
+
+        script.onerror = () => {
+          script.remove();
+          intentarCargar(idx + 1);
+        };
+
+        document.head.appendChild(script);
       };
-      script.onerror = () => reject(new Error("No se pudo cargar factura-print.js"));
-      document.head.appendChild(script);
+
+      intentarCargar(0);
     });
   },
 
