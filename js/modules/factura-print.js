@@ -187,7 +187,7 @@ const FacturaPrint = {
             ${fac.observaciones ? `<div class="fac-obs-line"><strong>Obs.:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
             <div class="fac-print-firmas">
               <span>Elab.: ${escapeHtml(fac.facturado_por || fac.vendedor_nombre || (AppState.user && AppState.user.nombre) || "-")}</span>
-              <span>Firma / Sello: ___________________</span>
+              <span>Firma / Sello: ___________________________</span>
             </div>
           </div>
 
@@ -207,7 +207,7 @@ const FacturaPrint = {
     }
 
     printArea.innerHTML = `
-      <style id="fac-print-style-op3">
+      <style id="fac-print-style-190">
         #print-area,
         #print-area * {
           box-sizing: border-box;
@@ -215,16 +215,16 @@ const FacturaPrint = {
         #print-area .fac-copia-paginada,
         #print-area .fac-copia-paginada * {
           font-family: Arial, Helvetica, sans-serif;
-          font-size: 7px;
-          line-height: 1.18;
+          font-size: 13px;
+          line-height: 1.32;
           color: #0f172a;
         }
         #print-area .fac-copia-paginada {
           display: flex;
           flex-direction: column;
           justify-content: space-between;
-          min-height: 112mm;
-          padding: 3px 0;
+          min-height: 215mm;
+          padding: 8px 6px;
           height: auto;
           max-height: none;
           overflow: visible;
@@ -236,47 +236,47 @@ const FacturaPrint = {
           display: flex;
           justify-content: space-between;
           align-items: flex-start;
-          gap: 6px;
-          border-bottom: 1.2px solid #0f172a;
-          padding-bottom: 2px;
-          margin-bottom: 3px;
+          gap: 14px;
+          border-bottom: 2px solid #0f172a;
+          padding-bottom: 6px;
+          margin-bottom: 8px;
         }
         #print-area .fac-print-membrete h2 {
-          margin: 0 0 1px 0;
-          font-size: 8.5px;
+          margin: 0 0 3px 0;
+          font-size: 16.5px;
           font-weight: 700;
         }
         #print-area .fac-print-membrete p {
-          margin: 0;
-          font-size: 6.5px;
+          margin: 1px 0;
+          font-size: 11.5px;
           color: #334155;
         }
         #print-area .fac-print-meta {
           text-align: right;
-          font-size: 6.5px;
+          font-size: 11.5px;
         }
         #print-area .fac-copia-tag {
           display: inline-block;
-          font-size: 6.5px;
+          font-size: 11.5px;
           font-weight: 700;
-          border: 1px solid #0f172a;
-          border-radius: 2px;
-          padding: 0.5px 3px;
-          margin-bottom: 1px;
+          border: 1.5px solid #0f172a;
+          border-radius: 3px;
+          padding: 2px 7px;
+          margin-bottom: 4px;
         }
         #print-area .fac-print-cliente {
           background: #f8fafc;
           border: 1px solid #cbd5e1;
-          border-radius: 2px;
-          padding: 2px 5px;
-          margin-bottom: 3px;
-          font-size: 6.8px;
+          border-radius: 4px;
+          padding: 6px 10px;
+          margin-bottom: 8px;
+          font-size: 12.5px;
         }
         #print-area .fac-print-table {
           width: 100%;
           border-collapse: collapse;
-          font-size: 6.8px;
-          margin-bottom: 6px;
+          font-size: 12.5px;
+          margin-bottom: 12px;
         }
         #print-area .fac-print-table thead {
           display: table-header-group;
@@ -288,14 +288,14 @@ const FacturaPrint = {
         #print-area .fac-print-table th,
         #print-area .fac-print-table td {
           border: 1px solid #cbd5e1;
-          padding: 1.5px 3px;
+          padding: 5px 7px;
           vertical-align: middle;
-          font-size: 6.8px;
+          font-size: 12.5px;
         }
         #print-area .fac-print-table th {
           background: #f1f5f9;
           font-weight: 700;
-          font-size: 6.8px;
+          font-size: 12.5px;
           white-space: nowrap;
         }
         #print-area .fac-print-table td.nowrap {
@@ -305,73 +305,73 @@ const FacturaPrint = {
           word-break: break-word;
         }
         #print-area .fac-print-table td.col-cas {
-          font-size: 6.4px;
-          line-height: 1.12;
+          font-size: 11.5px;
+          line-height: 1.25;
         }
         #print-area .fac-print-footer {
           display: flex;
           justify-content: space-between;
           align-items: flex-end;
-          gap: 6px;
+          gap: 14px;
           margin-top: auto;
-          padding-top: 4px;
+          padding-top: 10px;
           break-inside: avoid;
           page-break-inside: avoid;
-          font-size: 6.8px;
+          font-size: 12.5px;
         }
         #print-area .fac-print-notas {
           flex: 1;
         }
         #print-area .fac-casilleros-box {
-          margin-top: 2px;
-          padding: 1.5px 4px;
+          margin-top: 5px;
+          padding: 4px 8px;
           border: 1px dashed #64748b;
-          border-radius: 2px;
-          font-size: 6.5px;
+          border-radius: 3px;
+          font-size: 11.5px;
         }
         #print-area .fac-obs-line {
-          margin-top: 2px;
-          font-size: 6.5px;
+          margin-top: 5px;
+          font-size: 11.5px;
           color: #334155;
         }
         #print-area .fac-print-firmas {
           display: flex;
           justify-content: space-between;
-          gap: 6px;
-          margin-top: 3px;
-          font-size: 6.5px;
+          gap: 12px;
+          margin-top: 8px;
+          font-size: 11.5px;
         }
         #print-area .fac-print-totales {
-          min-width: 108px;
-          border: 1px solid #0f172a;
-          border-radius: 2px;
-          padding: 2px 5px;
+          min-width: 215px;
+          border: 1.5px solid #0f172a;
+          border-radius: 4px;
+          padding: 6px 10px;
           background: #f8fafc;
-          font-size: 6.8px;
+          font-size: 12.5px;
         }
         #print-area .fac-print-totales .tot-row {
           display: flex;
           justify-content: space-between;
-          gap: 5px;
+          gap: 10px;
           white-space: nowrap;
         }
         #print-area .fac-print-totales .tot-final {
           display: flex;
           justify-content: space-between;
-          gap: 5px;
-          margin-top: 1.5px;
-          padding-top: 1.5px;
-          border-top: 1px solid #0f172a;
-          font-size: 7.5px;
+          gap: 10px;
+          margin-top: 4px;
+          padding-top: 4px;
+          border-top: 1.5px solid #0f172a;
+          font-size: 14.5px;
           font-weight: 800;
           white-space: nowrap;
         }
         #print-area .corte-linea-paginada {
           text-align: center;
-          font-size: 6.5px;
+          font-size: 11.5px;
           color: #475569;
-          margin: 4px 0;
-          padding: 1px 0;
+          margin: 10px 0;
+          padding: 3px 0;
           border-top: 1px dashed #94a3b8;
           border-bottom: 1px dashed #94a3b8;
           break-inside: avoid;
@@ -384,15 +384,16 @@ const FacturaPrint = {
             display: none !important;
           }
           #print-area .fac-copia-paginada {
-            min-height: 115mm !important;
+            min-height: 235mm !important;
+            padding: 4px 0 !important;
           }
           #print-area .fac-copia-paginada,
           #print-area .fac-copia-paginada * {
-            font-size: 6.8px !important;
-            line-height: 1.15 !important;
+            font-size: 12.5px !important;
+            line-height: 1.28 !important;
           }
           #print-area .fac-print-membrete h2 {
-            font-size: 8.2px !important;
+            font-size: 16px !important;
           }
           #print-area .fac-print-membrete p,
           #print-area .fac-print-meta,
@@ -401,14 +402,14 @@ const FacturaPrint = {
           #print-area .fac-obs-line,
           #print-area .fac-print-firmas,
           #print-area .fac-print-table td.col-cas {
-            font-size: 6.2px !important;
+            font-size: 11px !important;
           }
           #print-area .fac-print-totales .tot-final {
-            font-size: 7.4px !important;
+            font-size: 14px !important;
           }
           #print-area .fac-print-table th,
           #print-area .fac-print-table td {
-            padding: 1.2px 2.5px !important;
+            padding: 4px 6px !important;
           }
           #print-area .fac-copia-paginada,
           #print-area .print-factura-wrapper {
@@ -423,7 +424,7 @@ const FacturaPrint = {
         }
       </style>
       <div class="no-print print-toolbar">
-        <strong>Factura ${escapeHtml(fac.numero_factura || fac.id)} — Opción 3 (Tablas Paginadas + Letra Compacta)</strong>
+        <strong>Factura ${escapeHtml(fac.numero_factura || fac.id)} — Escala 190% (2 Copias)</strong>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" class="btn btn-success btn-sm" onclick="window.print()">🖨️ Imprimir</button>
           <button type="button" class="btn btn-outline btn-sm" style="color:#fff; border-color:#94a3b8;" onclick="document.getElementById('print-area').remove()">Cerrar</button>
