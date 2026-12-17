@@ -691,9 +691,32 @@ const CobranzaModule = {
     }
   },
 
+  async insertarMovimientoCasilleroResiliente(payloadInicial) {
+    let row = { ...payloadInicial };
+    for (let i = 0; i < 12; i++) {
+      const { data, error } = await supabaseClient
+        .from("movimientos_casilleros")
+        .insert([row])
+        .select();
+
+      if (!error) return { data, error: null };
+
+      const msg = String(error.message || "");
+      const matchCol = msg.match(/Could not find the '([^']+)' column of 'movimientos_casilleros'/i);
+      if (matchCol && matchCol[1] && Object.prototype.hasOwnProperty.call(row, matchCol[1])) {
+        const { [matchCol[1]]: _omit, ...rest } = row;
+        row = rest;
+        continue;
+      }
+
+      return { data: null, error };
+    }
+    return { data: null, error: { message: "No se pudo registrar el movimiento de casilleros" } };
+  },
+
   async actualizarMovimientoResiliente(movId, payloadInicial) {
     let row = { ...payloadInicial };
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 12; i++) {
       const { data, error } = await supabaseClient
         .from("movimientos_casilleros")
         .update(row)
@@ -740,21 +763,20 @@ const CobranzaModule = {
     if (!ok) return;
 
     const usuarioNombre = (AppState.user && AppState.user.nombre) || "Sistema";
+    const cantOriginal = Number(mov.cantidad || 0);
+    const montoOriginal = Number(mov.monto_bs || 0);
+    const notaAnulacion = `ANULADA por ${usuarioNombre} (${new Date().toISOString().slice(0, 10)}) | Cant. orig: ${cantOriginal}, Bs. orig: ${montoOriginal}`;
+
     const { error } = await this.actualizarMovimientoResiliente(mov.id, {
-      estado: "ANULADA",
-      anulado: true,
+      tipo_movimiento: "ANULACION_CANCELACION",
       cantidad: 0,
       monto_bs: 0,
-      cantidad_original: Number(mov.cantidad || 0),
-      monto_bs_original: Number(mov.monto_bs || 0),
-      anulado_por: usuarioNombre,
-      fecha_anulacion: new Date().toISOString()
+      origen_ajuste: mov.origen_ajuste ? `${mov.origen_ajuste} | ${notaAnulacion}` : notaAnulacion
     });
 
     if (error) return showToast(error.message, "error");
 
-    mov.estado = "ANULADA";
-    mov.anulado = true;
+    mov.tipo_movimiento = "ANULACION_CANCELACION";
     mov.cantidad = 0;
     mov.monto_bs = 0;
 
@@ -1122,7 +1144,7 @@ const CobranzaModule = {
       const cliId = entidad === "CLIENTE" ? parseInt(document.getElementById("ccas-cli").value, 10) : null;
       const provId = entidad === "PROVEEDOR" ? parseInt(document.getElementById("ccas-prov").value, 10) : null;
 
-      const { error } = await supabaseClient.from("movimientos_casilleros").insert([{
+      const { error } = await this.insertarMovimientoCasilleroResiliente({
         tipo_casillero_id: tipoId,
         entidad,
         cliente_id: cliId,
@@ -1130,11 +1152,10 @@ const CobranzaModule = {
         tipo_movimiento: modo,
         cantidad: -Math.abs(cant),
         monto_bs: montoBs,
-        estado: "ACTIVA",
         banco: document.getElementById("ccas-banco").value.trim(),
         referencia: document.getElementById("ccas-ref").value.trim(),
         usuario_nombre: AppState.user.nombre
-      }]);
+      });
 
       if (error) return showToast(error.message, "error");
 
@@ -1195,3 +1216,7 @@ const CobranzaModule = {
     });
   }
 };
+```[cite: 11, 13]
+
+### Un detalle adicional para revisar en tu cálculo de saldos de casilleros
+Fíjate que en `cobranza (2).js` la cancelación/devolución se guarda con `cantidad: -Math.abs(cant)`[cite: 13], mientras que en otras partes del sistema (como en `facturacion.js` cuando se presta casillero o anula factura) conviene verificar cómo suman los saldos en tu módulo de casilleros para que un signo negativo no reste cuando debería sumar o viceversa. Si quieres, revisamos enseguida cómo se calcula el saldo de vacíos y casilleros en ese módulo.
