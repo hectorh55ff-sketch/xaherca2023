@@ -1616,8 +1616,3 @@ const CobranzaModule = {
     });
   }
 };
-```[cite: 11, 12, 13]
-
-### Cómo verificar que funciona
-1. Abre **Cobranzas** y haz clic en el campo **Cliente** de *Reportar Cobranza de Cliente*: debe desplegarse la lista filtrable al escribir nombre o RIF, y al hacer clic en una opción o presionar `Enter` (si queda 1 coincidencia) rellena el campo y guarda el ID en `#cob-cli`[cite: 13].
-2. Haz lo mismo en **Cancelar Casilleros** (`#ccas-entidad-input`) tanto con `Entidad = Cliente` como con `Entidad = Proveedor`, y prueba registrar una **Devolución Física** sin que aparezca el error de `estado`[cite: 11, 13].
