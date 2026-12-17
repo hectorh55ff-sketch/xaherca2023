@@ -65,6 +65,50 @@ const FacturaPrint = {
     };
   },
 
+  getTiposRetornoCasilleros() {
+    const catalogo = Array.isArray(AppState.tiposCasillero) ? AppState.tiposCasillero : [];
+    const activos = catalogo.filter(t => t && t.activo !== false && String(t.nombre || "").trim());
+
+    if (activos.length) {
+      return activos.map(t => String(t.nombre).trim());
+    }
+
+    return [
+      "CASILLERO 1,25LX6U (6 und)",
+      "CASILLERO 222MLX36U (36 und)",
+      "CASILLERO 350MLX24U (24 und)"
+    ];
+  },
+
+  renderRetornoCasillerosHtml() {
+    const tipos = this.getTiposRetornoCasilleros();
+    const filas = tipos
+      .map(tipo => `
+        <tr>
+          <td class="col-retorno-tipo">${escapeHtml(tipo)}</td>
+          <td class="col-retorno-cant"></td>
+        </tr>
+      `)
+      .join("");
+
+    return `
+      <div class="fac-retorno-box">
+        <table class="fac-retorno-table">
+          <thead>
+            <tr>
+              <th colspan="2" class="retorno-titulo">Retorno de Casilleros</th>
+            </tr>
+            <tr>
+              <th>Tipo</th>
+              <th class="col-retorno-cant-th">Cantidad</th>
+            </tr>
+          </thead>
+          <tbody>${filas}</tbody>
+        </table>
+      </div>
+    `;
+  },
+
   imprimir(facturaId, autoPrint = true) {
     const fac = (AppState.facturas || []).find(f => Number(f.id) === Number(facturaId));
     if (!fac) {
@@ -141,6 +185,8 @@ const FacturaPrint = {
       redes.instagram ? `IG: ${redes.instagram}` : ""
     ].filter(Boolean);
 
+    const retornoCasillerosHtml = this.renderRetornoCasillerosHtml();
+
     const renderCopia = (etiquetaCopia, extraClass = "") => `
       <section class="fac-copia-paginada ${extraClass}">
         <div class="fac-top-bloque">
@@ -178,22 +224,26 @@ const FacturaPrint = {
           </table>
         </div>
 
-        <div class="fac-print-footer">
-          <div class="fac-print-notas">
-            <div><strong>Tasa:</strong> ${fmtTasa(tasa)} · <strong>Estado:</strong> ${escapeHtml(fac.estado || "PENDIENTE")} · <strong>Saldo:</strong> ${fmtUSD(saldoUsd)}</div>
-            <div class="fac-casilleros-box">
-              <strong>Casilleros (saldo por tipo):</strong> ${detalleTiposTexto}
-            </div>
-            ${fac.observaciones ? `<div class="fac-obs-line"><strong>Obs.:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
-            <div class="fac-print-firmas">
-              <span>Elab.: ${escapeHtml(fac.facturado_por || fac.vendedor_nombre || (AppState.user && AppState.user.nombre) || "-")}</span>
-              <span>Firma / Sello: ___________________________</span>
-            </div>
-          </div>
+        <div class="fac-bottom-bloque">
+          ${retornoCasillerosHtml}
 
-          <div class="fac-print-totales">
-            <div class="tot-row"><span>Total Bs.:</span><strong>${fmtBs(totalBs)}</strong></div>
-            <div class="tot-final"><span>TOTAL USD:</span><span>${fmtUSD(totalUsd)}</span></div>
+          <div class="fac-print-footer">
+            <div class="fac-print-notas">
+              <div><strong>Tasa:</strong> ${fmtTasa(tasa)} · <strong>Estado:</strong> ${escapeHtml(fac.estado || "PENDIENTE")} · <strong>Saldo:</strong> ${fmtUSD(saldoUsd)}</div>
+              <div class="fac-casilleros-box">
+                <strong>Casilleros (saldo por tipo):</strong> ${detalleTiposTexto}
+              </div>
+              ${fac.observaciones ? `<div class="fac-obs-line"><strong>Obs.:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
+              <div class="fac-print-firmas">
+                <span>Elab.: ${escapeHtml(fac.facturado_por || fac.vendedor_nombre || (AppState.user && AppState.user.nombre) || "-")}</span>
+                <span>Firma / Sello: ___________________________</span>
+              </div>
+            </div>
+
+            <div class="fac-print-totales">
+              <div class="tot-row"><span>Total Bs.:</span><strong>${fmtBs(totalBs)}</strong></div>
+              <div class="tot-final"><span>TOTAL USD:</span><span>${fmtUSD(totalUsd)}</span></div>
+            </div>
           </div>
         </div>
       </section>
@@ -229,7 +279,8 @@ const FacturaPrint = {
           max-height: none;
           overflow: visible;
         }
-        #print-area .fac-top-bloque {
+        #print-area .fac-top-bloque,
+        #print-area .fac-bottom-bloque {
           width: 100%;
         }
         #print-area .fac-print-header {
@@ -308,13 +359,50 @@ const FacturaPrint = {
           font-size: 11.5px;
           line-height: 1.25;
         }
+        #print-area .fac-retorno-box {
+          margin-bottom: 8px;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        #print-area .fac-retorno-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 12px;
+        }
+        #print-area .fac-retorno-table th,
+        #print-area .fac-retorno-table td {
+          border: 1.2px solid #0f172a;
+          padding: 4px 8px;
+          font-size: 12px;
+        }
+        #print-area .fac-retorno-table th.retorno-titulo {
+          text-align: center;
+          font-weight: 700;
+          background: #f8fafc;
+        }
+        #print-area .fac-retorno-table th {
+          text-align: center;
+          font-weight: 700;
+          background: #f1f5f9;
+        }
+        #print-area .fac-retorno-table td.col-retorno-tipo {
+          text-align: center;
+          font-weight: 600;
+          width: 72%;
+        }
+        #print-area .fac-retorno-table th.col-retorno-cant-th,
+        #print-area .fac-retorno-table td.col-retorno-cant {
+          width: 28%;
+          min-width: 90px;
+          background: #ffffff;
+        }
         #print-area .fac-print-footer {
           display: flex;
           justify-content: space-between;
           align-items: flex-end;
           gap: 14px;
           margin-top: auto;
-          padding-top: 10px;
+          padding-top: 8px;
           break-inside: avoid;
           page-break-inside: avoid;
           font-size: 12.5px;
@@ -403,6 +491,11 @@ const FacturaPrint = {
           #print-area .fac-print-firmas,
           #print-area .fac-print-table td.col-cas {
             font-size: 11px !important;
+          }
+          #print-area .fac-retorno-table th,
+          #print-area .fac-retorno-table td {
+            padding: 3.5px 6px !important;
+            font-size: 11.5px !important;
           }
           #print-area .fac-print-totales .tot-final {
             font-size: 14px !important;
