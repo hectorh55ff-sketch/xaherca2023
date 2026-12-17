@@ -585,72 +585,6 @@ const FacturacionModule = {
     return { ok: true, limiteUsd, saldoActualUsd, disponibleUsd, nuevoSaldoUsd };
   },
 
-  getResumenCasillerosFactura(fac, dets = []) {
-    const cid = Number(fac.cliente_id);
-    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [Number(t.id), t.nombre]));
-    const movs = (AppState.movimientosCasilleros || []).filter(m => {
-      const esCliente = !m.entidad || String(m.entidad).toUpperCase() === "CLIENTE";
-      return esCliente && Number(m.cliente_id) === cid;
-    });
-
-    const porTipo = {};
-    const ensureTipo = (tipoId) => {
-      const key = tipoId ? Number(tipoId) : 0;
-      if (!porTipo[key]) {
-        porTipo[key] = {
-          tipoId: key,
-          nombre: key ? (casMap[key] || `Casillero #${key}`) : "Casillero",
-          saldoTotal: 0,
-          enEstaFactura: 0
-        };
-      }
-      return porTipo[key];
-    };
-
-    const refFac = String(fac.numero_factura || "").trim();
-
-    for (const m of movs) {
-      const entry = ensureTipo(m.tipo_casillero_id);
-      const tipoMov = String(m.tipo_movimiento || "").trim().toUpperCase();
-      let cant = Number(m.cantidad || 0);
-
-      if (tipoMov.includes("DEVOL") || tipoMov.includes("RETORNO") || tipoMov.includes("ENTRADA") || tipoMov.includes("PAGO")) {
-        cant = -Math.abs(cant);
-      } else if (tipoMov.includes("PREST") || tipoMov.includes("ENTREGA") || tipoMov.includes("CARGO") || tipoMov.includes("FACTURA") || tipoMov.includes("SALIDA")) {
-        cant = Math.abs(cant);
-      }
-
-      entry.saldoTotal += cant;
-      if (refFac && String(m.referencia || "").trim() === refFac && cant > 0) {
-        entry.enEstaFactura += cant;
-      }
-    }
-
-    const tieneMovEstaFactura = Object.values(porTipo).some(x => x.enEstaFactura > 0);
-    for (const d of dets) {
-      const cantCas = Number(d.cantidad_casilleros || 0);
-      if (cantCas > 0) {
-        const entry = ensureTipo(d.tipo_casillero_id);
-        entry.enEstaFactura += cantCas;
-        if (!tieneMovEstaFactura) {
-          entry.saldoTotal += cantCas;
-        }
-      }
-    }
-
-    const lista = Object.values(porTipo).filter(x => x.saldoTotal !== 0 || x.enEstaFactura > 0);
-    const totalConDespacho = lista.reduce((acc, x) => acc + x.saldoTotal, 0);
-    const totalDespacho = lista.reduce((acc, x) => acc + x.enEstaFactura, 0);
-    const saldoAnterior = totalConDespacho - totalDespacho;
-
-    return {
-      lista,
-      totalConDespacho,
-      totalDespacho,
-      saldoAnterior
-    };
-  },
-
   async insertarFacturaResiliente(basePayload) {
     const estados = ["PENDIENTE", "EMITIDA"];
     let lastError = null;
@@ -2132,381 +2066,47 @@ const FacturacionModule = {
         ? `Factura ${numeroFactura} emitida y ${numReemplazada} anulada con devolución de inventario.`
         : `Factura ${numeroFactura} registrada. Preparando impresión...`;
       showToast(msgExito, "success");
-      this.imprimirFactura(facturaId, true);
+      await this.imprimirFactura(facturaId, true);
     });
   },
 
-  imprimirFactura(facturaId, autoPrint = true) {
-    const fac = (AppState.facturas || []).find(f => Number(f.id) === Number(facturaId));
-    if (!fac) {
-      if (typeof showToast === "function") showToast("No se encontró la factura para imprimir", "error");
-      return;
-    }
+  cargarModuloImpresion() {
+    return new Promise((resolve, reject) => {
+      if (typeof FacturaPrint !== "undefined" && typeof FacturaPrint.imprimir === "function") {
+        return resolve(FacturaPrint);
+      }
 
-    const emp = AppState.empresa || {};
-    const redes = emp.redes_sociales || {};
-    const cli = (AppState.clientes || []).find(c => Number(c.id) === Number(fac.cliente_id)) || {};
-    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
-    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [Number(t.id), t.nombre]));
+      const existente = document.querySelector('script[data-modulo="factura-print"]');
+      if (existente) {
+        existente.addEventListener("load", () => {
+          if (typeof FacturaPrint !== "undefined") resolve(FacturaPrint);
+          else reject(new Error("factura-print.js cargó pero no definió FacturaPrint"));
+        }, { once: true });
+        existente.addEventListener("error", () => reject(new Error("No se pudo cargar factura-print.js")), { once: true });
+        return;
+      }
 
-    const rawDets = (AppState.facturasDetalle || []).filter(d => Number(d.factura_id) === Number(fac.id));
-    const vistos = new Set();
-    const dets = rawDets.filter(d => {
-      const key = d.id !== undefined && d.id !== null && !String(d.id).startsWith("tmp-")
-        ? `id-${d.id}`
-        : `row-${d.producto_id}-${d.venta_por_unidad ? 1 : 0}-${d.cantidad}-${d.subtotal_usd}`;
-      if (vistos.has(key)) return false;
-      vistos.add(key);
-      return true;
+      const script = document.createElement("script");
+      script.src = "factura-print.js";
+      script.async = true;
+      script.dataset.modulo = "factura-print";
+      script.onload = () => {
+        if (typeof FacturaPrint !== "undefined") resolve(FacturaPrint);
+        else reject(new Error("factura-print.js cargó pero no definió FacturaPrint"));
+      };
+      script.onerror = () => reject(new Error("No se pudo cargar factura-print.js"));
+      document.head.appendChild(script);
     });
+  },
 
-    const tasa = Number(fac.tasa_cambio || AppState.tasaActual || 1);
-    const totalUsd = Number(fac.total_usd || 0);
-    const totalBs = Number(fac.total_bs || (totalUsd * tasa));
-    const saldoUsd = Number(fac.saldo_pendiente_usd ?? totalUsd);
-    const casRes = this.getResumenCasillerosFactura(fac, dets);
-
-    const detalleTiposTexto = casRes.lista.length
-      ? casRes.lista
-          .map(x => `${escapeHtml(x.nombre)}: <strong>${x.saldoTotal}</strong>`)
-          .join(" • ")
-      : "0";
-
-    const filasHtml = dets.length
-      ? dets.map(d => {
-          const p = prodMap[Number(d.producto_id)] || {};
-          const skuText = String(p.sku || "").trim();
-          const nomText = String(p.nombre || d.nombre || "Producto").trim();
-          const descProducto = skuText && nomText.toLowerCase() !== skuText.toLowerCase()
-            ? `<strong>${escapeHtml(skuText)}</strong> · ${escapeHtml(nomText)}`
-            : `<strong>${escapeHtml(nomText || skuText)}</strong>`;
-
-          const modalidad = d.venta_por_unidad ? "Und" : (p.presentacion || "Emp");
-          const cantCas = Number(d.cantidad_casilleros || 0);
-          const casTexto = cantCas > 0
-            ? `${cantCas} (${escapeHtml(casMap[Number(d.tipo_casillero_id)] || "Cas.")})`
-            : "-";
-
-          return `
-            <tr>
-              <td class="col-prod">${descProducto}</td>
-              <td class="nowrap">${escapeHtml(modalidad)}</td>
-              <td class="text-right nowrap">${Number(d.cantidad || 0)}</td>
-              <td class="text-right nowrap">${Number(d.unidades_totales || d.cantidad || 0)}</td>
-              <td class="text-right nowrap">${fmtUSD(d.precio_unitario_usd || 0)}</td>
-              <td class="text-right nowrap"><strong>${fmtUSD(d.subtotal_usd || 0)}</strong></td>
-              <td class="col-cas">${casTexto}</td>
-            </tr>
-          `;
-        }).join("")
-      : `<tr><td colspan="7" class="text-center">Sin detalles registrados</td></tr>`;
-
-    const contactoPartes = [
-      emp.telefonos ? `Tel: ${emp.telefonos}` : "",
-      emp.correo ? `Email: ${emp.correo}` : "",
-      redes.whatsapp ? `WA: ${redes.whatsapp}` : "",
-      redes.instagram ? `IG: ${redes.instagram}` : ""
-    ].filter(Boolean);
-
-    const renderCopia = (etiquetaCopia, extraClass = "") => `
-      <section class="fac-copia-paginada ${extraClass}">
-        <div class="fac-top-bloque">
-          <div class="fac-print-header">
-            <div class="fac-print-membrete">
-              <h2>${escapeHtml(emp.nombre || "EMPRESA")}</h2>
-              <p><strong>RIF:</strong> ${escapeHtml(emp.rif || "-")}${emp.direccion ? ` · ${escapeHtml(emp.direccion)}` : ""}</p>
-              ${contactoPartes.length ? `<p>${escapeHtml(contactoPartes.join(" · "))}</p>` : ""}
-            </div>
-            <div class="fac-print-meta">
-              <div class="fac-copia-tag">${escapeHtml(etiquetaCopia)}</div>
-              <div><strong>FACT:</strong> ${escapeHtml(fac.numero_factura || fac.id)} · <strong>COND:</strong> ${escapeHtml(fac.condicion_pago || "-")}</div>
-              <div><strong>EMISIÓN:</strong> ${fmtFecha(fac.fecha_emision)} · <strong>VENCE:</strong> ${escapeHtml(this.getVencimientoDisplay(fac, cli))}</div>
-            </div>
-          </div>
-
-          <div class="fac-print-cliente">
-            <div><strong>Cliente:</strong> ${escapeHtml(cli.razon_social || "-")} <strong>(RIF/CI:</strong> ${escapeHtml(cli.rif_cedula || "-")}<strong>)</strong></div>
-            <div><strong>Dir.:</strong> ${escapeHtml(cli.direccion || "-")} · <strong>Ruta:</strong> ${escapeHtml(cli.zona_ruta || "-")} · <strong>Tel:</strong> ${escapeHtml(cli.telefonos || "-")}</div>
-          </div>
-
-          <table class="fac-print-table">
-            <thead>
-              <tr>
-                <th>Producto / SKU</th>
-                <th>Mod.</th>
-                <th class="text-right">Cant.</th>
-                <th class="text-right">Und.</th>
-                <th class="text-right">P. Unit $</th>
-                <th class="text-right">Subtotal $</th>
-                <th>Casill.</th>
-              </tr>
-            </thead>
-            <tbody>${filasHtml}</tbody>
-          </table>
-        </div>
-
-        <div class="fac-print-footer">
-          <div class="fac-print-notas">
-            <div><strong>Tasa:</strong> ${fmtTasa(tasa)} · <strong>Estado:</strong> ${escapeHtml(fac.estado || "PENDIENTE")} · <strong>Saldo:</strong> ${fmtUSD(saldoUsd)}</div>
-            <div class="fac-casilleros-box">
-              <strong>Casilleros (saldo por tipo):</strong> ${detalleTiposTexto}
-            </div>
-            ${fac.observaciones ? `<div class="fac-obs-line"><strong>Obs.:</strong> ${escapeHtml(fac.observaciones)}</div>` : ""}
-            <div class="fac-print-firmas">
-              <span>Elab.: ${escapeHtml(fac.facturado_por || fac.vendedor_nombre || (AppState.user && AppState.user.nombre) || "-")}</span>
-              <span>Firma / Sello: ___________________</span>
-            </div>
-          </div>
-
-          <div class="fac-print-totales">
-            <div class="tot-row"><span>Total Bs.:</span><strong>${fmtBs(totalBs)}</strong></div>
-            <div class="tot-final"><span>TOTAL USD:</span><span>${fmtUSD(totalUsd)}</span></div>
-          </div>
-        </div>
-      </section>
-    `;
-
-    let printArea = document.getElementById("print-area");
-    if (!printArea) {
-      printArea = document.createElement("div");
-      printArea.id = "print-area";
-      document.body.appendChild(printArea);
-    }
-
-    printArea.innerHTML = `
-      <style id="fac-print-style-op3">
-        #print-area,
-        #print-area * {
-          box-sizing: border-box;
-        }
-        #print-area .fac-copia-paginada,
-        #print-area .fac-copia-paginada * {
-          font-family: Arial, Helvetica, sans-serif;
-          font-size: 7px;
-          line-height: 1.18;
-          color: #0f172a;
-        }
-        #print-area .fac-copia-paginada {
-          display: flex;
-          flex-direction: column;
-          justify-content: space-between;
-          min-height: 112mm;
-          padding: 3px 0;
-          height: auto;
-          max-height: none;
-          overflow: visible;
-        }
-        #print-area .fac-top-bloque {
-          width: 100%;
-        }
-        #print-area .fac-print-header {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-start;
-          gap: 6px;
-          border-bottom: 1.2px solid #0f172a;
-          padding-bottom: 2px;
-          margin-bottom: 3px;
-        }
-        #print-area .fac-print-membrete h2 {
-          margin: 0 0 1px 0;
-          font-size: 8.5px;
-          font-weight: 700;
-        }
-        #print-area .fac-print-membrete p {
-          margin: 0;
-          font-size: 6.5px;
-          color: #334155;
-        }
-        #print-area .fac-print-meta {
-          text-align: right;
-          font-size: 6.5px;
-        }
-        #print-area .fac-copia-tag {
-          display: inline-block;
-          font-size: 6.5px;
-          font-weight: 700;
-          border: 1px solid #0f172a;
-          border-radius: 2px;
-          padding: 0.5px 3px;
-          margin-bottom: 1px;
-        }
-        #print-area .fac-print-cliente {
-          background: #f8fafc;
-          border: 1px solid #cbd5e1;
-          border-radius: 2px;
-          padding: 2px 5px;
-          margin-bottom: 3px;
-          font-size: 6.8px;
-        }
-        #print-area .fac-print-table {
-          width: 100%;
-          border-collapse: collapse;
-          font-size: 6.8px;
-          margin-bottom: 6px;
-        }
-        #print-area .fac-print-table thead {
-          display: table-header-group;
-        }
-        #print-area .fac-print-table tr {
-          break-inside: avoid;
-          page-break-inside: avoid;
-        }
-        #print-area .fac-print-table th,
-        #print-area .fac-print-table td {
-          border: 1px solid #cbd5e1;
-          padding: 1.5px 3px;
-          vertical-align: middle;
-          font-size: 6.8px;
-        }
-        #print-area .fac-print-table th {
-          background: #f1f5f9;
-          font-weight: 700;
-          font-size: 6.8px;
-          white-space: nowrap;
-        }
-        #print-area .fac-print-table td.nowrap {
-          white-space: nowrap;
-        }
-        #print-area .fac-print-table td.col-prod {
-          word-break: break-word;
-        }
-        #print-area .fac-print-table td.col-cas {
-          font-size: 6.4px;
-          line-height: 1.12;
-        }
-        #print-area .fac-print-footer {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-end;
-          gap: 6px;
-          margin-top: auto;
-          padding-top: 4px;
-          break-inside: avoid;
-          page-break-inside: avoid;
-          font-size: 6.8px;
-        }
-        #print-area .fac-print-notas {
-          flex: 1;
-        }
-        #print-area .fac-casilleros-box {
-          margin-top: 2px;
-          padding: 1.5px 4px;
-          border: 1px dashed #64748b;
-          border-radius: 2px;
-          font-size: 6.5px;
-        }
-        #print-area .fac-obs-line {
-          margin-top: 2px;
-          font-size: 6.5px;
-          color: #334155;
-        }
-        #print-area .fac-print-firmas {
-          display: flex;
-          justify-content: space-between;
-          gap: 6px;
-          margin-top: 3px;
-          font-size: 6.5px;
-        }
-        #print-area .fac-print-totales {
-          min-width: 108px;
-          border: 1px solid #0f172a;
-          border-radius: 2px;
-          padding: 2px 5px;
-          background: #f8fafc;
-          font-size: 6.8px;
-        }
-        #print-area .fac-print-totales .tot-row {
-          display: flex;
-          justify-content: space-between;
-          gap: 5px;
-          white-space: nowrap;
-        }
-        #print-area .fac-print-totales .tot-final {
-          display: flex;
-          justify-content: space-between;
-          gap: 5px;
-          margin-top: 1.5px;
-          padding-top: 1.5px;
-          border-top: 1px solid #0f172a;
-          font-size: 7.5px;
-          font-weight: 800;
-          white-space: nowrap;
-        }
-        #print-area .corte-linea-paginada {
-          text-align: center;
-          font-size: 6.5px;
-          color: #475569;
-          margin: 4px 0;
-          padding: 1px 0;
-          border-top: 1px dashed #94a3b8;
-          border-bottom: 1px dashed #94a3b8;
-          break-inside: avoid;
-          page-break-inside: avoid;
-          white-space: nowrap;
-          overflow: hidden;
-        }
-        @media print {
-          #print-area .no-print {
-            display: none !important;
-          }
-          #print-area .fac-copia-paginada {
-            min-height: 115mm !important;
-          }
-          #print-area .fac-copia-paginada,
-          #print-area .fac-copia-paginada * {
-            font-size: 6.8px !important;
-            line-height: 1.15 !important;
-          }
-          #print-area .fac-print-membrete h2 {
-            font-size: 8.2px !important;
-          }
-          #print-area .fac-print-membrete p,
-          #print-area .fac-print-meta,
-          #print-area .fac-copia-tag,
-          #print-area .fac-casilleros-box,
-          #print-area .fac-obs-line,
-          #print-area .fac-print-firmas,
-          #print-area .fac-print-table td.col-cas {
-            font-size: 6.2px !important;
-          }
-          #print-area .fac-print-totales .tot-final {
-            font-size: 7.4px !important;
-          }
-          #print-area .fac-print-table th,
-          #print-area .fac-print-table td {
-            padding: 1.2px 2.5px !important;
-          }
-          #print-area .fac-copia-paginada,
-          #print-area .print-factura-wrapper {
-            height: auto !important;
-            max-height: none !important;
-            overflow: visible !important;
-          }
-          #print-area .copia-segunda-pagina {
-            break-before: page !important;
-            page-break-before: always !important;
-          }
-        }
-      </style>
-      <div class="no-print print-toolbar">
-        <strong>Factura ${escapeHtml(fac.numero_factura || fac.id)} — Opción 3 (Tablas Paginadas + Letra Compacta)</strong>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" class="btn btn-success btn-sm" onclick="window.print()">🖨️ Imprimir</button>
-          <button type="button" class="btn btn-outline btn-sm" style="color:#fff; border-color:#94a3b8;" onclick="document.getElementById('print-area').remove()">Cerrar</button>
-        </div>
-      </div>
-      <div class="print-factura-wrapper">
-        ${renderCopia("COPIA 1 DE 2 • ORIGINAL CLIENTE", "copia-primera")}
-        <div class="corte-linea-paginada no-print">✂ - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - ✂</div>
-        ${renderCopia("COPIA 2 DE 2 • ARCHIVO / CONTROL", "copia-segunda-pagina")}
-      </div>
-    `;
-
-    if (autoPrint) {
-      setTimeout(() => {
-        window.print();
-      }, 150);
+  async imprimirFactura(facturaId, autoPrint = true) {
+    try {
+      const printMod = await this.cargarModuloImpresion();
+      return printMod.imprimir(facturaId, autoPrint);
+    } catch (err) {
+      if (typeof showToast === "function") {
+        showToast(err.message || "Error al cargar el diseño de impresión", "error");
+      }
     }
   }
 };
