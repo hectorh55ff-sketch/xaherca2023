@@ -110,20 +110,20 @@ const CobranzaModule = {
     }).join("");
   },
 
-  toggleCobCliDropdown(forceOpen = null) {
+  toggleCobCliDropdown(forceOpen = null, clearOnOpen = false) {
     const listEl = document.getElementById("cob-cli-dropdown");
     const inpEl = document.getElementById("cob-cli-input");
     const selEl = document.getElementById("cob-cli");
     if (!listEl) return;
 
-    this.cobCliDropdownOpen = forceOpen !== null ? Boolean(forceOpen) : !this.cobCliDropdownOpen;
+    const nextOpen = forceOpen !== null ? Boolean(forceOpen) : !this.cobCliDropdownOpen;
+    this.cobCliDropdownOpen = nextOpen;
+
     if (this.cobCliDropdownOpen) {
-      const actual = selEl && selEl.value
-        ? this.getOpcionesEntidadCombo("CLIENTE").find(x => Number(x.id) === Number(selEl.value))
-        : null;
-      const queryToUse = actual && inpEl && inpEl.value === this.formatOpcionLabel(actual)
-        ? ""
-        : (inpEl ? inpEl.value : "");
+      if (clearOnOpen && inpEl) {
+        inpEl.value = "";
+      }
+      const queryToUse = clearOnOpen ? "" : (inpEl ? inpEl.value : "");
       listEl.innerHTML = this.renderComboListaHtml(
         "CLIENTE",
         queryToUse,
@@ -133,6 +133,10 @@ const CobranzaModule = {
       listEl.style.display = "block";
     } else {
       listEl.style.display = "none";
+      if (inpEl && !inpEl.value.trim() && selEl && selEl.value) {
+        const actual = this.getOpcionesEntidadCombo("CLIENTE").find(x => Number(x.id) === Number(selEl.value));
+        if (actual) inpEl.value = this.formatOpcionLabel(actual);
+      }
     }
   },
 
@@ -184,21 +188,21 @@ const CobranzaModule = {
     return document.getElementById(esProv ? "ccas-prov" : "ccas-cli");
   },
 
-  toggleCcasEntDropdown(forceOpen = null) {
+  toggleCcasEntDropdown(forceOpen = null, clearOnOpen = false) {
     const listEl = document.getElementById("ccas-entidad-dropdown");
     const inpEl = document.getElementById("ccas-entidad-input");
     const selEl = this.getCcasHiddenInput();
     const entidad = this.getCcasEntidadActual();
     if (!listEl) return;
 
-    this.ccasEntDropdownOpen = forceOpen !== null ? Boolean(forceOpen) : !this.ccasEntDropdownOpen;
+    const nextOpen = forceOpen !== null ? Boolean(forceOpen) : !this.ccasEntDropdownOpen;
+    this.ccasEntDropdownOpen = nextOpen;
+
     if (this.ccasEntDropdownOpen) {
-      const actual = selEl && selEl.value
-        ? this.getOpcionesEntidadCombo(entidad).find(x => Number(x.id) === Number(selEl.value))
-        : null;
-      const queryToUse = actual && inpEl && inpEl.value === this.formatOpcionLabel(actual)
-        ? ""
-        : (inpEl ? inpEl.value : "");
+      if (clearOnOpen && inpEl) {
+        inpEl.value = "";
+      }
+      const queryToUse = clearOnOpen ? "" : (inpEl ? inpEl.value : "");
       listEl.innerHTML = this.renderComboListaHtml(
         entidad,
         queryToUse,
@@ -208,6 +212,10 @@ const CobranzaModule = {
       listEl.style.display = "block";
     } else {
       listEl.style.display = "none";
+      if (inpEl && !inpEl.value.trim() && selEl && selEl.value) {
+        const actual = this.getOpcionesEntidadCombo(entidad).find(x => Number(x.id) === Number(selEl.value));
+        if (actual) inpEl.value = this.formatOpcionLabel(actual);
+      }
     }
   },
 
@@ -317,7 +325,8 @@ const CobranzaModule = {
     });
 
     btnEl?.addEventListener("click", () => {
-      this.toggleCcasEntDropdown();
+      const abrir = !this.ccasEntDropdownOpen;
+      this.toggleCcasEntDropdown(abrir, abrir);
       if (this.ccasEntDropdownOpen) inpEl?.focus();
     });
 
@@ -1396,7 +1405,8 @@ const CobranzaModule = {
       }
     });
     cobCliToggle?.addEventListener("click", () => {
-      this.toggleCobCliDropdown();
+      const abrir = !this.cobCliDropdownOpen;
+      this.toggleCobCliDropdown(abrir, abrir);
       if (this.cobCliDropdownOpen) cobCliInp?.focus();
     });
 
@@ -1616,3 +1626,4 @@ const CobranzaModule = {
     });
   }
 };
+```[cite: 9, 11]
