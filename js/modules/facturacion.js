@@ -1065,7 +1065,7 @@ const FacturacionModule = {
             cliente_id: Number(fac.cliente_id),
             factura_id: fid,
             tipo_movimiento: "DEVOLUCION_ANULACION_FACTURA",
-            cantidad: cantCas,
+            cantidad: -Math.abs(cantCas),
             monto_bs: 0,
             referencia: numFac,
             usuario_nombre: usuarioNombre,
