@@ -526,7 +526,19 @@ const ReportesModule = {
         r.cliente_nombre, r.rif_cedula, r.zona_ruta, r.tipo_nombre,
         r.prestados, r.devueltos, r.saldo_pendiente, Number(r.monto_bs || 0).toFixed(2), r.ultima_referencia
       ]);
-    } else if (this.activeTab === "cxp") {
+    } else if (this.activeTab === "ganancia_perdida") {
+      filename = "reporte_ganancia_perdida.csv";
+      headers = ["Ranking", "SKU", "Producto", "Unidades Vendidas", "Facturacion USD", "Costo Estimado USD", "Ganancia o Perdida USD", "Margen %", "% Aporte Ganancia", "Ganancia por Empaque USD", "Ganancia por Unidad USD", "Stock Actual Und", "Cobertura Ratio", "Top Ruta", "Top Cliente", "Sin Costo Ref", "Resultado Bs."];
+      rows = this.getFilteredGananciaPerdida().map((r, idx) => [
+        idx + 1, r.sku, r.nombre, r.unidades_vendidas,
+        r.venta_usd.toFixed(2), r.costo_usd.toFixed(2), r.ganancia_usd.toFixed(2),
+        r.margen_pct.toFixed(1), r.participacion_ganancia_pct.toFixed(1),
+        r.ganancia_por_emp_usd.toFixed(2), r.ganancia_por_und_usd.toFixed(4),
+        r.stock_actual_und, r.cobertura_ratio.toFixed(2),
+        r.top_ruta, r.top_cliente, r.costo_faltante ? "SI" : "NO",
+        r.ganancia_bs.toFixed(2)
+      ]);
+        } else if (this.activeTab === "cxp") {
       filename = "reporte_cxp.csv";
       headers = ["Documento", "Proveedor", "RIF", "Emision", "Vencimiento", "Total USD", "Pagado USD", "Saldo USD", "Dias Vencidos", "Estado"];
       rows = this.getFilteredCxP().map(r => [
@@ -691,6 +703,66 @@ const ReportesModule = {
             </tr>
           `).join("")
         : `<tr><td colspan="7" class="empty">No hay cuentas por pagar para exportar.</td></tr>`;
+    } else if (this.activeTab === "ganancia_perdida") {
+      const gpRows = this.getFilteredGananciaPerdida();
+      const totalUnd = gpRows.reduce((s, r) => s + r.unidades_vendidas, 0);
+      const totalVenta = gpRows.reduce((s, r) => s + r.venta_usd, 0);
+      const totalCosto = gpRows.reduce((s, r) => s + r.costo_usd, 0);
+      const totalGan = gpRows.reduce((s, r) => s + r.ganancia_usd, 0);
+      const margenGlobal = totalVenta > 0 ? (totalGan / totalVenta) * 100 : 0;
+
+      tituloReporte = "Reporte de Ganancia o Pérdida por Producto (Más Vendidos y Rentabilidad)";
+      resumenHtml = `
+        <div class="kpi-box"><div class="lbl">Productos</div><div class="val">${gpRows.length}</div></div>
+        <div class="kpi-box"><div class="lbl">Facturación ($)</div><div class="val">${escapeHtml(fmtUSD(totalVenta))}</div></div>
+        <div class="kpi-box"><div class="lbl">Costo Est. ($)</div><div class="val">${escapeHtml(fmtUSD(totalCosto))}</div></div>
+        <div class="kpi-box"><div class="lbl">Ganancia / Pérdida ($)</div><div class="val">${escapeHtml(fmtUSD(totalGan))} (${margenGlobal.toFixed(1)}%)</div></div>
+      `;
+      theadHtml = `
+        <tr>
+          <th>#</th>
+          <th>SKU</th>
+          <th>Producto</th>
+          <th class="num">Und. Vendidas</th>
+          <th class="num">Facturación ($)</th>
+          <th class="num">Costo Est. ($)</th>
+          <th class="num">Ganancia / Pérdida ($)</th>
+          <th class="num">Margen %</th>
+          <th class="num">% Aporte</th>
+          <th class="num">Gan. / Emp.</th>
+          <th>Top Ruta</th>
+        </tr>
+      `;
+      tbodyHtml = gpRows.length
+        ? gpRows.map((r, idx) => `
+            <tr>
+              <td><strong>${idx + 1}</strong></td>
+              <td><strong>${escapeHtml(String(r.sku))}</strong></td>
+              <td>${escapeHtml(r.nombre)}${r.costo_faltante ? " (Sin costo ref.)" : ""}</td>
+              <td class="num">${r.unidades_vendidas}</td>
+              <td class="num">${escapeHtml(fmtUSD(r.venta_usd))}</td>
+              <td class="num">${escapeHtml(fmtUSD(r.costo_usd))}</td>
+              <td class="num"><strong>${escapeHtml(fmtUSD(r.ganancia_usd))}</strong></td>
+              <td class="num">${r.margen_pct.toFixed(1)}%</td>
+              <td class="num">${r.participacion_ganancia_pct.toFixed(1)}%</td>
+              <td class="num">${escapeHtml(fmtUSD(r.ganancia_por_emp_usd))}</td>
+              <td>${escapeHtml(r.top_ruta)}</td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="11" class="empty">No hay ventas en el rango o filtros seleccionados.</td></tr>`;
+      tfootHtml = `
+        <tr>
+          <td colspan="3"><strong>TOTAL GENERAL</strong></td>
+          <td class="num"><strong>${totalUnd}</strong></td>
+          <td class="num"><strong>${escapeHtml(fmtUSD(totalVenta))}</strong></td>
+          <td class="num"><strong>${escapeHtml(fmtUSD(totalCosto))}</strong></td>
+          <td class="num"><strong>${escapeHtml(fmtUSD(totalGan))}</strong></td>
+          <td class="num"><strong>${margenGlobal.toFixed(1)}%</strong></td>
+          <td class="num"><strong>100.0%</strong></td>
+          <td class="num">—</td>
+          <td>—</td>
+        </tr>
+      `;
     } else {
       const cxcRows = this.getFilteredCxC();
       const totalSaldo = cxcRows.reduce((s, r) => s + r.saldo_usd_num, 0);
@@ -846,6 +918,7 @@ const ReportesModule = {
         <button type="button" class="subtab-btn ${this.activeTab === "cxc_individual" ? "active" : ""}" data-rep-tab="cxc_individual">👤 CxC Individual</button>
         <button type="button" class="subtab-btn ${this.activeTab === "cxc_casilleros" ? "active" : ""}" data-rep-tab="cxc_casilleros">📦 CxC Casilleros</button>
         <button type="button" class="subtab-btn ${this.activeTab === "cxp" ? "active" : ""}" data-rep-tab="cxp">🏭 CxP Proveedores</button>
+        <button type="button" class="subtab-btn ${this.activeTab === "ganancia_perdida" ? "active" : ""}" data-rep-tab="ganancia_perdida">💹 Ganancia o Pérdida</button>
       </div>
 
       <div class="card">
@@ -963,6 +1036,9 @@ const ReportesModule = {
     }
     if (this.activeTab === "cxp") {
       return this.renderCxP(cxpRows, tasa);
+    }
+    if (this.activeTab === "ganancia_perdida") {
+      return this.renderGananciaPerdida(this.getFilteredGananciaPerdida(), tasa);
     }
     return this.renderAnalisisCxC(cxcRows, tasa);
   },
@@ -1578,4 +1654,360 @@ const ReportesModule = {
       this.render(container);
     });
   }
+,
+getFilteredGananciaPerdida() {
+    const f = this.filters;
+    const search = (f.search || "").trim().toLowerCase();
+    const desde = this.parseDate(f.fechaDesde);
+    const hasta = this.parseDate(f.fechaHasta);
+    const tasa = this.getTasaRef();
+    const saldoMin = f.saldoMinUsd !== "" ? Number(f.saldoMinUsd) : null;
+
+    const facturas = (AppState.facturas || []).filter(fac => String(fac.estado || "").toUpperCase() !== "ANULADA");
+    const detalles = AppState.facturasDetalle || [];
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
+    const catMap = Object.fromEntries((AppState.categorias || []).map(c => [Number(c.id), c.nombre || c.descripcion || ""]));
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [Number(c.id), c]));
+
+    const facFiltradas = new Map();
+    for (const fac of facturas) {
+      const fEmision = this.parseDate(fac.fecha_emision);
+      if (desde && (!fEmision || fEmision < desde)) continue;
+      if (hasta && (!fEmision || fEmision > hasta)) continue;
+      if (f.clienteId && Number(fac.cliente_id) !== Number(f.clienteId)) continue;
+      if (f.condicion !== "TODOS" && String(fac.condicion_pago || "").toUpperCase() !== f.condicion) continue;
+      const cli = cliMap[Number(fac.cliente_id)] || {};
+      if (f.ruta && String(cli.zona_ruta || "").toLowerCase() !== String(f.ruta).toLowerCase()) continue;
+      facFiltradas.set(Number(fac.id), { fac, cli });
+    }
+
+    const porProducto = new Map();
+    for (const d of detalles) {
+      const facEntry = facFiltradas.get(Number(d.factura_id));
+      if (!facEntry) continue;
+
+      const pid = Number(d.producto_id || 0);
+      const prod = prodMap[pid] || {};
+      const upe = Math.max(1, Number(prod.unidades_por_empaque || d.unidades_por_empaque || 1));
+      const presentacion = prod.presentacion || d.presentacion || "caja";
+      const stockActualUnd = Number(prod.stock_unidades ?? prod.stock ?? 0);
+
+      const undVendidas = Number(
+        d.unidades_totales ??
+        d.cantidad_unidades ??
+        (Number(d.cantidad || 0) * (d.venta_por_unidad ? 1 : upe)) ??
+        0
+      );
+
+      const ventaUsd = Number(
+        d.subtotal_usd ??
+        d.total_usd ??
+        (Number(d.precio_unitario_usd || 0) * Number(d.cantidad || 0)) ??
+        0
+      );
+
+      const costoDet = Number(d.costo_unitario_usd ?? 0);
+      const costoUnitUsd = costoDet > 0 ? costoDet : this.getCostoUnitarioUsd(prod);
+      const costoFaltante = costoUnitUsd <= 0 && ventaUsd > 0;
+      const costoUsd = undVendidas > 0 ? (costoUnitUsd * undVendidas) : 0;
+      const gananciaUsd = ventaUsd - costoUsd;
+      const margenPct = ventaUsd > 0 ? (gananciaUsd / ventaUsd) * 100 : 0;
+
+      const sku = prod.sku || prod.codigo || pid || "-";
+      const nombre = prod.nombre || prod.descripcion || d.producto_nombre || `Producto #${pid}`;
+      const categoria = prod.categoria_nombre || catMap[Number(prod.categoria_id)] || prod.categoria || "-";
+      const condicion = String(facEntry.fac.condicion_pago || "OTRA").toUpperCase();
+      const ruta = String(facEntry.cli.zona_ruta || "Sin ruta").trim() || "Sin ruta";
+      const clienteNombre = String(facEntry.cli.razon_social || "Cliente").trim() || "Cliente";
+
+      if (!porProducto.has(pid)) {
+        porProducto.set(pid, {
+          producto_id: pid,
+          sku,
+          nombre,
+          categoria,
+          upe,
+          presentacion,
+          stock_actual_und: stockActualUnd,
+          costo_faltante: costoFaltante,
+          facturas_set: new Set(),
+          unidades_vendidas: 0,
+          venta_usd: 0,
+          costo_usd: 0,
+          ganancia_usd: 0,
+          margen_pct: 0,
+          ganancia_bs: 0,
+          venta_contado_usd: 0,
+          venta_credito_usd: 0,
+          ganancia_contado_usd: 0,
+          ganancia_credito_usd: 0,
+          rutas_map: new Map(),
+          clientes_map: new Map()
+        });
+      }
+
+      const acc = porProducto.get(pid);
+      acc.costo_faltante = acc.costo_faltante || costoFaltante;
+      acc.facturas_set.add(Number(d.factura_id));
+      acc.unidades_vendidas += undVendidas;
+      acc.venta_usd += ventaUsd;
+      acc.costo_usd += costoUsd;
+      acc.ganancia_usd += gananciaUsd;
+      acc.ganancia_bs = acc.ganancia_usd * tasa;
+      acc.margen_pct = acc.venta_usd > 0 ? (acc.ganancia_usd / acc.venta_usd) * 100 : 0;
+
+      if (condicion === "CONTADO") {
+        acc.venta_contado_usd += ventaUsd;
+        acc.ganancia_contado_usd += gananciaUsd;
+      } else if (condicion === "CREDITO") {
+        acc.venta_credito_usd += ventaUsd;
+        acc.ganancia_credito_usd += gananciaUsd;
+      }
+
+      const rAcc = acc.rutas_map.get(ruta) || { ruta, venta_usd: 0, ganancia_usd: 0, und: 0 };
+      rAcc.venta_usd += ventaUsd;
+      rAcc.ganancia_usd += gananciaUsd;
+      rAcc.und += undVendidas;
+      acc.rutas_map.set(ruta, rAcc);
+
+      const cKey = Number(facEntry.fac.cliente_id || 0);
+      const cAcc = acc.clientes_map.get(cKey) || { cliente: clienteNombre, venta_usd: 0, ganancia_usd: 0, und: 0 };
+      cAcc.venta_usd += ventaUsd;
+      cAcc.ganancia_usd += gananciaUsd;
+      cAcc.und += undVendidas;
+      acc.clientes_map.set(cKey, cAcc);
+    }
+
+    const totalGananciaGlobal = Array.from(porProducto.values()).reduce((s, x) => s + x.ganancia_usd, 0);
+
+    return Array.from(porProducto.values())
+      .map(r => {
+        const gananciaPorUnd = r.unidades_vendidas > 0 ? (r.ganancia_usd / r.unidades_vendidas) : 0;
+        const gananciaPorEmp = r.upe > 1 ? (gananciaPorUnd * r.upe) : gananciaPorUnd;
+        const coberturaDias = r.unidades_vendidas > 0 ? (r.stock_actual_und / r.unidades_vendidas) : 0;
+        const topRuta = Array.from(r.rutas_map.values()).sort((a, b) => b.venta_usd - a.venta_usd)[0] || null;
+        const topCliente = Array.from(r.clientes_map.values()).sort((a, b) => b.venta_usd - a.venta_usd)[0] || null;
+
+        return {
+          ...r,
+          facturas_count: r.facturas_set.size,
+          desglose_vendido: this.formatDesgloseStock(r.unidades_vendidas, r.upe, r.presentacion),
+          participacion_ganancia_pct: totalGananciaGlobal !== 0 ? (r.ganancia_usd / totalGananciaGlobal) * 100 : 0,
+          ganancia_por_und_usd: gananciaPorUnd,
+          ganancia_por_emp_usd: gananciaPorEmp,
+          cobertura_ratio: coberturaDias,
+          top_ruta: topRuta ? topRuta.ruta : "-",
+          top_cliente: topCliente ? topCliente.cliente : "-"
+        };
+      })
+      .filter(row => {
+        if (saldoMin !== null && !Number.isNaN(saldoMin) && row.venta_usd < saldoMin) return false;
+        if (search) {
+          const hay = [row.sku, row.nombre, row.categoria, row.top_ruta, row.top_cliente].filter(Boolean).join(" ").toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        switch (f.ordenarPor) {
+          case "monto_asc":
+            return a.ganancia_usd - b.ganancia_usd;
+          case "nombre_asc":
+            return String(a.nombre).localeCompare(String(b.nombre), "es", { sensitivity: "base" });
+          case "nombre_desc":
+            return String(b.nombre).localeCompare(String(a.nombre), "es", { sensitivity: "base" });
+          case "stock_desc":
+            return b.unidades_vendidas - a.unidades_vendidas;
+          case "monto_desc":
+          default:
+            if (b.unidades_vendidas !== a.unidades_vendidas) {
+              return b.unidades_vendidas - a.unidades_vendidas;
+            }
+            return b.ganancia_usd - a.ganancia_usd;
+        }
+      });
+  },
+
+  renderGananciaPerdida(rows, tasa) {
+    const f = this.filters;
+    const totalUnd = rows.reduce((s, r) => s + r.unidades_vendidas, 0);
+    const totalVenta = rows.reduce((s, r) => s + r.venta_usd, 0);
+    const totalCosto = rows.reduce((s, r) => s + r.costo_usd, 0);
+    const totalGanancia = rows.reduce((s, r) => s + r.ganancia_usd, 0);
+    const margenGlobal = totalVenta > 0 ? (totalGanancia / totalVenta) * 100 : 0;
+
+    const totalContadoVenta = rows.reduce((s, r) => s + r.venta_contado_usd, 0);
+    const totalCreditoVenta = rows.reduce((s, r) => s + r.venta_credito_usd, 0);
+    const totalContadoGan = rows.reduce((s, r) => s + r.ganancia_contado_usd, 0);
+    const totalCreditoGan = rows.reduce((s, r) => s + r.ganancia_credito_usd, 0);
+
+    const topMasVendido = rows.length ? [...rows].sort((a, b) => b.unidades_vendidas - a.unidades_vendidas)[0] : null;
+    const topMasRentable = rows.length ? [...rows].sort((a, b) => b.ganancia_usd - a.ganancia_usd)[0] : null;
+    const conPerdida = rows.filter(r => r.ganancia_usd < -0.009);
+    const sinCosto = rows.filter(r => r.costo_faltante);
+
+    // Ranking por ruta y condicion
+    const rutaAgg = new Map();
+    for (const r of rows) {
+      for (const [k, v] of r.rutas_map.entries()) {
+        const cur = rutaAgg.get(k) || { ruta: k, und: 0, venta_usd: 0, ganancia_usd: 0 };
+        cur.und += v.und;
+        cur.venta_usd += v.venta_usd;
+        cur.ganancia_usd += v.ganancia_usd;
+        rutaAgg.set(k, cur);
+      }
+    }
+    const topRutas = Array.from(rutaAgg.values()).sort((a, b) => b.venta_usd - a.venta_usd).slice(0, 5);
+
+    const rangoTexto = (f.fechaDesde || f.fechaHasta)
+      ? `Rango: <strong>${escapeHtml(f.fechaDesde || "Inicio")}</strong> → <strong>${escapeHtml(f.fechaHasta || "Hoy")}</strong>`
+      : "Todas las fechas (facturas vigentes)";
+
+    return `
+      <div class="kpi-grid" style="margin-bottom:14px;">
+        <div class="kpi-card">
+          <div class="kpi-label">Unidades Vendidas</div>
+          <div class="kpi-value" style="color:var(--primary);">${totalUnd} und</div>
+          <div class="kpi-sub">${rows.length} producto(s) facturado(s)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Facturación Neta ($)</div>
+          <div class="kpi-value">${fmtUSD(totalVenta)}</div>
+          <div class="kpi-sub">Contado: ${fmtUSD(totalContadoVenta)} • Crédito: ${fmtUSD(totalCreditoVenta)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Ganancia / Pérdida ($)</div>
+          <div class="kpi-value" style="color:${totalGanancia >= 0 ? "var(--primary)" : "var(--danger)"};">${fmtUSD(totalGanancia)}</div>
+          <div class="kpi-sub">${fmtBs(totalGanancia * tasa)} • Margen: ${margenGlobal.toFixed(1)}%</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Alertas y Líderes</div>
+          <div class="kpi-value" style="font-size:1.02rem;">${topMasVendido ? escapeHtml(topMasVendido.nombre) : "—"}</div>
+          <div class="kpi-sub">
+            ${topMasRentable ? `Mayor ganancia: ${escapeHtml(topMasRentable.nombre)} (${fmtUSD(topMasRentable.ganancia_usd)})` : "Sin datos"}<br>
+            <span style="color:${conPerdida.length ? "var(--danger)" : "inherit"};">${conPerdida.length} en pérdida</span> •
+            <span style="color:${sinCosto.length ? "var(--warning)" : "inherit"};">${sinCosto.length} sin costo ref.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-header">
+          <div>
+            <h3>Resumen por Condición de Pago y Top Rutas</h3>
+            <p class="muted">Ganancia Contado: <strong>${fmtUSD(totalContadoGan)}</strong> • Ganancia Crédito: <strong>${fmtUSD(totalCreditoGan)}</strong></p>
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Ruta / Zona</th>
+                <th>Und. Vendidas</th>
+                <th>Facturación ($)</th>
+                <th>Ganancia / Pérdida ($)</th>
+                <th>Margen %</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${topRutas.length ? topRutas.map(rt => {
+                const m = rt.venta_usd > 0 ? (rt.ganancia_usd / rt.venta_usd) * 100 : 0;
+                return `
+                  <tr>
+                    <td><strong>${escapeHtml(rt.ruta)}</strong></td>
+                    <td>${rt.und}</td>
+                    <td>${fmtUSD(rt.venta_usd)}</td>
+                    <td style="color:${rt.ganancia_usd < 0 ? "var(--danger)" : "var(--primary)"};"><strong>${fmtUSD(rt.ganancia_usd)}</strong></td>
+                    <td>${m.toFixed(1)}%</td>
+                  </tr>
+                `;
+              }).join("") : `<tr><td colspan="5" class="text-center muted">Sin datos por ruta en el período.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>Ganancia o Pérdida — Productos Más Vendidos y Rentabilidad</h3>
+            <p class="muted">${rangoTexto} • Incluye ganancia por unidad/empaque, % aporte a ganancia, cobertura vs. stock y alertas de costo/pérdida.</p>
+          </div>
+          <span class="muted">
+            Venta: <strong>${fmtUSD(totalVenta)}</strong> •
+            Costo: <strong>${fmtUSD(totalCosto)}</strong> •
+            Resultado: <strong style="color:${totalGanancia >= 0 ? "var(--primary)" : "var(--danger)"};">${fmtUSD(totalGanancia)}</strong> (${margenGlobal.toFixed(1)}%)
+          </span>
+        </div>
+
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>SKU</th>
+                <th>Producto</th>
+                <th>Und. Vendidas</th>
+                <th>Facturación ($)</th>
+                <th>Costo Est. ($)</th>
+                <th>Ganancia / Pérdida ($)</th>
+                <th>Margen %</th>
+                <th>% Aporte Gan.</th>
+                <th>Gan. / Emp.</th>
+                <th>Stock / Cob.</th>
+                <th>Top Ruta / Cliente</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.length ? rows.map((r, idx) => {
+                const esPerdida = r.ganancia_usd < -0.009;
+                const badgeCls = esPerdida ? "badge-danger" : (r.margen_pct >= 20 ? "badge-success" : "badge-warning");
+                const cobText = r.unidades_vendidas > 0 ? `${r.stock_actual_und} und (${r.cobertura_ratio.toFixed(1)}x)` : `${r.stock_actual_und} und`;
+                return `
+                  <tr>
+                    <td><strong>${idx + 1}</strong></td>
+                    <td><strong>${escapeHtml(String(r.sku))}</strong></td>
+                    <td>
+                      <strong>${escapeHtml(r.nombre)}</strong>
+                      ${r.costo_faltante ? `<br><span class="badge badge-warning">Sin costo ref.</span>` : ""}
+                      ${r.upe > 1 ? `<br><span class="muted">${escapeHtml(r.desglose_vendido)} • ${r.facturas_count} fact.</span>` : `<br><span class="muted">${r.facturas_count} fact.</span>`}
+                    </td>
+                    <td><strong>${r.unidades_vendidas}</strong></td>
+                    <td>${fmtUSD(r.venta_usd)}</td>
+                    <td>${fmtUSD(r.costo_usd)}</td>
+                    <td style="color:${esPerdida ? "var(--danger)" : "var(--primary)"};">
+                      <strong>${esPerdida ? "PÉRDIDA " : "GANANCIA "}${fmtUSD(r.ganancia_usd)}</strong>
+                      <br><span class="muted">${fmtBs(r.ganancia_bs)}</span>
+                    </td>
+                    <td><span class="badge ${badgeCls}">${r.margen_pct.toFixed(1)}%</span></td>
+                    <td>${r.participacion_ganancia_pct.toFixed(1)}%</td>
+                    <td>${fmtUSD(r.ganancia_por_emp_usd)}<br><span class="muted">${fmtUSD(r.ganancia_por_und_usd)}/und</span></td>
+                    <td>${escapeHtml(cobText)}</td>
+                    <td><strong>${escapeHtml(r.top_ruta)}</strong><br><span class="muted">${escapeHtml(r.top_cliente)}</span></td>
+                  </tr>
+                `;
+              }).join("") : `<tr><td colspan="12" class="text-center muted">No hay facturas ni ventas en el rango o filtros seleccionados.</td></tr>`}
+            </tbody>
+            ${rows.length ? `
+              <tfoot>
+                <tr>
+                  <td colspan="3"><strong>TOTAL GENERAL</strong></td>
+                  <td><strong>${totalUnd}</strong></td>
+                  <td><strong>${fmtUSD(totalVenta)}</strong></td>
+                  <td><strong>${fmtUSD(totalCosto)}</strong></td>
+                  <td><strong>${fmtUSD(totalGanancia)}</strong></td>
+                  <td><strong>${margenGlobal.toFixed(1)}%</strong></td>
+                  <td><strong>100.0%</strong></td>
+                  <td>—</td>
+                  <td>—</td>
+                  <td><strong>${fmtBs(totalGanancia * tasa)}</strong></td>
+                </tr>
+              </tfoot>
+            ` : ""}
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
 };
