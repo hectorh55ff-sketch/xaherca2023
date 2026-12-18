@@ -861,6 +861,66 @@ const FacturacionModule = {
     };
   },
 
+  construirSnapshotCasilleros(clienteId, itemsSnapshot = []) {
+    const cid = Number(clienteId);
+    const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [Number(t.id), t.nombre]));
+    const movsCliente = (AppState.movimientosCasilleros || []).filter(m => {
+      const esCliente = !m.entidad || String(m.entidad).toUpperCase() === "CLIENTE";
+      return esCliente && Number(m.cliente_id) === cid;
+    });
+
+    const porTipo = {};
+    const ensureTipo = (tipoId) => {
+      const key = tipoId ? Number(tipoId) : 0;
+      if (!porTipo[key]) {
+        porTipo[key] = {
+          tipoId: key,
+          nombre: key ? (casMap[key] || `Casillero #${key}`) : "Casillero",
+          saldoAnterior: 0,
+          despachado: 0,
+          saldoResultante: 0
+        };
+      }
+      return porTipo[key];
+    };
+
+    for (const m of movsCliente) {
+      const entry = ensureTipo(m.tipo_casillero_id);
+      entry.saldoAnterior += Number(m.cantidad || 0);
+    }
+
+    for (const it of (itemsSnapshot || [])) {
+      const cantCas = Number(it.cantidad_casilleros || 0);
+      if (it.lleva_casillero && cantCas > 0) {
+        const entry = ensureTipo(it.tipo_casillero_id);
+        entry.despachado += cantCas;
+      }
+    }
+
+    const items = Object.values(porTipo)
+      .map(x => ({
+        ...x,
+        saldoResultante: x.saldoAnterior + x.despachado
+      }))
+      .filter(x => x.saldoAnterior !== 0 || x.despachado !== 0 || x.saldoResultante !== 0);
+
+    const totales = items.reduce(
+      (acc, x) => {
+        acc.saldoAnterior += x.saldoAnterior;
+        acc.despachado += x.despachado;
+        acc.saldoResultante += x.saldoResultante;
+        return acc;
+      },
+      { saldoAnterior: 0, despachado: 0, saldoResultante: 0 }
+    );
+
+    return {
+      version: 1,
+      items,
+      totales
+    };
+  },
+
   async insertarFacturaResiliente(basePayload) {
     const estados = ["PENDIENTE", "EMITIDA"];
     let lastError = null;
@@ -2292,6 +2352,8 @@ const FacturacionModule = {
         }
       }
 
+      const casillerosSnapshot = this.construirSnapshotCasilleros(clienteId, itemsSnapshot);
+
       const { data: facInsertada, error: facErr } = await this.insertarFacturaResiliente({
         numero_factura: numeroFactura,
         cliente_id: clienteId,
@@ -2303,11 +2365,16 @@ const FacturacionModule = {
         condicion_pago: condicionPago,
         tasa_cambio: tasaCambio,
         total_usd: totalUsd,
-        saldo_pendiente_usd: totalUsd
+        saldo_pendiente_usd: totalUsd,
+        casilleros_snapshot: casillerosSnapshot
       });
 
       if (facErr || !facInsertada) {
         return showToast(facErr ? facErr.message : "Error al crear la factura", "error");
+      }
+
+      if (facInsertada && !facInsertada.casilleros_snapshot) {
+        facInsertada.casilleros_snapshot = casillerosSnapshot;
       }
 
       if (observaciones) {
