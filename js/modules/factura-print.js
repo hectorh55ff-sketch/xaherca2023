@@ -25,14 +25,7 @@ const FacturaPrint = {
 
     for (const m of movs) {
       const entry = ensureTipo(m.tipo_casillero_id);
-      const tipoMov = String(m.tipo_movimiento || "").trim().toUpperCase();
-      let cant = Number(m.cantidad || 0);
-
-      if (tipoMov.includes("DEVOL") || tipoMov.includes("RETORNO") || tipoMov.includes("ENTRADA") || tipoMov.includes("PAGO")) {
-        cant = -Math.abs(cant);
-      } else if (tipoMov.includes("PREST") || tipoMov.includes("ENTREGA") || tipoMov.includes("CARGO") || tipoMov.includes("FACTURA") || tipoMov.includes("SALIDA")) {
-        cant = Math.abs(cant);
-      }
+      const cant = Number(m.cantidad || 0);
 
       entry.saldoTotal += cant;
       if (refFac && String(m.referencia || "").trim() === refFac && cant > 0) {
