@@ -1,5 +1,41 @@
 const FacturaPrint = {
   getResumenCasilleros(fac, dets = []) {
+    let snap = fac?.casilleros_snapshot;
+    if (typeof snap === "string" && snap.trim()) {
+      try {
+        snap = JSON.parse(snap);
+      } catch (_) {
+        snap = null;
+      }
+    }
+
+    if (snap && Array.isArray(snap.items)) {
+      const lista = snap.items.map(x => ({
+        tipoId: Number(x.tipoId || 0),
+        nombre: String(x.nombre || "Casillero"),
+        saldoAnterior: Number(x.saldoAnterior || 0),
+        enEstaFactura: Number(x.despachado ?? x.enEstaFactura ?? 0),
+        saldoTotal: Number(x.saldoResultante ?? x.saldoTotal ?? 0)
+      }));
+
+      const totalConDespacho = Number(
+        snap.totales?.saldoResultante ?? lista.reduce((acc, x) => acc + x.saldoTotal, 0)
+      );
+      const totalDespacho = Number(
+        snap.totales?.despachado ?? lista.reduce((acc, x) => acc + x.enEstaFactura, 0)
+      );
+      const saldoAnterior = Number(
+        snap.totales?.saldoAnterior ?? lista.reduce((acc, x) => acc + x.saldoAnterior, 0)
+      );
+
+      return {
+        lista,
+        totalConDespacho,
+        totalDespacho,
+        saldoAnterior
+      };
+    }
+
     const cid = Number(fac.cliente_id);
     const casMap = Object.fromEntries((AppState.tiposCasillero || []).map(t => [Number(t.id), t.nombre]));
     const movs = (AppState.movimientosCasilleros || []).filter(m => {
@@ -530,3 +566,4 @@ const FacturaPrint = {
     }
   }
 };
+Con esto ya tienes el SQL aplicado y ambos módulos (`facturacion.js` y `factura-print.js`) listos para recargar con **Ctrl + F5** y probar una factura con casilleros. ¿Cómo te va con la prueba?
