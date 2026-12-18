@@ -566,4 +566,3 @@ const FacturaPrint = {
     }
   }
 };
-Con esto ya tienes el SQL aplicado y ambos módulos (`facturacion.js` y `factura-print.js`) listos para recargar con **Ctrl + F5** y probar una factura con casilleros. ¿Cómo te va con la prueba?
