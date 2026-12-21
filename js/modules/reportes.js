@@ -6,13 +6,14 @@ const ReportesModule = {
     clienteId: "",
     proveedorId: "",
     tipoCasilleroId: "",
+    categoriaId: "",
     estado: "TODOS", // TODOS | PENDIENTE | VENCIDA | PAGADA | CON_SALDO | CON_CASILLEROS
     condicion: "TODOS", // TODOS | CONTADO | CREDITO
     ruta: "",
     fechaDesde: "",
     fechaHasta: "",
     saldoMinUsd: "",
-    ordenarPor: "monto_desc" // monto_desc | monto_asc | nombre_asc | nombre_desc | stock_desc
+    ordenarPor: "monto_desc" // monto_desc | monto_asc | dias_desc | dias_asc | nombre_asc | nombre_desc | stock_desc
   },
 
   parseDate(val) {
@@ -41,6 +42,24 @@ const ReportesModule = {
 
   getTasaRef() {
     return Number(AppState.tasaActual || 1);
+  },
+
+  getCategoriasList() {
+    const cats = AppState.categorias || [];
+    const map = new Map();
+    for (const c of cats) {
+      const id = String(c.id ?? c.nombre ?? "");
+      const nombre = String(c.nombre || c.descripcion || "").trim();
+      if (nombre) map.set(id, { id, nombre });
+    }
+    for (const p of (AppState.productos || [])) {
+      const cid = p.categoria_id !== undefined && p.categoria_id !== null && p.categoria_id !== "" ? String(p.categoria_id) : "";
+      const cnom = String(p.categoria_nombre || p.categoria || "").trim();
+      if (cnom && !map.has(cid || cnom)) {
+        map.set(cid || cnom, { id: cid || cnom, nombre: cnom });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" }));
   },
 
   getCostoCajaUsd(prod = {}) {
@@ -170,7 +189,7 @@ const ReportesModule = {
         const empaques = stockUnd / upe;
         const llevaCas = Boolean(p.lleva_casillero);
         const casillerosDisp = llevaCas ? Math.floor(stockUnd / upe) : 0;
-        const categoriaNombre = p.categoria_nombre || catMap[Number(p.categoria_id)] || p.categoria || "-";
+        const categoriaNombre = p.categoria_nombre || catMap[Number(p.categoria_id)] || p.categoria || "Sin categoría";
         const presentacionProd = p.presentacion || "caja";
 
         return {
@@ -197,6 +216,17 @@ const ReportesModule = {
         if (f.estado === "CON_SALDO" && row.stock_und_num <= 0) return false;
         if (f.estado === "CON_CASILLEROS" && row.casilleros_disp_num <= 0) return false;
 
+        if (f.tipoCasilleroId) {
+          const tid = Number(f.tipoCasilleroId);
+          if (Number(row.tipo_casillero_id || 0) !== tid) return false;
+        }
+
+        if (f.categoriaId) {
+          const matchId = String(row.categoria_id || "") === String(f.categoriaId);
+          const matchNom = String(row.categoria_nombre || "").toLowerCase() === String(f.categoriaId).toLowerCase();
+          if (!matchId && !matchNom) return false;
+        }
+
         if (saldoMin !== null && !Number.isNaN(saldoMin) && row.total_usd_num < saldoMin) return false;
 
         if (search) {
@@ -212,20 +242,50 @@ const ReportesModule = {
         return true;
       })
       .sort((a, b) => {
+        // Primero siempre agrupado por categoría
+        const catCmp = String(a.categoria_nombre || "Sin categoría").localeCompare(
+          String(b.categoria_nombre || "Sin categoría"),
+          "es",
+          { sensitivity: "base" }
+        );
+        if (catCmp !== 0) return catCmp;
+
         switch (f.ordenarPor) {
           case "monto_asc":
             return a.total_usd_num - b.total_usd_num;
-          case "nombre_asc":
-            return String(a.nombre_prod || "").localeCompare(String(b.nombre_prod || ""), "es", { sensitivity: "base" });
           case "nombre_desc":
             return String(b.nombre_prod || "").localeCompare(String(a.nombre_prod || ""), "es", { sensitivity: "base" });
           case "stock_desc":
             return b.stock_und_num - a.stock_und_num;
           case "monto_desc":
-          default:
             return b.total_usd_num - a.total_usd_num;
+          case "nombre_asc":
+          default:
+            return String(a.sku_codigo || "").localeCompare(String(b.sku_codigo || ""), "es", { sensitivity: "base" });
         }
       });
+  },
+
+  groupInventarioByCategoria(invRows) {
+    const groups = new Map();
+    for (const r of invRows) {
+      const cat = String(r.categoria_nombre || "Sin categoría").trim() || "Sin categoría";
+      if (!groups.has(cat)) {
+        groups.set(cat, {
+          categoria: cat,
+          items: [],
+          total_und: 0,
+          total_usd: 0,
+          total_bs: 0
+        });
+      }
+      const g = groups.get(cat);
+      g.items.push(r);
+      g.total_und += r.stock_und_num;
+      g.total_usd += r.total_usd_num;
+      g.total_bs += r.total_bs_num;
+    }
+    return Array.from(groups.values());
   },
 
   getResumenCasilleros() {
@@ -316,6 +376,217 @@ const ReportesModule = {
     return Array.from(acc.values());
   },
 
+  getFilteredEntradaCasilleros() {
+    const f = this.filters;
+    const search = (f.search || "").trim().toLowerCase();
+    const desde = this.parseDate(f.fechaDesde);
+    const hasta = this.parseDate(f.fechaHasta);
+    if (hasta) hasta.setHours(23, 59, 59, 999);
+
+    const movs = AppState.movimientosCasilleros || [];
+    const clientes = AppState.clientes || [];
+    const tipos = AppState.tiposCasillero || [];
+    const cliMap = Object.fromEntries(clientes.map(c => [Number(c.id), c]));
+    const tipoMap = Object.fromEntries(tipos.map(t => [Number(t.id), t]));
+
+    return movs
+      .map(m => {
+        const tipoMov = String(m.tipo_movimiento || "").toUpperCase();
+        const rawCant = Number(m.cantidad || 0);
+        const esEntrada =
+          tipoMov.includes("DEVOL") ||
+          tipoMov.includes("RETORNO") ||
+          tipoMov.includes("ENTRADA") ||
+          (tipoMov.includes("AJUSTE") && rawCant < 0);
+
+        if (!esEntrada) return null;
+
+        const cid = Number(m.cliente_id || 0);
+        const tid = Number(m.tipo_casillero_id || 0);
+        const cli = cliMap[cid] || {};
+        const tp = tipoMap[tid] || {};
+        const fMov = this.parseDate(m.fecha_movimiento || m.created_at);
+        const fechaKey = fMov
+          ? `${fMov.getFullYear()}-${String(fMov.getMonth() + 1).padStart(2, "0")}-${String(fMov.getDate()).padStart(2, "0")}`
+          : "Sin fecha";
+
+        return {
+          id: m.id,
+          fecha_obj: fMov,
+          fecha_key: fechaKey,
+          cliente_id: cid,
+          cliente_nombre: cli.razon_social || (cid ? `Cliente #${cid}` : "Sin cliente"),
+          rif_cedula: cli.rif_cedula || "-",
+          zona_ruta: cli.zona_ruta || "-",
+          tipo_casillero_id: tid,
+          tipo_nombre: tp.nombre || "Casillero General",
+          tipo_movimiento: m.tipo_movimiento || "DEVOLUCIÓN",
+          cantidad: Math.abs(rawCant),
+          referencia: m.referencia || "-",
+          observaciones: m.observaciones || m.nota || "-"
+        };
+      })
+      .filter(Boolean)
+      .filter(row => {
+        if (f.clienteId && Number(row.cliente_id) !== Number(f.clienteId)) return false;
+        if (f.tipoCasilleroId && Number(row.tipo_casillero_id) !== Number(f.tipoCasilleroId)) return false;
+        if (f.ruta && String(row.zona_ruta || "").toLowerCase() !== String(f.ruta).toLowerCase()) return false;
+        if (desde && (!row.fecha_obj || row.fecha_obj < desde)) return false;
+        if (hasta && (!row.fecha_obj || row.fecha_obj > hasta)) return false;
+
+        if (search) {
+          const hay = [
+            row.cliente_nombre,
+            row.rif_cedula,
+            row.zona_ruta,
+            row.tipo_nombre,
+            row.referencia,
+            row.observaciones,
+            row.tipo_movimiento
+          ].filter(Boolean).join(" ").toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const ta = a.fecha_obj ? a.fecha_obj.getTime() : 0;
+        const tb = b.fecha_obj ? b.fecha_obj.getTime() : 0;
+        return tb - ta;
+      });
+  },
+
+  getFilteredVentasSKU() {
+    const f = this.filters;
+    const search = (f.search || "").trim().toLowerCase();
+    const desde = this.parseDate(f.fechaDesde);
+    const hasta = this.parseDate(f.fechaHasta);
+    if (hasta) hasta.setHours(23, 59, 59, 999);
+    const saldoMin = f.saldoMinUsd !== "" ? Number(f.saldoMinUsd) : null;
+
+    const facturas = (AppState.facturas || []).filter(fac => String(fac.estado || "").toUpperCase() !== "ANULADA");
+    const detalles = AppState.facturasDetalle || [];
+    const prodMap = Object.fromEntries((AppState.productos || []).map(p => [Number(p.id), p]));
+    const catMap = Object.fromEntries((AppState.categorias || []).map(c => [Number(c.id), c.nombre || c.descripcion || ""]));
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [Number(c.id), c]));
+
+    const facFiltradas = new Map();
+    for (const fac of facturas) {
+      const fEmision = this.parseDate(fac.fecha_emision);
+      if (desde && (!fEmision || fEmision < desde)) continue;
+      if (hasta && (!fEmision || fEmision > hasta)) continue;
+      if (f.clienteId && Number(fac.cliente_id) !== Number(f.clienteId)) continue;
+      if (f.condicion !== "TODOS" && String(fac.condicion_pago || "").toUpperCase() !== f.condicion) continue;
+      const cli = cliMap[Number(fac.cliente_id)] || {};
+      if (f.ruta && String(cli.zona_ruta || "").toLowerCase() !== String(f.ruta).toLowerCase()) continue;
+      facFiltradas.set(Number(fac.id), { fac, cli });
+    }
+
+    const porSku = new Map();
+    for (const d of detalles) {
+      const facEntry = facFiltradas.get(Number(d.factura_id));
+      if (!facEntry) continue;
+
+      const pid = Number(d.producto_id || 0);
+      const prod = prodMap[pid] || {};
+      const upe = Math.max(1, Number(prod.unidades_por_empaque || d.unidades_por_empaque || 1));
+      const presentacion = prod.presentacion || d.presentacion || "caja";
+      const categoriaId = prod.categoria_id !== undefined && prod.categoria_id !== null ? String(prod.categoria_id) : "";
+      const categoriaNombre = prod.categoria_nombre || catMap[Number(prod.categoria_id)] || prod.categoria || "Sin categoría";
+      const sku = prod.sku || prod.codigo || pid || "-";
+      const nombre = prod.nombre || prod.descripcion || d.producto_nombre || `Producto #${pid}`;
+
+      if (f.categoriaId) {
+        const matchId = categoriaId && categoriaId === String(f.categoriaId);
+        const matchNom = String(categoriaNombre).toLowerCase() === String(f.categoriaId).toLowerCase();
+        if (!matchId && !matchNom) continue;
+      }
+
+      if (f.tipoCasilleroId) {
+        if (Number(prod.tipo_casillero_id || 0) !== Number(f.tipoCasilleroId)) continue;
+      }
+
+      const undVendidas = Number(
+        d.unidades_totales ??
+        d.cantidad_unidades ??
+        (Number(d.cantidad || 0) * (d.venta_por_unidad ? 1 : upe)) ??
+        0
+      );
+      const ventaUsd = Number(
+        d.subtotal_usd ??
+        d.total_usd ??
+        (Number(d.precio_unitario_usd || 0) * Number(d.cantidad || 0)) ??
+        0
+      );
+
+      if (!porSku.has(pid)) {
+        porSku.set(pid, {
+          producto_id: pid,
+          sku,
+          nombre,
+          categoria_id: categoriaId,
+          categoria_nombre: categoriaNombre,
+          upe,
+          presentacion,
+          unidades_vendidas: 0,
+          cajas_completas: 0,
+          unidades_sueltas: 0,
+          cajas_equivalentes: 0,
+          venta_usd: 0,
+          facturas_set: new Set(),
+          clientes_set: new Set()
+        });
+      }
+
+      const acc = porSku.get(pid);
+      acc.unidades_vendidas += undVendidas;
+      acc.venta_usd += ventaUsd;
+      acc.facturas_set.add(Number(d.factura_id));
+      acc.clientes_set.add(Number(facEntry.fac.cliente_id || 0));
+    }
+
+    return Array.from(porSku.values())
+      .map(r => {
+        const undInt = Math.max(0, Math.floor(r.unidades_vendidas));
+        const cajasComp = r.upe > 1 ? Math.floor(undInt / r.upe) : 0;
+        const sueltas = r.upe > 1 ? (undInt % r.upe) : undInt;
+        return {
+          ...r,
+          cajas_completas: cajasComp,
+          unidades_sueltas: sueltas,
+          cajas_equivalentes: r.upe > 1 ? (r.unidades_vendidas / r.upe) : r.unidades_vendidas,
+          desglose_vendido: this.formatDesgloseStock(r.unidades_vendidas, r.upe, r.presentacion),
+          facturas_count: r.facturas_set.size,
+          clientes_count: r.clientes_set.size
+        };
+      })
+      .filter(row => {
+        if (saldoMin !== null && !Number.isNaN(saldoMin) && row.venta_usd < saldoMin) return false;
+        if (search) {
+          const hay = [row.sku, row.nombre, row.categoria_nombre, row.presentacion].filter(Boolean).join(" ").toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        switch (f.ordenarPor) {
+          case "monto_asc":
+            return a.venta_usd - b.venta_usd;
+          case "nombre_asc":
+            return String(a.nombre).localeCompare(String(b.nombre), "es", { sensitivity: "base" });
+          case "nombre_desc":
+            return String(b.nombre).localeCompare(String(a.nombre), "es", { sensitivity: "base" });
+          case "stock_desc":
+            return b.unidades_vendidas - a.unidades_vendidas;
+          case "monto_desc":
+          default:
+            if (b.cajas_equivalentes !== a.cajas_equivalentes) {
+              return b.cajas_equivalentes - a.cajas_equivalentes;
+            }
+            return b.venta_usd - a.venta_usd;
+        }
+      });
+  },
+
   getFilteredCxC() {
     const f = this.filters;
     const search = (f.search || "").trim().toLowerCase();
@@ -385,7 +656,23 @@ const ReportesModule = {
 
         return true;
       })
-      .sort((a, b) => b.saldo_usd_num - a.saldo_usd_num);
+      .sort((a, b) => {
+        switch (f.ordenarPor) {
+          case "dias_desc":
+            return b.dias_vencidos - a.dias_vencidos || b.saldo_usd_num - a.saldo_usd_num;
+          case "dias_asc":
+            return a.dias_vencidos - b.dias_vencidos || b.saldo_usd_num - a.saldo_usd_num;
+          case "monto_asc":
+            return a.saldo_usd_num - b.saldo_usd_num;
+          case "nombre_asc":
+            return String(a.cliente_nombre || "").localeCompare(String(b.cliente_nombre || ""), "es", { sensitivity: "base" });
+          case "nombre_desc":
+            return String(b.cliente_nombre || "").localeCompare(String(a.cliente_nombre || ""), "es", { sensitivity: "base" });
+          case "monto_desc":
+          default:
+            return b.saldo_usd_num - a.saldo_usd_num;
+        }
+      });
   },
 
   getFilteredCasilleros() {
@@ -479,7 +766,18 @@ const ReportesModule = {
 
         return true;
       })
-      .sort((a, b) => b.saldo_usd_num - a.saldo_usd_num);
+      .sort((a, b) => {
+        switch (f.ordenarPor) {
+          case "dias_desc":
+            return b.dias_vencidos - a.dias_vencidos || b.saldo_usd_num - a.saldo_usd_num;
+          case "dias_asc":
+            return a.dias_vencidos - b.dias_vencidos || b.saldo_usd_num - a.saldo_usd_num;
+          case "monto_asc":
+            return a.saldo_usd_num - b.saldo_usd_num;
+          default:
+            return b.saldo_usd_num - a.saldo_usd_num;
+        }
+      });
   },
 
   getHistorialCliente(clienteId, cxcRows) {
@@ -511,10 +809,10 @@ const ReportesModule = {
     let filename = "reporte_distrierp.csv";
 
     if (this.activeTab === "inventario") {
-      filename = "reporte_inventario.csv";
-      headers = ["SKU", "Producto", "Categoria", "Stock (Cajas y Sueltas)", "Unidades Totales", "Precio Caja USD", "Costo Unitario USD", "Total Inventario USD", "Total Inventario Bs."];
+      filename = "reporte_inventario_por_categoria.csv";
+      headers = ["Categoria", "SKU", "Producto", "Stock (Cajas y Sueltas)", "Unidades Totales", "Precio Caja USD", "Costo Unitario USD", "Total Inventario USD", "Total Inventario Bs."];
       rows = this.getFilteredInventario().map(r => [
-        r.sku_codigo, r.nombre_prod, r.categoria_nombre,
+        r.categoria_nombre, r.sku_codigo, r.nombre_prod,
         r.desglose_stock_str, r.stock_und_num,
         r.costo_caja_usd_num.toFixed(4), r.costo_unit_usd_num.toFixed(4),
         r.total_usd_num.toFixed(2), r.total_bs_num.toFixed(2)
@@ -525,6 +823,22 @@ const ReportesModule = {
       rows = this.getFilteredCasilleros().map(r => [
         r.cliente_nombre, r.rif_cedula, r.zona_ruta, r.tipo_nombre,
         r.prestados, r.devueltos, r.saldo_pendiente, Number(r.monto_bs || 0).toFixed(2), r.ultima_referencia
+      ]);
+    } else if (this.activeTab === "entrada_casilleros") {
+      filename = "reporte_entrada_casilleros.csv";
+      headers = ["Fecha", "Cliente", "RIF/CI", "Ruta", "Tipo Casillero", "Movimiento", "Cantidad Entrada", "Referencia", "Observaciones"];
+      rows = this.getFilteredEntradaCasilleros().map(r => [
+        r.fecha_obj ? fmtFecha(r.fecha_obj) : "-", r.cliente_nombre, r.rif_cedula, r.zona_ruta,
+        r.tipo_nombre, r.tipo_movimiento, r.cantidad, r.referencia, r.observaciones
+      ]);
+    } else if (this.activeTab === "v_sku") {
+      filename = "reporte_v_sku.csv";
+      headers = ["SKU", "Producto", "Categoria", "Cajas/Bultos Completos", "Unidades Sueltas", "Cajas Equiv.", "Total Unidades", "Desglose", "Facturas", "Clientes", "Venta USD"];
+      rows = this.getFilteredVentasSKU().map(r => [
+        r.sku, r.nombre, r.categoria_nombre,
+        r.cajas_completas, r.unidades_sueltas, r.cajas_equivalentes.toFixed(2),
+        r.unidades_vendidas, r.desglose_vendido, r.facturas_count, r.clientes_count,
+        r.venta_usd.toFixed(2)
       ]);
     } else if (this.activeTab === "ganancia_perdida") {
       filename = "reporte_ganancia_perdida.csv";
@@ -538,7 +852,7 @@ const ReportesModule = {
         r.top_ruta, r.top_cliente, r.costo_faltante ? "SI" : "NO",
         r.ganancia_bs.toFixed(2)
       ]);
-        } else if (this.activeTab === "cxp") {
+    } else if (this.activeTab === "cxp") {
       filename = "reporte_cxp.csv";
       headers = ["Documento", "Proveedor", "RIF", "Emision", "Vencimiento", "Total USD", "Pagado USD", "Saldo USD", "Dias Vencidos", "Estado"];
       rows = this.getFilteredCxP().map(r => [
@@ -584,16 +898,17 @@ const ReportesModule = {
 
     if (this.activeTab === "inventario") {
       const invRows = this.getFilteredInventario();
+      const grupos = this.groupInventarioByCategoria(invRows);
       const totalUnd = invRows.reduce((acc, r) => acc + r.stock_und_num, 0);
       const totalUsd = invRows.reduce((acc, r) => acc + r.total_usd_num, 0);
       const totalBs = totalUsd * tasa;
 
-      tituloReporte = "Reporte de Inventario — Stock (Cajas y Sueltas), Precio Caja y Valorización ($)";
+      tituloReporte = "Reporte de Inventario Organizado por Categoría";
       resumenHtml = `
+        <div class="kpi-box"><div class="lbl">Categorías</div><div class="val">${grupos.length}</div></div>
         <div class="kpi-box"><div class="lbl">SKUs Listados</div><div class="val">${invRows.length}</div></div>
         <div class="kpi-box"><div class="lbl">Stock Total (Und)</div><div class="val">${totalUnd} und</div></div>
         <div class="kpi-box"><div class="lbl">Total Inventario ($)</div><div class="val">${escapeHtml(fmtUSD(totalUsd))}</div></div>
-        <div class="kpi-box"><div class="lbl">Equivalente (Bs.)</div><div class="val">${escapeHtml(fmtBs(totalBs))}</div></div>
       `;
       theadHtml = `
         <tr>
@@ -606,17 +921,24 @@ const ReportesModule = {
           <th class="num">Equivalente (Bs.)</th>
         </tr>
       `;
-      tbodyHtml = invRows.length
-        ? invRows.map(r => `
-            <tr>
-              <td><strong>${escapeHtml(String(r.sku_codigo))}</strong></td>
-              <td>${escapeHtml(r.nombre_prod)}</td>
-              <td><strong>${escapeHtml(r.desglose_stock_str)}</strong> (${r.stock_und_num} und)</td>
-              <td class="num">${r.upe_num > 1 ? escapeHtml(fmtUSD(r.costo_caja_usd_num)) : "—"}</td>
-              <td class="num">${escapeHtml(fmtUSD(r.costo_unit_usd_num))}</td>
-              <td class="num"><strong>${escapeHtml(fmtUSD(r.total_usd_num))}</strong></td>
-              <td class="num">${escapeHtml(fmtBs(r.total_bs_num))}</td>
+      tbodyHtml = grupos.length
+        ? grupos.map(g => `
+            <tr style="background:#e2e8f0;">
+              <td colspan="5"><strong>CATEGORÍA: ${escapeHtml(g.categoria.toUpperCase())} (${g.items.length} SKUs)</strong></td>
+              <td class="num"><strong>${escapeHtml(fmtUSD(g.total_usd))}</strong></td>
+              <td class="num"><strong>${escapeHtml(fmtBs(g.total_bs))}</strong></td>
             </tr>
+            ${g.items.map(r => `
+              <tr>
+                <td><strong>${escapeHtml(String(r.sku_codigo))}</strong></td>
+                <td>${escapeHtml(r.nombre_prod)}</td>
+                <td><strong>${escapeHtml(r.desglose_stock_str)}</strong> (${r.stock_und_num} und)</td>
+                <td class="num">${r.upe_num > 1 ? escapeHtml(fmtUSD(r.costo_caja_usd_num)) : "—"}</td>
+                <td class="num">${escapeHtml(fmtUSD(r.costo_unit_usd_num))}</td>
+                <td class="num"><strong>${escapeHtml(fmtUSD(r.total_usd_num))}</strong></td>
+                <td class="num">${escapeHtml(fmtBs(r.total_bs_num))}</td>
+              </tr>
+            `).join("")}
           `).join("")
         : `<tr><td colspan="7" class="empty">No hay productos para exportar.</td></tr>`;
       tfootHtml = `
@@ -666,6 +988,94 @@ const ReportesModule = {
             </tr>
           `).join("")
         : `<tr><td colspan="7" class="empty">No hay movimientos de casilleros para exportar.</td></tr>`;
+    } else if (this.activeTab === "entrada_casilleros") {
+      const entRows = this.getFilteredEntradaCasilleros();
+      const totalEntrada = entRows.reduce((s, r) => s + Number(r.cantidad || 0), 0);
+      const tiposUnicos = new Set(entRows.map(r => r.tipo_nombre)).size;
+      const clientesUnicos = new Set(entRows.map(r => r.cliente_id)).size;
+
+      tituloReporte = "Reporte de Entrada de Casilleros (Devolución Física)";
+      resumenHtml = `
+        <div class="kpi-box"><div class="lbl">Total Entradas</div><div class="val">${totalEntrada}</div></div>
+        <div class="kpi-box"><div class="lbl">Movimientos</div><div class="val">${entRows.length}</div></div>
+        <div class="kpi-box"><div class="lbl">Tipos Casillero</div><div class="val">${tiposUnicos}</div></div>
+        <div class="kpi-box"><div class="lbl">Clientes</div><div class="val">${clientesUnicos}</div></div>
+      `;
+      theadHtml = `
+        <tr>
+          <th>Fecha</th>
+          <th>Cliente</th>
+          <th>Ruta</th>
+          <th>Tipo Casillero</th>
+          <th>Referencia</th>
+          <th>Observación</th>
+          <th class="num">Cantidad</th>
+        </tr>
+      `;
+      tbodyHtml = entRows.length
+        ? entRows.map(r => `
+            <tr>
+              <td>${r.fecha_obj ? escapeHtml(fmtFecha(r.fecha_obj)) : "-"}</td>
+              <td><strong>${escapeHtml(r.cliente_nombre)}</strong></td>
+              <td>${escapeHtml(r.zona_ruta || "-")}</td>
+              <td>${escapeHtml(r.tipo_nombre)}</td>
+              <td>${escapeHtml(r.referencia || "-")}</td>
+              <td>${escapeHtml(r.observaciones || "-")}</td>
+              <td class="num"><strong>${r.cantidad}</strong></td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="7" class="empty">No hay entradas de casilleros en el filtro seleccionado.</td></tr>`;
+      tfootHtml = `
+        <tr>
+          <td colspan="6"><strong>TOTAL CASILLEROS RECIBIDOS</strong></td>
+          <td class="num"><strong>${totalEntrada}</strong></td>
+        </tr>
+      `;
+    } else if (this.activeTab === "v_sku") {
+      const skuRows = this.getFilteredVentasSKU();
+      const totalCajasEq = skuRows.reduce((s, r) => s + r.cajas_equivalentes, 0);
+      const totalUnd = skuRows.reduce((s, r) => s + r.unidades_vendidas, 0);
+      const totalVenta = skuRows.reduce((s, r) => s + r.venta_usd, 0);
+
+      tituloReporte = "Reporte V SKU — Cajas / Bultos Vendidos por SKU";
+      resumenHtml = `
+        <div class="kpi-box"><div class="lbl">SKUs Vendidos</div><div class="val">${skuRows.length}</div></div>
+        <div class="kpi-box"><div class="lbl">Cajas/Bultos Eq.</div><div class="val">${totalCajasEq.toFixed(2)}</div></div>
+        <div class="kpi-box"><div class="lbl">Total Unidades</div><div class="val">${totalUnd} und</div></div>
+        <div class="kpi-box"><div class="lbl">Venta Total ($)</div><div class="val">${escapeHtml(fmtUSD(totalVenta))}</div></div>
+      `;
+      theadHtml = `
+        <tr>
+          <th>SKU</th>
+          <th>Producto</th>
+          <th>Categoría</th>
+          <th>Desglose Vendido</th>
+          <th class="num">Cajas Eq.</th>
+          <th class="num">Total Und.</th>
+          <th class="num">Venta ($)</th>
+        </tr>
+      `;
+      tbodyHtml = skuRows.length
+        ? skuRows.map(r => `
+            <tr>
+              <td><strong>${escapeHtml(String(r.sku))}</strong></td>
+              <td>${escapeHtml(r.nombre)}</td>
+              <td>${escapeHtml(r.categoria_nombre)}</td>
+              <td><strong>${escapeHtml(r.desglose_vendido)}</strong></td>
+              <td class="num">${r.cajas_equivalentes.toFixed(2)}</td>
+              <td class="num">${r.unidades_vendidas}</td>
+              <td class="num"><strong>${escapeHtml(fmtUSD(r.venta_usd))}</strong></td>
+            </tr>
+          `).join("")
+        : `<tr><td colspan="7" class="empty">No hay ventas por SKU en el rango seleccionado.</td></tr>`;
+      tfootHtml = `
+        <tr>
+          <td colspan="4"><strong>TOTAL GENERAL</strong></td>
+          <td class="num"><strong>${totalCajasEq.toFixed(2)}</strong></td>
+          <td class="num"><strong>${totalUnd}</strong></td>
+          <td class="num"><strong>${escapeHtml(fmtUSD(totalVenta))}</strong></td>
+        </tr>
+      `;
     } else if (this.activeTab === "cxp") {
       const cxpRows = this.getFilteredCxP();
       const totalCompra = cxpRows.reduce((s, r) => s + r.total_usd_num, 0);
@@ -687,6 +1097,7 @@ const ReportesModule = {
           <th>Vencimiento</th>
           <th class="num">Total ($)</th>
           <th class="num">Saldo ($)</th>
+          <th class="num">Días Venc.</th>
           <th>Estado</th>
         </tr>
       `;
@@ -699,10 +1110,11 @@ const ReportesModule = {
               <td>${escapeHtml(fmtFecha(r.fecha_vencimiento))}</td>
               <td class="num">${escapeHtml(fmtUSD(r.total_usd_num))}</td>
               <td class="num"><strong>${escapeHtml(fmtUSD(r.saldo_usd_num))}</strong></td>
+              <td class="num">${r.dias_vencidos > 0 ? r.dias_vencidos + " d" : "0 d"}</td>
               <td>${escapeHtml(r.estado_calc)}</td>
             </tr>
           `).join("")
-        : `<tr><td colspan="7" class="empty">No hay cuentas por pagar para exportar.</td></tr>`;
+        : `<tr><td colspan="8" class="empty">No hay cuentas por pagar para exportar.</td></tr>`;
     } else if (this.activeTab === "ganancia_perdida") {
       const gpRows = this.getFilteredGananciaPerdida();
       const totalUnd = gpRows.reduce((s, r) => s + r.unidades_vendidas, 0);
@@ -783,6 +1195,7 @@ const ReportesModule = {
           <th>Cliente</th>
           <th>Emisión</th>
           <th>Vencimiento</th>
+          <th class="num">Días Venc.</th>
           <th class="num">Total ($)</th>
           <th class="num">Saldo ($)</th>
           <th>Estado</th>
@@ -795,12 +1208,13 @@ const ReportesModule = {
               <td>${escapeHtml(r.cliente_nombre)}</td>
               <td>${escapeHtml(fmtFecha(r.fecha_emision))}</td>
               <td>${escapeHtml(fmtFecha(r.fecha_vencimiento))}</td>
+              <td class="num"><strong>${r.dias_vencidos > 0 ? r.dias_vencidos + " días" : "0 días"}</strong></td>
               <td class="num">${escapeHtml(fmtUSD(r.total_usd_num))}</td>
               <td class="num"><strong>${escapeHtml(fmtUSD(r.saldo_usd_num))}</strong></td>
               <td>${escapeHtml(r.estado_calc)}</td>
             </tr>
           `).join("")
-        : `<tr><td colspan="7" class="empty">No hay registros de CxC para exportar.</td></tr>`;
+        : `<tr><td colspan="8" class="empty">No hay registros de CxC para exportar.</td></tr>`;
     }
 
     const pdfHtml = `
@@ -869,6 +1283,7 @@ const ReportesModule = {
     const clientes = AppState.clientes || [];
     const proveedores = AppState.proveedores || [];
     const tiposCas = AppState.tiposCasillero || [];
+    const categorias = this.getCategoriasList();
     const rutas = Array.from(new Set(clientes.map(c => c.zona_ruta).filter(Boolean))).sort();
 
     const cxcRows = this.getFilteredCxC();
@@ -917,6 +1332,8 @@ const ReportesModule = {
         <button type="button" class="subtab-btn ${this.activeTab === "cxc_analisis" ? "active" : ""}" data-rep-tab="cxc_analisis">📊 Análisis CxC (Antigüedad)</button>
         <button type="button" class="subtab-btn ${this.activeTab === "cxc_individual" ? "active" : ""}" data-rep-tab="cxc_individual">👤 CxC Individual</button>
         <button type="button" class="subtab-btn ${this.activeTab === "cxc_casilleros" ? "active" : ""}" data-rep-tab="cxc_casilleros">📦 CxC Casilleros</button>
+        <button type="button" class="subtab-btn ${this.activeTab === "entrada_casilleros" ? "active" : ""}" data-rep-tab="entrada_casilleros">📥 Entrada de casilleros</button>
+        <button type="button" class="subtab-btn ${this.activeTab === "v_sku" ? "active" : ""}" data-rep-tab="v_sku">📊 V SKU</button>
         <button type="button" class="subtab-btn ${this.activeTab === "cxp" ? "active" : ""}" data-rep-tab="cxp">🏭 CxP Proveedores</button>
         <button type="button" class="subtab-btn ${this.activeTab === "ganancia_perdida" ? "active" : ""}" data-rep-tab="ganancia_perdida">💹 Ganancia o Pérdida</button>
       </div>
@@ -926,13 +1343,16 @@ const ReportesModule = {
           <h3>Búsqueda Avanzada y Filtros</h3>
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <label for="rep-ordenar" style="margin:0; font-size:0.85rem; font-weight:700; color:var(--text-muted);">Ordenar:</label>
-            <select id="rep-ordenar" style="width:auto; min-width:195px; padding:5px 8px;">
+            <select id="rep-ordenar" style="width:auto; min-width:210px; padding:5px 8px;">
               <option value="monto_desc" ${f.ordenarPor === "monto_desc" ? "selected" : ""}>Monto: Mayor a menor</option>
               <option value="monto_asc" ${f.ordenarPor === "monto_asc" ? "selected" : ""}>Monto: Menor a mayor</option>
+              <option value="dias_desc" ${f.ordenarPor === "dias_desc" ? "selected" : ""}>Días vencidos: Mayor a menor</option>
+              <option value="dias_asc" ${f.ordenarPor === "dias_asc" ? "selected" : ""}>Días vencidos: Menor a mayor</option>
               <option value="nombre_asc" ${f.ordenarPor === "nombre_asc" ? "selected" : ""}>Nombre: A → Z</option>
               <option value="nombre_desc" ${f.ordenarPor === "nombre_desc" ? "selected" : ""}>Nombre: Z → A</option>
-              <option value="stock_desc" ${f.ordenarPor === "stock_desc" ? "selected" : ""}>Stock: Mayor a menor</option>
+              <option value="stock_desc" ${f.ordenarPor === "stock_desc" ? "selected" : ""}>Stock / Cantidad: Mayor a menor</option>
             </select>
+            <button type="button" class="btn btn-primary btn-sm" id="btn-aplicar-filtros">🔍 Buscar</button>
             <button type="button" class="btn btn-primary btn-sm" id="btn-export-pdf">📄 Exportar PDF</button>
             <button type="button" class="btn btn-accent btn-sm" id="btn-export-csv">⬇ Exportar CSV</button>
             <button type="button" class="btn btn-outline btn-sm" id="btn-limpiar-filtros">Limpiar Filtros</button>
@@ -946,7 +1366,7 @@ const ReportesModule = {
           </div>
 
           <div class="form-group">
-            <label for="rep-cliente">Cliente (CxC / Casilleros)</label>
+            <label for="rep-cliente">Cliente (CxC / Casilleros / V SKU)</label>
             <select id="rep-cliente">
               <option value="">Todos los clientes</option>
               ${clientes.map(c => `<option value="${c.id}" ${Number(f.clienteId) === Number(c.id) ? "selected" : ""}>${escapeHtml(c.razon_social)} (${escapeHtml(c.rif_cedula || "")})</option>`).join("")}
@@ -971,6 +1391,14 @@ const ReportesModule = {
         </div>
 
         <div class="grid-4">
+          <div class="form-group">
+            <label for="rep-categoria">Categoría (Inventario / V SKU)</label>
+            <select id="rep-categoria">
+              <option value="">Todas las categorías</option>
+              ${categorias.map(cat => `<option value="${escapeHtml(cat.id)}" ${String(f.categoriaId) === String(cat.id) ? "selected" : ""}>${escapeHtml(cat.nombre)}</option>`).join("")}
+            </select>
+          </div>
+
           <div class="form-group">
             <label for="rep-estado">Estado / Stock / Saldo</label>
             <select id="rep-estado">
@@ -999,14 +1427,13 @@ const ReportesModule = {
               ${rutas.map(r => `<option value="${escapeHtml(r)}" ${String(f.ruta).toLowerCase() === String(r).toLowerCase() ? "selected" : ""}>${escapeHtml(r)}</option>`).join("")}
             </select>
           </div>
+        </div>
 
+        <div class="grid-3">
           <div class="form-group">
             <label for="rep-saldo-min">Monto / Saldo Mínimo ($)</label>
             <input type="number" step="0.01" min="0" id="rep-saldo-min" value="${escapeHtml(f.saldoMinUsd)}" placeholder="Ej: 50" />
           </div>
-        </div>
-
-        <div class="grid-2">
           <div class="form-group">
             <label for="rep-desde">Desde Fecha</label>
             <input type="date" id="rep-desde" value="${escapeHtml(f.fechaDesde)}" />
@@ -1034,6 +1461,12 @@ const ReportesModule = {
     if (this.activeTab === "cxc_casilleros") {
       return this.renderCxCCasilleros(casRows, tasa);
     }
+    if (this.activeTab === "entrada_casilleros") {
+      return this.renderEntradaCasilleros(this.getFilteredEntradaCasilleros());
+    }
+    if (this.activeTab === "v_sku") {
+      return this.renderVentasSKU(this.getFilteredVentasSKU());
+    }
     if (this.activeTab === "cxp") {
       return this.renderCxP(cxpRows, tasa);
     }
@@ -1044,6 +1477,7 @@ const ReportesModule = {
   },
 
   renderInventario(invRows, tasa) {
+    const grupos = this.groupInventarioByCategoria(invRows);
     const totalUnidades = invRows.reduce((acc, r) => acc + r.stock_und_num, 0);
     const totalUsd = invRows.reduce((acc, r) => acc + r.total_usd_num, 0);
     const totalBs = totalUsd * tasa;
@@ -1051,8 +1485,9 @@ const ReportesModule = {
     return `
       <div class="card">
         <div class="card-header">
-          <h3>Reporte de Inventario — Stock (Cajas + Sueltas), Precio Caja y Valorización ($)</h3>
+          <h3>Reporte de Inventario — Organizado por Categoría</h3>
           <span class="muted">
+            Categorías: <strong>${grupos.length}</strong> •
             SKUs: <strong>${invRows.length}</strong> •
             Unidades: <strong>${totalUnidades}</strong> •
             Total Inventario: <strong style="color:var(--primary);">${fmtUSD(totalUsd)}</strong> (${fmtBs(totalBs)})
@@ -1074,23 +1509,33 @@ const ReportesModule = {
               </tr>
             </thead>
             <tbody>
-              ${invRows.length ? invRows.map(r => `
-                <tr>
-                  <td><strong>${escapeHtml(String(r.sku_codigo))}</strong></td>
-                  <td>
-                    <strong>${escapeHtml(r.nombre_prod)}</strong>
-                    ${r.upe_num > 1 ? `<br><span class="muted">Empaque x${r.upe_num} (${escapeHtml(r.presentacion_prod)})</span>` : ""}
-                  </td>
-                  <td>${escapeHtml(r.categoria_nombre)}</td>
-                  <td>
-                    <span class="badge ${r.stock_und_num > 0 ? "badge-success" : "badge-warning"}">${escapeHtml(r.desglose_stock_str)}</span>
-                    ${r.upe_num > 1 ? `<br><span class="muted">${r.stock_und_num} und totales</span>` : ""}
-                  </td>
-                  <td>${r.upe_num > 1 ? `<strong>${fmtUSD(r.costo_caja_usd_num)}</strong>` : `<span class="muted">—</span>`}</td>
-                  <td>${fmtUSD(r.costo_unit_usd_num)}</td>
-                  <td><strong>${fmtUSD(r.total_usd_num)}</strong></td>
-                  <td>${fmtBs(r.total_bs_num)}</td>
+              ${grupos.length ? grupos.map(g => `
+                <tr style="background:#f1f5f9;">
+                  <td colspan="3"><strong>📁 ${escapeHtml(g.categoria.toUpperCase())}</strong> <span class="muted">(${g.items.length} SKUs)</span></td>
+                  <td><strong>${g.total_und} und</strong></td>
+                  <td>—</td>
+                  <td>—</td>
+                  <td><strong style="color:var(--primary);">${fmtUSD(g.total_usd)}</strong></td>
+                  <td><strong>${fmtBs(g.total_bs)}</strong></td>
                 </tr>
+                ${g.items.map(r => `
+                  <tr>
+                    <td><strong>${escapeHtml(String(r.sku_codigo))}</strong></td>
+                    <td>
+                      <strong>${escapeHtml(r.nombre_prod)}</strong>
+                      ${r.upe_num > 1 ? `<br><span class="muted">Empaque x${r.upe_num} (${escapeHtml(r.presentacion_prod)})</span>` : ""}
+                    </td>
+                    <td>${escapeHtml(r.categoria_nombre)}</td>
+                    <td>
+                      <span class="badge ${r.stock_und_num > 0 ? "badge-success" : "badge-warning"}">${escapeHtml(r.desglose_stock_str)}</span>
+                      ${r.upe_num > 1 ? `<br><span class="muted">${r.stock_und_num} und totales</span>` : ""}
+                    </td>
+                    <td>${r.upe_num > 1 ? `<strong>${fmtUSD(r.costo_caja_usd_num)}</strong>` : `<span class="muted">—</span>`}</td>
+                    <td>${fmtUSD(r.costo_unit_usd_num)}</td>
+                    <td><strong>${fmtUSD(r.total_usd_num)}</strong></td>
+                    <td>${fmtBs(r.total_bs_num)}</td>
+                  </tr>
+                `).join("")}
               `).join("") : `<tr><td colspan="8" class="text-center muted">No hay productos que coincidan con los filtros seleccionados.</td></tr>`}
             </tbody>
             ${invRows.length ? `
@@ -1102,6 +1547,206 @@ const ReportesModule = {
                   <td>—</td>
                   <td><strong>${fmtUSD(totalUsd)}</strong></td>
                   <td><strong>${fmtBs(totalBs)}</strong></td>
+                </tr>
+              </tfoot>
+            ` : ""}
+          </table>
+        </div>
+      </div>
+    `;
+  },
+
+  renderEntradaCasilleros(entRows) {
+    const f = this.filters;
+    const totalCantidad = entRows.reduce((acc, r) => acc + Number(r.cantidad || 0), 0);
+
+    const porDia = new Map();
+    for (const r of entRows) {
+      const k = r.fecha_key;
+      const cur = porDia.get(k) || { fecha: k, movimientos: 0, total: 0 };
+      cur.movimientos += 1;
+      cur.total += Number(r.cantidad || 0);
+      porDia.set(k, cur);
+    }
+    const resumenDias = Array.from(porDia.values()).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+
+    const rangoTexto = (f.fechaDesde || f.fechaHasta)
+      ? `Filtro de fecha: <strong>${escapeHtml(f.fechaDesde || "Inicio")}</strong> → <strong>${escapeHtml(f.fechaHasta || "Hoy")}</strong>`
+      : "Mostrando todas las devoluciones físicas registradas";
+
+    return `
+      <div class="kpi-grid" style="margin-bottom:14px;">
+        <div class="kpi-card">
+          <div class="kpi-label">Total Casilleros Entrados</div>
+          <div class="kpi-value" style="color:var(--primary);">${totalCantidad}</div>
+          <div class="kpi-sub">Devolución física acumulada en filtro</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Movimientos Registrados</div>
+          <div class="kpi-value">${entRows.length}</div>
+          <div class="kpi-sub">${resumenDias.length} día(s) con entradas</div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-header">
+          <div>
+            <h3>Resumen Diario de Entrada de Casilleros</h3>
+            <p class="muted">${rangoTexto}</p>
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Movimientos</th>
+                <th>Total Casilleros Entrados</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${resumenDias.length ? resumenDias.map(d => `
+                <tr>
+                  <td><strong>${escapeHtml(d.fecha)}</strong></td>
+                  <td>${d.movimientos}</td>
+                  <td><span class="badge badge-success">${d.total} casilleros</span></td>
+                </tr>
+              `).join("") : `<tr><td colspan="3" class="text-center muted">Sin entradas de casilleros para el rango seleccionado.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Detalle de Devolución Física de Casilleros</h3>
+          <span class="muted">Total: <strong style="color:var(--primary);">${totalCantidad}</strong> casilleros</span>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Cliente</th>
+                <th>RIF / Ruta</th>
+                <th>Tipo Casillero</th>
+                <th>Movimiento</th>
+                <th>Referencia</th>
+                <th>Observación</th>
+                <th>Cantidad Entrada</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${entRows.length ? entRows.map(r => `
+                <tr>
+                  <td><strong>${r.fecha_obj ? fmtFecha(r.fecha_obj) : "-"}</strong></td>
+                  <td><strong>${escapeHtml(r.cliente_nombre)}</strong></td>
+                  <td>${escapeHtml(r.rif_cedula)}<br><span class="muted">${escapeHtml(r.zona_ruta)}</span></td>
+                  <td>${escapeHtml(r.tipo_nombre)}</td>
+                  <td><span class="badge badge-info">${escapeHtml(r.tipo_movimiento)}</span></td>
+                  <td>${escapeHtml(r.referencia)}</td>
+                  <td>${escapeHtml(r.observaciones)}</td>
+                  <td><strong>${r.cantidad}</strong></td>
+                </tr>
+              `).join("") : `<tr><td colspan="8" class="text-center muted">No hay devoluciones físicas de casilleros para los filtros seleccionados.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  },
+
+  renderVentasSKU(skuRows) {
+    const f = this.filters;
+    const totalCajasEq = skuRows.reduce((s, r) => s + r.cajas_equivalentes, 0);
+    const totalCajasComp = skuRows.reduce((s, r) => s + r.cajas_completas, 0);
+    const totalSueltas = skuRows.reduce((s, r) => s + r.unidades_sueltas, 0);
+    const totalUnd = skuRows.reduce((s, r) => s + r.unidades_vendidas, 0);
+    const totalVenta = skuRows.reduce((s, r) => s + r.venta_usd, 0);
+
+    const rangoTexto = (f.fechaDesde || f.fechaHasta)
+      ? `Rango: <strong>${escapeHtml(f.fechaDesde || "Inicio")}</strong> → <strong>${escapeHtml(f.fechaHasta || "Hoy")}</strong>`
+      : "Todas las fechas (facturas vigentes)";
+
+    return `
+      <div class="kpi-grid" style="margin-bottom:14px;">
+        <div class="kpi-card">
+          <div class="kpi-label">SKUs Vendidos</div>
+          <div class="kpi-value" style="color:var(--primary);">${skuRows.length}</div>
+          <div class="kpi-sub">Con movimiento en el período</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Cajas / Bultos Vendidos</div>
+          <div class="kpi-value">${totalCajasEq.toFixed(2)}</div>
+          <div class="kpi-sub">${totalCajasComp} completas • ${totalSueltas} und sueltas</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Unidades</div>
+          <div class="kpi-value">${totalUnd} und</div>
+          <div class="kpi-sub">Suma total de unidades vendidas</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Venta Total ($)</div>
+          <div class="kpi-value" style="color:var(--primary);">${fmtUSD(totalVenta)}</div>
+          <div class="kpi-sub">Facturado neto en filtro</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>Reporte V SKU — Cajas / Bultos Vendidos por SKU</h3>
+            <p class="muted">${rangoTexto}</p>
+          </div>
+          <span class="muted">
+            Cajas Eq.: <strong>${totalCajasEq.toFixed(2)}</strong> •
+            Unidades: <strong>${totalUnd}</strong> •
+            Venta: <strong style="color:var(--primary);">${fmtUSD(totalVenta)}</strong>
+          </span>
+        </div>
+
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>SKU</th>
+                <th>Producto</th>
+                <th>Categoría</th>
+                <th>Desglose (Cajas / Sueltas)</th>
+                <th>Cajas / Bultos Eq.</th>
+                <th>Total Unidades</th>
+                <th>Facturas</th>
+                <th>Clientes</th>
+                <th>Venta ($)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${skuRows.length ? skuRows.map(r => `
+                <tr>
+                  <td><strong>${escapeHtml(String(r.sku))}</strong></td>
+                  <td>
+                    <strong>${escapeHtml(r.nombre)}</strong>
+                    ${r.upe > 1 ? `<br><span class="muted">Empaque x${r.upe} (${escapeHtml(r.presentacion)})</span>` : ""}
+                  </td>
+                  <td>${escapeHtml(r.categoria_nombre)}</td>
+                  <td><span class="badge badge-success">${escapeHtml(r.desglose_vendido)}</span></td>
+                  <td><strong>${r.cajas_equivalentes.toFixed(2)}</strong></td>
+                  <td>${r.unidades_vendidas}</td>
+                  <td>${r.facturas_count}</td>
+                  <td>${r.clientes_count}</td>
+                  <td><strong>${fmtUSD(r.venta_usd)}</strong></td>
+                </tr>
+              `).join("") : `<tr><td colspan="9" class="text-center muted">No hay ventas por SKU para el rango o filtros seleccionados.</td></tr>`}
+            </tbody>
+            ${skuRows.length ? `
+              <tfoot>
+                <tr>
+                  <td colspan="4"><strong>TOTAL GENERAL</strong></td>
+                  <td><strong>${totalCajasEq.toFixed(2)}</strong></td>
+                  <td><strong>${totalUnd}</strong></td>
+                  <td>—</td>
+                  <td>—</td>
+                  <td><strong>${fmtUSD(totalVenta)}</strong></td>
                 </tr>
               </tfoot>
             ` : ""}
@@ -1145,7 +1790,11 @@ const ReportesModule = {
       if (r.dias_vencidos > cRow.maxDias) cRow.maxDias = r.dias_vencidos;
     }
 
-    const rankingClientes = Array.from(porClienteMap.values()).sort((a, b) => b.saldoUsd - a.saldoUsd);
+    const rankingClientes = Array.from(porClienteMap.values()).sort((a, b) => {
+      if (this.filters.ordenarPor === "dias_desc") return b.maxDias - a.maxDias || b.saldoUsd - a.saldoUsd;
+      if (this.filters.ordenarPor === "dias_asc") return a.maxDias - b.maxDias || b.saldoUsd - a.saldoUsd;
+      return b.saldoUsd - a.saldoUsd;
+    });
 
     return `
       <div class="card">
@@ -1173,6 +1822,43 @@ const ReportesModule = {
                   <td><span class="badge ${t.tramo.includes("+60") || t.tramo.includes("31 - 60") ? "badge-danger" : (t.tramo.includes("Al día") ? "badge-success" : "badge-warning")}">${t.pct.toFixed(1)}%</span></td>
                 </tr>
               `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Detalle de Facturas (CxC — Días Vencidos y Ordenamiento)</h3>
+          <span class="muted">${cxcRows.length} factura(s) listadas</span>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Factura</th>
+                <th>Cliente</th>
+                <th>Emisión</th>
+                <th>Vencimiento</th>
+                <th>Total $</th>
+                <th>Saldo $</th>
+                <th>Días Venc.</th>
+                <th>Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${cxcRows.length ? cxcRows.map(r => `
+                <tr>
+                  <td><strong>${escapeHtml(r.numero_factura || r.id)}</strong></td>
+                  <td><strong>${escapeHtml(r.cliente_nombre)}</strong></td>
+                  <td>${fmtFecha(r.fecha_emision)}</td>
+                  <td>${fmtFecha(r.fecha_vencimiento)}</td>
+                  <td>${fmtUSD(r.total_usd_num)}</td>
+                  <td><strong>${fmtUSD(r.saldo_usd_num)}</strong></td>
+                  <td>${r.dias_vencidos > 0 ? `<span class="badge badge-danger">${r.dias_vencidos} días</span>` : `<span class="badge badge-success">0 días</span>`}</td>
+                  <td><span class="badge ${r.estado_calc === "PAGADA" ? "badge-success" : (r.estado_calc === "VENCIDA" ? "badge-danger" : "badge-warning")}">${escapeHtml(r.estado_calc)}</span></td>
+                </tr>
+              `).join("") : `<tr><td colspan="8" class="text-center muted">No hay facturas con los filtros seleccionados.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -1614,6 +2300,7 @@ const ReportesModule = {
       ["rep-cliente", "clienteId"],
       ["rep-proveedor", "proveedorId"],
       ["rep-tipo-cas", "tipoCasilleroId"],
+      ["rep-categoria", "categoriaId"],
       ["rep-estado", "estado"],
       ["rep-condicion", "condicion"],
       ["rep-ruta", "ruta"],
@@ -1622,6 +2309,13 @@ const ReportesModule = {
       ["rep-hasta", "fechaHasta"],
       ["rep-ordenar", "ordenarPor"]
     ];
+
+    const syncFiltersFromDOM = () => {
+      for (const [elId, prop] of mapInputs) {
+        const el = document.getElementById(elId);
+        if (el) this.filters[prop] = el.value;
+      }
+    };
 
     for (const [elId, prop] of mapInputs) {
       const el = document.getElementById(elId);
@@ -1633,6 +2327,11 @@ const ReportesModule = {
       });
     }
 
+    document.getElementById("btn-aplicar-filtros")?.addEventListener("click", () => {
+      syncFiltersFromDOM();
+      this.render(container);
+    });
+
     document.getElementById("btn-export-pdf")?.addEventListener("click", () => this.exportPDF());
     document.getElementById("btn-export-csv")?.addEventListener("click", () => this.exportCSV());
 
@@ -1643,6 +2342,7 @@ const ReportesModule = {
         clienteId: "",
         proveedorId: "",
         tipoCasilleroId: "",
+        categoriaId: "",
         estado: "TODOS",
         condicion: "TODOS",
         ruta: "",
@@ -1653,9 +2353,9 @@ const ReportesModule = {
       };
       this.render(container);
     });
-  }
-,
-getFilteredGananciaPerdida() {
+  },
+
+  getFilteredGananciaPerdida() {
     const f = this.filters;
     const search = (f.search || "").trim().toLowerCase();
     const desde = this.parseDate(f.fechaDesde);
@@ -1846,7 +2546,6 @@ getFilteredGananciaPerdida() {
     const conPerdida = rows.filter(r => r.ganancia_usd < -0.009);
     const sinCosto = rows.filter(r => r.costo_faltante);
 
-    // Ranking por ruta y condicion
     const rutaAgg = new Map();
     for (const r of rows) {
       for (const [k, v] of r.rutas_map.entries()) {
@@ -2009,5 +2708,4 @@ getFilteredGananciaPerdida() {
       </div>
     `;
   }
-
 };
