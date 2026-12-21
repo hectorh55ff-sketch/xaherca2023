@@ -605,7 +605,21 @@ const ReportesModule = {
         const abonadoUsd = Math.max(0, totalUsd - saldoUsd);
         const tasa = Number(fac.tasa_cambio || this.getTasaRef());
         const saldoBs = saldoUsd * tasa;
-        const diasVenc = saldoUsd > 0.009 ? this.diasVencidos(fac.fecha_vencimiento) : 0;
+        const esCredito = String(fac.condicion_pago || "").toUpperCase() === "CREDITO";
+        const diasCredito = Number(fac.dias_credito ?? cli.dias_credito ?? (esCredito ? 7 : 0));
+        let fechaVencCalc = this.parseDate(fac.fecha_vencimiento);
+        const fEmisionObj = this.parseDate(fac.fecha_emision);
+        if (fEmisionObj && diasCredito > 0) {
+          const fVenc = new Date(fEmisionObj.getTime());
+          fVenc.setDate(fVenc.getDate() + diasCredito);
+          fechaVencCalc = fVenc;
+        }
+        const fechaVencStr = fechaVencCalc
+          ? `${fechaVencCalc.getFullYear()}-${String(fechaVencCalc.getMonth() + 1).padStart(2, "0")}-${String(fechaVencCalc.getDate()).padStart(2, "0")}`
+          : fac.fecha_vencimiento;
+
+        const diasVencRaw = saldoUsd > 0.009 ? this.diasVencidos(fechaVencStr) : 0;
+        const diasVenc = Math.max(0, diasVencRaw);
         const aging = saldoUsd > 0.009 ? this.clasificarAging(diasVenc) : "Pagada";
         const estadoCalc = saldoUsd <= 0.009
           ? "PAGADA"
@@ -613,6 +627,8 @@ const ReportesModule = {
 
         return {
           ...fac,
+          fecha_vencimiento: fechaVencStr,
+          dias_credito_aplicado: diasCredito,
           cliente_nombre: cli.razon_social || "Cliente",
           rif_cedula: cli.rif_cedula || "",
           zona_ruta: cli.zona_ruta || "",
@@ -994,6 +1010,16 @@ const ReportesModule = {
       const tiposUnicos = new Set(entRows.map(r => r.tipo_nombre)).size;
       const clientesUnicos = new Set(entRows.map(r => r.cliente_id)).size;
 
+      const porTipoPdfMap = new Map();
+      for (const r of entRows) {
+        const k = String(r.tipo_nombre || "Casillero General").trim();
+        const cur = porTipoPdfMap.get(k) || { tipo: k, movimientos: 0, total: 0 };
+        cur.movimientos += 1;
+        cur.total += Number(r.cantidad || 0);
+        porTipoPdfMap.set(k, cur);
+      }
+      const resumenTiposPdf = Array.from(porTipoPdfMap.values()).sort((a, b) => b.total - a.total);
+
       tituloReporte = "Reporte de Entrada de Casilleros (Devolución Física)";
       resumenHtml = `
         <div class="kpi-box"><div class="lbl">Total Entradas</div><div class="val">${totalEntrada}</div></div>
@@ -1026,6 +1052,12 @@ const ReportesModule = {
           `).join("")
         : `<tr><td colspan="7" class="empty">No hay entradas de casilleros en el filtro seleccionado.</td></tr>`;
       tfootHtml = `
+        ${resumenTiposPdf.map(t => `
+          <tr style="background:#f1f5f9;">
+            <td colspan="6"><strong>Subtotal ${escapeHtml(t.tipo)} (${t.movimientos} mov.)</strong></td>
+            <td class="num"><strong>${t.total}</strong></td>
+          </tr>
+        `).join("")}
         <tr>
           <td colspan="6"><strong>TOTAL CASILLEROS RECIBIDOS</strong></td>
           <td class="num"><strong>${totalEntrada}</strong></td>
@@ -1561,14 +1593,22 @@ const ReportesModule = {
     const totalCantidad = entRows.reduce((acc, r) => acc + Number(r.cantidad || 0), 0);
 
     const porDia = new Map();
+    const porTipo = new Map();
     for (const r of entRows) {
       const k = r.fecha_key;
       const cur = porDia.get(k) || { fecha: k, movimientos: 0, total: 0 };
       cur.movimientos += 1;
       cur.total += Number(r.cantidad || 0);
       porDia.set(k, cur);
+
+      const kt = String(r.tipo_nombre || "Casillero General").trim();
+      const curT = porTipo.get(kt) || { tipo: kt, movimientos: 0, total: 0 };
+      curT.movimientos += 1;
+      curT.total += Number(r.cantidad || 0);
+      porTipo.set(kt, curT);
     }
     const resumenDias = Array.from(porDia.values()).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+    const resumenTipos = Array.from(porTipo.values()).sort((a, b) => b.total - a.total);
 
     const rangoTexto = (f.fechaDesde || f.fechaHasta)
       ? `Filtro de fecha: <strong>${escapeHtml(f.fechaDesde || "Inicio")}</strong> → <strong>${escapeHtml(f.fechaHasta || "Hoy")}</strong>`
@@ -1585,6 +1625,45 @@ const ReportesModule = {
           <div class="kpi-label">Movimientos Registrados</div>
           <div class="kpi-value">${entRows.length}</div>
           <div class="kpi-sub">${resumenDias.length} día(s) con entradas</div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-header">
+          <div>
+            <h3>Totales Ingresados por Tipo de Casillero</h3>
+            <p class="muted">${rangoTexto}</p>
+          </div>
+          <span class="muted">Total General: <strong style="color:var(--primary);">${totalCantidad}</strong> casilleros</span>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>Tipo de Casillero</th>
+                <th>Movimientos</th>
+                <th>Total Ingresado</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${resumenTipos.length ? resumenTipos.map(t => `
+                <tr>
+                  <td><strong>${escapeHtml(t.tipo)}</strong></td>
+                  <td>${t.movimientos}</td>
+                  <td><span class="badge badge-success">${t.total} casilleros</span></td>
+                </tr>
+              `).join("") : `<tr><td colspan="3" class="text-center muted">Sin entradas por tipo para el rango seleccionado.</td></tr>`}
+            </tbody>
+            ${resumenTipos.length ? `
+              <tfoot>
+                <tr>
+                  <td><strong>TOTAL GENERAL</strong></td>
+                  <td><strong>${entRows.length}</strong></td>
+                  <td><strong>${totalCantidad} casilleros</strong></td>
+                </tr>
+              </tfoot>
+            ` : ""}
+          </table>
         </div>
       </div>
 
