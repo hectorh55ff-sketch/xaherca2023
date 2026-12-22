@@ -389,6 +389,17 @@ const ReportesModule = {
     const cliMap = Object.fromEntries(clientes.map(c => [Number(c.id), c]));
     const tipoMap = Object.fromEntries(tipos.map(t => [Number(t.id), t]));
 
+    // Identificar facturas anuladas para no contar sus reversos/ajustes como devoluciones físicas
+    const facturasAnuladasIds = new Set();
+    const facturasAnuladasNums = new Set();
+    for (const fac of (AppState.facturas || [])) {
+      if (String(fac.estado || "").toUpperCase() === "ANULADA") {
+        if (fac.id !== undefined && fac.id !== null) facturasAnuladasIds.add(Number(fac.id));
+        const num = String(fac.numero_factura || "").trim().toUpperCase();
+        if (num) facturasAnuladasNums.add(num);
+      }
+    }
+
     return movs
       .map(m => {
         const tipoMov = String(m.tipo_movimiento || "").toUpperCase();
@@ -400,6 +411,14 @@ const ReportesModule = {
           (tipoMov.includes("AJUSTE") && rawCant < 0);
 
         if (!esEntrada) return null;
+
+        // Excluir movimientos asociados a facturas anuladas (reversos de anulación)
+        const refNorm = String(m.referencia || "").trim().toUpperCase();
+        const obsNorm = String(m.observaciones || m.nota || "").trim().toUpperCase();
+        const mFacId = m.factura_id !== undefined && m.factura_id !== null ? Number(m.factura_id) : null;
+        if (mFacId && facturasAnuladasIds.has(mFacId)) return null;
+        if (refNorm && facturasAnuladasNums.has(refNorm)) return null;
+        if (obsNorm.includes("ANULAD") || tipoMov.includes("ANULAD")) return null;
 
         const cid = Number(m.cliente_id || 0);
         const tid = Number(m.tipo_casillero_id || 0);
