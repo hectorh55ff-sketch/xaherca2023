@@ -300,15 +300,37 @@ const ReportesModule = {
     const cliMap = Object.fromEntries(clientes.map(c => [Number(c.id), c]));
     const tipoMap = Object.fromEntries(tipos.map(t => [Number(t.id), t]));
 
+    const facturasAnuladasIds = new Set();
+    const facturasAnuladasNums = new Set();
+    for (const fac of (AppState.facturas || [])) {
+      if (String(fac.estado || "").toUpperCase() === "ANULADA") {
+        if (fac.id !== undefined && fac.id !== null) facturasAnuladasIds.add(Number(fac.id));
+        const num = String(fac.numero_factura || "").trim().toUpperCase();
+        if (num) facturasAnuladasNums.add(num);
+      }
+    }
+
     const acc = new Map();
+    const clientesConMov = new Set();
 
     for (const m of movs) {
       if (m.entidad && String(m.entidad).toUpperCase() !== "CLIENTE") continue;
       const cid = Number(m.cliente_id || 0);
-      const tid = Number(m.tipo_casillero_id || 0);
       if (!cid) continue;
 
+      const tipoMov = String(m.tipo_movimiento || "").toUpperCase();
+      const refNorm = String(m.referencia || "").trim().toUpperCase();
+      const obsNorm = String(m.observaciones || m.nota || "").trim().toUpperCase();
+      const mFacId = m.factura_id !== undefined && m.factura_id !== null ? Number(m.factura_id) : null;
+
+      if (mFacId && facturasAnuladasIds.has(mFacId)) continue;
+      if (refNorm && facturasAnuladasNums.has(refNorm)) continue;
+      if (tipoMov.includes("ANUL") || obsNorm.includes("ANULAD")) continue;
+
+      const tid = Number(m.tipo_casillero_id || 0);
       const key = `${cid}__${tid}`;
+      clientesConMov.add(cid);
+
       if (!acc.has(key)) {
         const cli = cliMap[cid] || {};
         const tp = tipoMap[tid] || {};
@@ -331,17 +353,19 @@ const ReportesModule = {
       }
 
       const row = acc.get(key);
-      const cant = Math.abs(Number(m.cantidad || 0));
-      const tipoMov = String(m.tipo_movimiento || "").toUpperCase();
+      const rawCant = Number(m.cantidad || 0);
+      const cant = Math.abs(rawCant);
 
       if (tipoMov.includes("DEVOL") || tipoMov.includes("RETORNO") || tipoMov.includes("ENTRADA")) {
         row.devueltos += cant;
       } else if (tipoMov.includes("AJUSTE")) {
-        const signedCant = Number(m.cantidad || 0);
-        if (signedCant >= 0) row.prestados += signedCant;
-        else row.devueltos += Math.abs(signedCant);
-      } else {
+        if (rawCant >= 0) row.prestados += rawCant;
+        else row.devueltos += Math.abs(rawCant);
+      } else if (tipoMov.includes("PREST") || tipoMov.includes("SALIDA") || tipoMov.includes("CARGO") || tipoMov.includes("VENTA")) {
         row.prestados += cant;
+      } else {
+        if (rawCant < 0) row.devueltos += cant;
+        else row.prestados += cant;
       }
 
       row.saldo_pendiente = Math.max(0, row.prestados - row.devueltos);
@@ -356,9 +380,9 @@ const ReportesModule = {
 
     for (const c of clientes) {
       const cid = Number(c.id);
+      if (clientesConMov.has(cid)) continue;
       const saldoDirecto = Number(c.casilleros_pendientes || c.saldo_casilleros || 0);
-      const tieneMov = Array.from(acc.values()).some(r => r.cliente_id === cid);
-      if (!tieneMov && saldoDirecto > 0) {
+      if (saldoDirecto > 0) {
         acc.set(`${cid}__0`, {
           key: `${cid}__0`,
           cliente_id: cid,
