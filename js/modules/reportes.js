@@ -317,19 +317,26 @@ const ReportesModule = {
       const ent = String(m.entidad || "").toUpperCase();
       if (ent.startsWith("PROV")) continue;
 
-      const cid = Number(m.cliente_id || 0);
+      const cid = Number(m.cliente_id ?? m.id_cliente ?? 0);
       if (!cid) continue;
 
-      const tipoMov = String(m.tipo_movimiento || "").toUpperCase();
+      const tipoMov = String(m.tipo_movimiento ?? m.tipo ?? "").toUpperCase().trim();
       const refNorm = String(m.referencia || "").trim().toUpperCase();
       const obsNorm = String(m.observaciones || m.nota || "").trim().toUpperCase();
       const mFacId = m.factura_id !== undefined && m.factura_id !== null ? Number(m.factura_id) : null;
 
-      if (mFacId && facturasAnuladasIds.has(mFacId)) continue;
-      if (refNorm && facturasAnuladasNums.has(refNorm)) continue;
-      if (tipoMov.includes("ANUL") || obsNorm.includes("ANULAD")) continue;
+      // Solo omitir si es anulación pura (no DEVOLUCION_ANULACION_FACTURA)
+      const esDevolAnul = tipoMov.includes("DEVOLUCION_ANULACION");
+      if (!esDevolAnul && (tipoMov === "ANULACION_CANCELACION" || obsNorm.includes("ANULAD"))) {
+        continue;
+      }
 
-      const tid = Number(m.tipo_casillero_id || 0);
+      if (tipoMov === "PRESTAMO_FACTURA") {
+        if (mFacId && facturasAnuladasIds.has(mFacId)) continue;
+        if (refNorm && facturasAnuladasNums.has(refNorm)) continue;
+      }
+
+      const tid = Number(m.tipo_casillero_id ?? m.tipo_id ?? 0);
       const key = `${cid}__${tid}`;
       clientesConMov.add(cid);
 
@@ -355,19 +362,22 @@ const ReportesModule = {
       }
 
       const row = acc.get(key);
-      const rawCant = Number(m.cantidad || 0);
+      const rawCant = Number(m.cantidad ?? m.unidades ?? 0);
       const cant = Math.abs(rawCant);
 
-      if (tipoMov.includes("DEVOL") || tipoMov.includes("RETORNO") || tipoMov.includes("ENTRADA")) {
+      if (tipoMov === "PAGO_BS") {
+        // Solo afecta monto_bs
+      } else if (tipoMov === "DEVOLUCION_FISICA" || tipoMov === "DEVOLUCION_ANULACION_FACTURA") {
         row.devueltos += cant;
-      } else if (tipoMov.includes("AJUSTE")) {
+      } else if (tipoMov === "AJUSTE_INICIAL") {
         if (rawCant >= 0) row.prestados += rawCant;
-        else row.devueltos += Math.abs(rawCant);
-      } else if (tipoMov.includes("PREST") || tipoMov.includes("SALIDA") || tipoMov.includes("CARGO") || tipoMov.includes("VENTA")) {
+        else row.devueltos += cant;
+      } else if (tipoMov === "PRESTAMO_FACTURA") {
         row.prestados += cant;
+      } else if (rawCant < 0) {
+        row.devueltos += cant;
       } else {
-        if (rawCant < 0) row.devueltos += cant;
-        else row.prestados += cant;
+        row.prestados += cant;
       }
 
       row.saldo_pendiente = Math.max(0, row.prestados - row.devueltos);
@@ -432,9 +442,11 @@ const ReportesModule = {
 
     return movs
       .map(m => {
-        const tipoMov = String(m.tipo_movimiento || "").toUpperCase();
-        const rawCant = Number(m.cantidad || 0);
+        const tipoMov = String(m.tipo_movimiento ?? m.tipo ?? "").toUpperCase().trim();
+        const rawCant = Number(m.cantidad ?? m.unidades ?? 0);
         const esEntrada =
+          tipoMov === "DEVOLUCION_FISICA" ||
+          tipoMov === "DEVOLUCION_ANULACION_FACTURA" ||
           tipoMov.includes("DEVOL") ||
           tipoMov.includes("RETORNO") ||
           tipoMov.includes("ENTRADA") ||
@@ -447,10 +459,10 @@ const ReportesModule = {
         const mFacId = m.factura_id !== undefined && m.factura_id !== null ? Number(m.factura_id) : null;
         if (mFacId && facturasAnuladasIds.has(mFacId)) return null;
         if (refNorm && facturasAnuladasNums.has(refNorm)) return null;
-        if (obsNorm.includes("ANULAD") || tipoMov.includes("ANULAD")) return null;
+        if (obsNorm.includes("ANULAD") || tipoMov === "ANULACION_CANCELACION") return null;
 
-        const cid = Number(m.cliente_id || 0);
-        const tid = Number(m.tipo_casillero_id || 0);
+        const cid = Number(m.cliente_id ?? m.id_cliente ?? 0);
+        const tid = Number(m.tipo_casillero_id ?? m.tipo_id ?? 0);
         const cli = cliMap[cid] || {};
         const tp = tipoMap[tid] || {};
         const fMov = this.parseDate(m.fecha_movimiento || m.created_at);
