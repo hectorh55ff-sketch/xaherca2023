@@ -314,7 +314,9 @@ const ReportesModule = {
     const clientesConMov = new Set();
 
     for (const m of movs) {
-      if (m.entidad && String(m.entidad).toUpperCase() !== "CLIENTE") continue;
+      const ent = String(m.entidad || "").toUpperCase();
+      if (ent.startsWith("PROV")) continue;
+
       const cid = Number(m.cliente_id || 0);
       if (!cid) continue;
 
