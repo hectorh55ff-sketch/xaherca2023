@@ -346,13 +346,13 @@ const ReportesModule = {
       const row = acc.get(key);
       const rawCant = Number(m.cantidad ?? m.unidades ?? 0);
 
-      // Suma neta con signo tal como el Historial del Cliente (incluye PAGO_BS si viene con signo en cantidad)
+      // Suma neta con signo tal como el Historial del Cliente y Existencia por Tipo
       row.saldo_neto += rawCant;
       if (rawCant > 0) row.prestados += rawCant;
       else if (rawCant < 0) row.devueltos += Math.abs(rawCant);
       row.monto_bs += Number(m.monto_bs || 0);
 
-      row.saldo_pendiente = Math.max(0, row.saldo_neto);
+      row.saldo_pendiente = row.saldo_neto;
 
       const fMov = this.parseDate(m.fecha_movimiento || m.created_at);
       if (fMov && (!row.ultimo_movimiento || fMov > row.ultimo_movimiento)) {
@@ -365,7 +365,7 @@ const ReportesModule = {
       const cid = Number(c.id);
       if (clientesConMov.has(cid)) continue;
       const saldoDirecto = Number(c.casilleros_pendientes || c.saldo_casilleros || 0);
-      if (saldoDirecto > 0) {
+      if (saldoDirecto !== 0) {
         acc.set(`${cid}__0`, {
           key: `${cid}__0`,
           cliente_id: cid,
@@ -375,8 +375,8 @@ const ReportesModule = {
           telefonos: c.telefonos || "-",
           tipo_casillero_id: 0,
           tipo_nombre: "Casillero General",
-          prestados: saldoDirecto,
-          devueltos: 0,
+          prestados: saldoDirecto > 0 ? saldoDirecto : 0,
+          devueltos: saldoDirecto < 0 ? Math.abs(saldoDirecto) : 0,
           saldo_neto: saldoDirecto,
           saldo_pendiente: saldoDirecto,
           monto_bs: 0,
@@ -711,23 +711,24 @@ const ReportesModule = {
   getConsolidadoCxCClientes(cxcRows) {
     const casillerosAll = this.getResumenCasilleros();
     const porCliente = new Map();
+    const cliMap = Object.fromEntries((AppState.clientes || []).map(c => [Number(c.id), c]));
 
-    for (const r of cxcRows) {
-      const key = this.getClienteKey(r);
-      const cid = Number(r.cliente_id || 0);
-
+    const ensureCliente = (cid, base = {}) => {
+      const key = cid > 0 ? `id:${cid}` : `name:${String(base.cliente_nombre || "Cliente").trim().toLowerCase()}`;
       if (!porCliente.has(key)) {
         const casCli = cid > 0
-          ? casillerosAll.filter(c => Number(c.cliente_id) === cid).reduce((s, x) => s + Number(x.saldo_pendiente || 0), 0)
+          ? casillerosAll
+              .filter(c => Number(c.cliente_id) === cid)
+              .reduce((s, x) => s + Number(x.saldo_neto ?? x.saldo_pendiente ?? 0), 0)
           : 0;
 
         porCliente.set(key, {
           cliente_key: key,
           cliente_id: cid,
-          cliente_nombre: r.cliente_nombre || "Cliente",
-          rif_cedula: r.rif_cedula || "-",
-          zona_ruta: r.zona_ruta || "-",
-          telefonos: r.telefonos || "-",
+          cliente_nombre: base.cliente_nombre || "Cliente",
+          rif_cedula: base.rif_cedula || "-",
+          zona_ruta: base.zona_ruta || "-",
+          telefonos: base.telefonos || "-",
           facturas_count: 0,
           total_usd: 0,
           abonado_usd: 0,
@@ -737,14 +738,40 @@ const ReportesModule = {
           casilleros_pend: casCli
         });
       }
+      return porCliente.get(key);
+    };
 
-      const cliRow = porCliente.get(key);
+    for (const r of cxcRows) {
+      const cid = Number(r.cliente_id || 0);
+      const cliRow = ensureCliente(cid, r);
       cliRow.facturas_count += 1;
       cliRow.total_usd += r.total_usd_num;
       cliRow.abonado_usd += r.abonado_usd_num;
       cliRow.saldo_usd += r.saldo_usd_num;
       if (r.dias_vencidos > 0) cliRow.vencido_usd += r.saldo_usd_num;
       if (r.dias_vencidos > cliRow.max_dias_venc) cliRow.max_dias_venc = r.dias_vencidos;
+    }
+
+    // Incluir clientes con saldo neto de casilleros aunque no tengan facturas en cxcRows
+    const casPorCliente = new Map();
+    for (const c of casillerosAll) {
+      const cid = Number(c.cliente_id || 0);
+      if (!cid) continue;
+      casPorCliente.set(cid, (casPorCliente.get(cid) || 0) + Number(c.saldo_neto ?? c.saldo_pendiente ?? 0));
+    }
+
+    for (const [cid, saldoCas] of casPorCliente.entries()) {
+      if (saldoCas === 0) continue;
+      const yaEsta = Array.from(porCliente.values()).some(x => Number(x.cliente_id) === cid);
+      if (!yaEsta) {
+        const cli = cliMap[cid] || {};
+        ensureCliente(cid, {
+          cliente_nombre: cli.razon_social || `Cliente #${cid}`,
+          rif_cedula: cli.rif_cedula || "-",
+          zona_ruta: cli.zona_ruta || "-",
+          telefonos: cli.telefonos || "-"
+        });
+      }
     }
 
     return Array.from(porCliente.values()).sort((a, b) => b.saldo_usd - a.saldo_usd);
@@ -1279,7 +1306,7 @@ const ReportesModule = {
       const clientesResumen = this.getConsolidadoCxCClientes(this.getFilteredCxC());
       const totalSaldo = clientesResumen.reduce((s, c) => s + c.saldo_usd, 0);
       const totalVenc = clientesResumen.reduce((s, c) => s + c.vencido_usd, 0);
-      const totalCas = clientesResumen.reduce((s, c) => s + c.casilleros_pend, 0);
+      const totalCas = clientesResumen.reduce((s, c) => s + Number(c.casilleros_pend || 0), 0);
 
       tituloReporte = "Reporte de Cuentas por Cobrar por Cliente (Consolidado)";
       resumenHtml = `
@@ -1306,7 +1333,7 @@ const ReportesModule = {
               <td class="num"><strong>${escapeHtml(fmtUSD(c.saldo_usd))}</strong></td>
               <td class="num">${c.vencido_usd > 0.009 ? escapeHtml(fmtUSD(c.vencido_usd)) : "—"}</td>
               <td class="num">${c.max_dias_venc > 0 ? c.max_dias_venc + " d" : "0 d"}</td>
-              <td class="num">${c.casilleros_pend}</td>
+              <td class="num">${Number(c.casilleros_pend || 0)}</td>
             </tr>
           `).join("")
         : `<tr><td colspan="6" class="empty">No hay registros de CxC para exportar.</td></tr>`;
