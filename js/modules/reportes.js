@@ -302,15 +302,21 @@ const ReportesModule = {
 
     const acc = new Map();
     const clientesConMov = new Set();
+    const seenIds = new Set();
 
     for (const m of movs) {
+      if (m.id !== undefined && m.id !== null) {
+        const idKey = String(m.id);
+        if (seenIds.has(idKey)) continue;
+        seenIds.add(idKey);
+      }
+
       const ent = String(m.entidad || "").toUpperCase();
       if (ent.startsWith("PROV") || m.proveedor_id) continue;
 
       const cid = Number(m.cliente_id ?? m.id_cliente ?? 0);
       if (!cid) continue;
 
-      const tipoMov = String(m.tipo_movimiento ?? m.tipo ?? "").toUpperCase().trim();
       const tid = Number(m.tipo_casillero_id ?? m.tipo_id ?? 0);
       const key = `${cid}__${tid}`;
       clientesConMov.add(cid);
@@ -340,14 +346,11 @@ const ReportesModule = {
       const row = acc.get(key);
       const rawCant = Number(m.cantidad ?? m.unidades ?? 0);
 
-      if (tipoMov === "PAGO_BS") {
-        row.monto_bs += Number(m.monto_bs ?? rawCant ?? 0);
-      } else {
-        row.saldo_neto += rawCant;
-        if (rawCant > 0) row.prestados += rawCant;
-        else if (rawCant < 0) row.devueltos += Math.abs(rawCant);
-        row.monto_bs += Number(m.monto_bs || 0);
-      }
+      // Suma neta con signo tal como el Historial del Cliente (incluye PAGO_BS si viene con signo en cantidad)
+      row.saldo_neto += rawCant;
+      if (rawCant > 0) row.prestados += rawCant;
+      else if (rawCant < 0) row.devueltos += Math.abs(rawCant);
+      row.monto_bs += Number(m.monto_bs || 0);
 
       row.saldo_pendiente = Math.max(0, row.saldo_neto);
 
