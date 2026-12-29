@@ -300,42 +300,17 @@ const ReportesModule = {
     const cliMap = Object.fromEntries(clientes.map(c => [Number(c.id), c]));
     const tipoMap = Object.fromEntries(tipos.map(t => [Number(t.id), t]));
 
-    const facturasAnuladasIds = new Set();
-    const facturasAnuladasNums = new Set();
-    for (const fac of (AppState.facturas || [])) {
-      if (String(fac.estado || "").toUpperCase() === "ANULADA") {
-        if (fac.id !== undefined && fac.id !== null) facturasAnuladasIds.add(Number(fac.id));
-        const num = String(fac.numero_factura || "").trim().toUpperCase();
-        if (num) facturasAnuladasNums.add(num);
-      }
-    }
-
     const acc = new Map();
     const clientesConMov = new Set();
 
     for (const m of movs) {
       const ent = String(m.entidad || "").toUpperCase();
-      if (ent.startsWith("PROV")) continue;
+      if (ent.startsWith("PROV") || m.proveedor_id) continue;
 
       const cid = Number(m.cliente_id ?? m.id_cliente ?? 0);
       if (!cid) continue;
 
       const tipoMov = String(m.tipo_movimiento ?? m.tipo ?? "").toUpperCase().trim();
-      const refNorm = String(m.referencia || "").trim().toUpperCase();
-      const obsNorm = String(m.observaciones || m.nota || "").trim().toUpperCase();
-      const mFacId = m.factura_id !== undefined && m.factura_id !== null ? Number(m.factura_id) : null;
-
-      // Solo omitir si es anulación pura (no DEVOLUCION_ANULACION_FACTURA)
-      const esDevolAnul = tipoMov.includes("DEVOLUCION_ANULACION");
-      if (!esDevolAnul && (tipoMov === "ANULACION_CANCELACION" || obsNorm.includes("ANULAD"))) {
-        continue;
-      }
-
-      if (tipoMov === "PRESTAMO_FACTURA") {
-        if (mFacId && facturasAnuladasIds.has(mFacId)) continue;
-        if (refNorm && facturasAnuladasNums.has(refNorm)) continue;
-      }
-
       const tid = Number(m.tipo_casillero_id ?? m.tipo_id ?? 0);
       const key = `${cid}__${tid}`;
       clientesConMov.add(cid);
@@ -354,6 +329,7 @@ const ReportesModule = {
           tipo_nombre: tp.nombre || "Casillero General",
           prestados: 0,
           devueltos: 0,
+          saldo_neto: 0,
           saldo_pendiente: 0,
           monto_bs: 0,
           ultimo_movimiento: null,
@@ -363,25 +339,17 @@ const ReportesModule = {
 
       const row = acc.get(key);
       const rawCant = Number(m.cantidad ?? m.unidades ?? 0);
-      const cant = Math.abs(rawCant);
 
       if (tipoMov === "PAGO_BS") {
-        // Solo afecta monto_bs
-      } else if (tipoMov === "DEVOLUCION_FISICA" || tipoMov === "DEVOLUCION_ANULACION_FACTURA") {
-        row.devueltos += cant;
-      } else if (tipoMov === "AJUSTE_INICIAL") {
-        if (rawCant >= 0) row.prestados += rawCant;
-        else row.devueltos += cant;
-      } else if (tipoMov === "PRESTAMO_FACTURA") {
-        row.prestados += cant;
-      } else if (rawCant < 0) {
-        row.devueltos += cant;
+        row.monto_bs += Number(m.monto_bs ?? rawCant ?? 0);
       } else {
-        row.prestados += cant;
+        row.saldo_neto += rawCant;
+        if (rawCant > 0) row.prestados += rawCant;
+        else if (rawCant < 0) row.devueltos += Math.abs(rawCant);
+        row.monto_bs += Number(m.monto_bs || 0);
       }
 
-      row.saldo_pendiente = Math.max(0, row.prestados - row.devueltos);
-      row.monto_bs += Number(m.monto_bs || 0);
+      row.saldo_pendiente = Math.max(0, row.saldo_neto);
 
       const fMov = this.parseDate(m.fecha_movimiento || m.created_at);
       if (fMov && (!row.ultimo_movimiento || fMov > row.ultimo_movimiento)) {
@@ -406,6 +374,7 @@ const ReportesModule = {
           tipo_nombre: "Casillero General",
           prestados: saldoDirecto,
           devueltos: 0,
+          saldo_neto: saldoDirecto,
           saldo_pendiente: saldoDirecto,
           monto_bs: 0,
           ultimo_movimiento: null,
@@ -430,19 +399,11 @@ const ReportesModule = {
     const cliMap = Object.fromEntries(clientes.map(c => [Number(c.id), c]));
     const tipoMap = Object.fromEntries(tipos.map(t => [Number(t.id), t]));
 
-    const facturasAnuladasIds = new Set();
-    const facturasAnuladasNums = new Set();
-    for (const fac of (AppState.facturas || [])) {
-      if (String(fac.estado || "").toUpperCase() === "ANULADA") {
-        if (fac.id !== undefined && fac.id !== null) facturasAnuladasIds.add(Number(fac.id));
-        const num = String(fac.numero_factura || "").trim().toUpperCase();
-        if (num) facturasAnuladasNums.add(num);
-      }
-    }
-
     return movs
       .map(m => {
         const tipoMov = String(m.tipo_movimiento ?? m.tipo ?? "").toUpperCase().trim();
+        if (tipoMov === "PAGO_BS") return null;
+
         const rawCant = Number(m.cantidad ?? m.unidades ?? 0);
         const esEntrada =
           tipoMov === "DEVOLUCION_FISICA" ||
@@ -450,16 +411,9 @@ const ReportesModule = {
           tipoMov.includes("DEVOL") ||
           tipoMov.includes("RETORNO") ||
           tipoMov.includes("ENTRADA") ||
-          (tipoMov.includes("AJUSTE") && rawCant < 0);
+          rawCant < 0;
 
         if (!esEntrada) return null;
-
-        const refNorm = String(m.referencia || "").trim().toUpperCase();
-        const obsNorm = String(m.observaciones || m.nota || "").trim().toUpperCase();
-        const mFacId = m.factura_id !== undefined && m.factura_id !== null ? Number(m.factura_id) : null;
-        if (mFacId && facturasAnuladasIds.has(mFacId)) return null;
-        if (refNorm && facturasAnuladasNums.has(refNorm)) return null;
-        if (obsNorm.includes("ANULAD") || tipoMov === "ANULACION_CANCELACION") return null;
 
         const cid = Number(m.cliente_id ?? m.id_cliente ?? 0);
         const tid = Number(m.tipo_casillero_id ?? m.tipo_id ?? 0);
